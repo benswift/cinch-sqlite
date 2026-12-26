@@ -13,7 +13,7 @@ import checker/bindings (Bindings, Statement-binding, Table-binding, Field)
 import checker/schema (Schema, Table, Column, Index, Part, Reference, Link, View, Virtual)
 import checker/source (Class, class-name)
 
-export render
+export render, made-with
 
 render: (version: String) -> (schema: String) -> Bindings -> String
 render version schema bindings =
@@ -34,6 +34,10 @@ render version schema bindings =
         , ("SqliteResultFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.gives)) statements)
         ]) ",\n"
     , "\n}\n" ]
+
+-- | What a snapshot has in it if this version of SQLite made it.
+made-with: (version: String) -> String
+made-with version = string/concat-all ["\"sqlite_version\":", json/print (JStr version)]
 
 facts: (String, List (List (String, Json))) -> String
 facts (name, all) =

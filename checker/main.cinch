@@ -8,10 +8,11 @@ import data/string as string
 import effect/fs as fs
 import effect/process as process
 import foreign/managed (with-alive)
+import text/scan (string-contains)
 
 import checker/bindings (bindings)
 import checker/schema as schema
-import checker/snapshot (render)
+import checker/snapshot (made-with, render)
 import checker/source (Source, Place, Problem, read, shown)
 import checker/tokens (tokens)
 import sqlite as sqlite
@@ -85,7 +86,10 @@ check work = do
       outcome <- on-schema schemas (\db -> compared db schemas sources)
       case outcome of
         Err problems -> complain problems
-        Ok text -> if work.is-check then compare-with work.snapshot text else save work.snapshot text
+        Ok text -> if work.is-check then do
+            version <- sqlite/version
+            compare-with work.snapshot version text
+          else save work.snapshot text
 
 -- | Each file with its text, and those that can't be read.
 read-all: List String -> [IO] (List (String, String), List String)
@@ -176,13 +180,16 @@ by-line: List Problem -> List Problem
 by-line problems = list/sort-by (\one other ->
   if one.place.line < other.place.line then LT else if one.place.line > other.place.line then GT else EQ) problems
 
-compare-with: String -> String -> [IO] Int
-compare-with file text = do
+compare-with: String -> (version: String) -> String -> [IO] Int
+compare-with file version text = do
   before <- read-file file
   case before of
-    Ok raw | string/from-bytes raw == Some text -> 0
     Err failed -> complain [string/concat-all [file, ": ", file-error failed]]
-    _ -> complain [file <> ": it's out of date. Run the same command without --check"]
+    Ok raw -> case string/from-bytes raw of
+      Some found | found == text -> 0
+      Some found | not (string-contains (made-with version) found) ->
+        complain [string/concat-all [file, ": it's from another version of SQLite. This is ", version, ". Compare with the same version, or run the same command without --check"]]
+      _ -> complain [file <> ": it's out of date. Run the same command without --check"]
 
 save: String -> String -> [IO] Int
 save file text = do

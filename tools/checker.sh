@@ -58,6 +58,10 @@ write() {
 }
 is "writing a snapshot" "exit 0" "$(write)"
 is "an up-to-date snapshot" "exit 0" "$(write --check)"
+sed -i.new 's/"sqlite_version":"[^"]*"/"sqlite_version":"3.1.4"/' people.json
+is "a snapshot from another SQLite" "people.json: it's from another version of SQLite. This is VERSION. Compare with the same version, or run the same command without --check
+exit 1" "$(write --check | sed 's/This is [0-9.]*\. /This is VERSION. /')"
+mv people.json.new people.json
 echo 'CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT;' >>schema.sql
 is "a stale snapshot" "people.json: it's out of date. Run the same command without --check
 exit 1" "$(write --check)"
