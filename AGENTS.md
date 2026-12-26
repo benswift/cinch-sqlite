@@ -6,15 +6,17 @@ built. Read [README.md](README.md) for how it's used,
 [ROADMAP.md](ROADMAP.md) for what comes next.
 
 - Run project commands with `mise exec --` or `mise run`: `setup` once, then
-  `lint` and `test`. Before a commit that changes Cinch code, run `test:memory`
-  and `test:optimised` too, and after a change to what `checker` claims of
-  columns, `test:random`. `tools/module.sh check|run FILE` covers one file.
+  `lint` and `test`. Before a commit that changes Cinch code, run `test:memory`,
+  `test:optimised` and, if there's a `.work/cinch/build`, `test:stage3` too, and
+  after a change to what `checker` claims of columns, `test:random`.
+  `tools/module.sh check|run FILE` covers one file.
 - Look for working syntax and library functions in `.work/cinch/packages/stdlib`
   and `.work/cinch/seed/tests/cinch`, and follow
   `.work/cinch/design/coding-style.md`. Cinch is too new to write from memory.
-- Format with `cinch fmt FILE...` of the compiler that's written in Cinch. The one
-  that `setup` builds has no formatter. Put a blank line after a file's first
-  comment, because `fmt` moves a comment with the import below it.
+- Format with `.work/cinch/build/bootstrap/stage3/cinch fmt FILE...`. The
+  compiler that `setup` builds where it finds no shared one has no formatter.
+  Put a blank line after a file's first comment, because `fmt` moves a comment
+  with the import below it.
 - The library has no C code. A Cinch package can't carry any, so each program
   that uses one would have to compile it.
 - Never infer a type that's narrower than SQLite guarantees. If the checker

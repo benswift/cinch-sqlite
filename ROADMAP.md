@@ -26,7 +26,7 @@ done.
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
 - **The compiler that's written in Cinch.** The test programs and the example
-  pass with it too, at the same revision, with `mise run test:stage3 FOLDER`.
+  pass with it too, at the same revision, with `mise run test:stage3`.
   `cinch-sqlite` doesn't build with it yet, because it can't tell the type of a
   record in some of the tool's lambdas. Done when it does, and CI runs both
   compilers.

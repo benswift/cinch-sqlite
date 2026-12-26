@@ -4,11 +4,11 @@
 # ///
 """Run the test programs with Stage 3, the compiler that's written in Cinch.
 
-    tools/stage3.py FOLDER [FILE...]
+    tools/stage3.py [FILE...]
 
-FOLDER is `build/bootstrap/stage3` in a checkout of the revision in tools/cinch-revision,
-after `tooling/bootstrap.sh --stage 3 build` there. Without a FILE it runs every program in
-tests and examples.
+Without a FILE it runs every program in tests and examples. A folder that projects share has
+this compiler, and `mise run setup` links that as .work/cinch. Elsewhere, build it with
+`tooling/bootstrap.sh --stage 3 build` in .work/cinch.
 
 Stage 3 has a command that finds the modules of a program by itself, but that one doesn't
 find the rules behind `deriving`. The other takes one file. So this writes the modules of a
@@ -29,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OWN = [ROOT / "src", ROOT, ROOT / "tests"]
 LIBRARY = ROOT / ".work/cinch/packages/stdlib"
+STAGE3 = ROOT / ".work/cinch/build/bootstrap/stage3"
 SQLITE = ROOT / ".work/sqlite3.o"
 
 
@@ -65,7 +66,7 @@ def joined(program: Path, base: set[str]) -> str:
     return "\n".join(f"-- source: {m}.cinch\n{text}" for m, text in texts.items())
 
 
-def attempt(program: Path, stage3: Path, base: set[str], objects: Path) -> str | None:
+def attempt(program: Path, base: set[str], objects: Path) -> str | None:
     """Build and run a program. The result is what went wrong."""
     runtime = json.loads(objects.read_text())["runtime_archive"]
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
@@ -74,11 +75,11 @@ def attempt(program: Path, stage3: Path, base: set[str], objects: Path) -> str |
         for snapshot in [*ROOT.glob("tests/*/*.json"), *program.parent.glob("*.json")]:
             if not (folder / snapshot.name).exists():
                 (folder / snapshot.name).symlink_to(snapshot)
-        options = ["--interfaces", stage3 / "base.cpk", "--objects", objects]
+        options = ["--interfaces", STAGE3 / "base.cpk", "--objects", objects]
         clang = shutil.which("clang") or "clang"
         build = ["build", "--clang", clang, runtime, folder / "program", "joined.cinch"]
         built = subprocess.run(
-            [stage3 / "cinch", *options, *build],
+            [STAGE3 / "cinch", *options, *build],
             cwd=folder,
             capture_output=True,
             text=True,
@@ -103,25 +104,24 @@ def attempt(program: Path, stage3: Path, base: set[str], objects: Path) -> str |
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: tools/stage3.py FOLDER [FILE...]", file=sys.stderr)
+    if not (STAGE3 / "cinch").exists():
+        print(f"there is no {STAGE3}: see tools/stage3.py", file=sys.stderr)
         return 2
-    stage3 = Path(sys.argv[1]).resolve()
-    programs = [Path(name).resolve() for name in sys.argv[2:]] or [
+    programs = [Path(name).resolve() for name in sys.argv[1:]] or [
         *sorted(ROOT.glob("tests/*.cinch")),
         *sorted(ROOT.glob("examples/*/main.cinch")),
     ]
-    base = packed(stage3 / "base.cpk")
+    base = packed(STAGE3 / "base.cpk")
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
         # Stage 3 links a program with one archive, so SQLite goes into a copy of it.
-        settings = json.loads((stage3 / "base-objects.json").read_text())
+        settings = json.loads((STAGE3 / "base-objects.json").read_text())
         archive = Path(shutil.copy(settings["runtime_archive"], name))
         archive.chmod(0o644)
         subprocess.run(["ar", "r", archive, SQLITE], check=True)
         objects = Path(name) / "objects.json"
         objects.write_text(json.dumps(settings | {"runtime_archive": str(archive)}))
         with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
-            results = pool.map(lambda p: attempt(p, stage3, base, objects), programs)
+            results = pool.map(lambda p: attempt(p, base, objects), programs)
             failed = 0
             for program, trouble in zip(programs, results, strict=True):
                 shown = program.relative_to(ROOT)
