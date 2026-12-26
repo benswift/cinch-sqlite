@@ -12,6 +12,7 @@ about a third of them.
 """
 
 import random
+import re
 import sys
 from dataclasses import dataclass
 
@@ -263,6 +264,9 @@ def query(depth: int) -> str:
         columns = R.sample(["id", "name", "n"], R.randint(1, 2))
         made = Source(some_name() if chance(0.8) else one("person", "pet"), columns)
         body = select(depth - 1, len(columns), names=columns, withs=withs)
+        if re.search(rf"\b{made.name}\b", body, re.IGNORECASE):
+            # This can make the table recursive, and its rows endless.
+            body += " LIMIT 20"
         listed = one("", f" ({', '.join(columns)})")
         parts.append(f"{made.name}{listed} AS {one('', 'MATERIALIZED ')}({body})")
         withs.append(made)
