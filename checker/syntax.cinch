@@ -125,6 +125,7 @@ data Source
   | Function (List String) (List Expr) (List String)
   | Rows Select (List String)
   | Group (List (Join, Source)) (List String)
+  -- ^ brackets that SQLite keeps: those around several, unless they come first
 
 data Statement
   | Reads Select
@@ -214,7 +215,8 @@ expression rule parts = case (rule, parts) of
   ("expr ::= expr COLLATE ID|STRING", [Exprs [inner], _, Word-of name]) -> Collate inner (lower name)
   ("expr ::= CAST LP expr AS typetoken RP", [_, _, Exprs [inner], _, Names words, _]) -> Cast inner (string/join words " ")
   ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist RP", [Word-of name, _, Flag distinct, Exprs arguments, _]) ->
-    Calls ({ ..call name, distinct, arguments })
+    if list/elem (lower name) ["iif", "if"] then let (branches, otherwise) = paired arguments in Choice [] branches otherwise
+      else Calls ({ ..call name, distinct, arguments })
   ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist ORDER BY sortlist RP", [Word-of name, _, Flag distinct, Exprs arguments, _, _, Exprs order, _]) ->
     Calls ({ ..call name, distinct, arguments, order })
   ("expr ::= ID|INDEXED|JOIN_KW LP STAR RP", Word-of name : _) -> Calls ({ ..call name, star = True })
@@ -245,6 +247,12 @@ expression rule parts = case (rule, parts) of
   (_, [Word-of sign, Exprs [one]]) -> Unary (lower sign) one
   (_, [Exprs [one], Word-of sign, Exprs [other]]) -> Binary (lower sign) one other
   _ -> Strange
+
+-- | The arguments of `iif`, which is a CASE that's written as a function.
+paired: List Expr -> (List (Expr, Expr), List Expr)
+paired arguments = case arguments of
+  condition : result : more -> let (branches, otherwise) = paired more in ((condition, result) : branches, otherwise)
+  _ -> ([], arguments)
 
 lower: Token -> String
 lower one = scan/string-downcase-ascii one.text
@@ -397,7 +405,7 @@ clause rule parts = case (rule, parts) of
   ("seltablist ::= stl_prefix LP select RP as on_using", [Joining front join, _, Selected rows, _, Names name, Matched on using]) ->
     Sources (front <> [({ ..join, on, using }, Rows rows name)])
   ("seltablist ::= stl_prefix LP seltablist RP as on_using", [Joining front join, _, Sources group, _, Names name, Matched on using]) ->
-    Sources (front <> [({ ..join, on, using }, Group group name)])
+    Sources (front <> bracketed (list/is-empty front) ({ ..join, on, using }) group name)
 
   ("with ::=", _) -> Withs []
   ("with ::= WITH wqlist", [_, all]) -> all
@@ -474,3 +482,18 @@ statement rule parts = case (rule, parts) of
   -- A semicolon at the end makes an empty statement after the first
   ("cmdlist ::= cmdlist ecmd", [whole, Other]) -> whole
   _ -> Other
+
+-- | Brackets in a FROM. SQLite takes them away from the first part if it has no name or
+-- condition of its own, and from a single source, which loses the name that it has inside.
+bracketed: Bool -> Join -> List (Join, Source) -> List String -> List (Join, Source)
+bracketed is-first join inside alias = case inside of
+  _ | is-first && list/is-empty alias && list/is-empty join.on && list/is-empty join.using -> inside
+  [(_, only)] -> [(join, renamed only alias)]
+  _ -> [(join, Group inside alias)]
+
+renamed: Source -> List String -> Source
+renamed source alias = case source of
+  Table name _ -> Table name alias
+  Function name arguments _ -> Function name arguments alias
+  Rows select _ -> Rows select alias
+  Group inside _ -> Group inside alias
