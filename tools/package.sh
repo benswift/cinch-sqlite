@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build and run each example in a project of its own, which takes the library as a package. Its
+# package.toml has the lines that the README tells people to add.
+set -eu
+cd "$(dirname "$0")/.."
+
+root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
+trap 'rm -rf "$root"' EXIT
+trap 'exit 1' INT TERM
+
+# For systems without SQLite's development files
+ar rcs "$root/libsqlite3.a" .work/sqlite3.o
+export LIBRARY_PATH="$root"
+
+for example in examples/*/; do
+    name=$(basename "$example")
+    project=$root/$name
+    mkdir "$project"
+    cp "$example"*.cinch "$example"*.json "$project"
+    {
+        printf 'schema = 2\nname = "example/%s"\nversion = "0.1.0"\nmodules = [{ path = "main.cinch" }]\n\n' "$name"
+        # shellcheck disable=SC2016
+        sed -n '/^```toml$/,/^```$/ { /^```/! p; }' README.md | sed "s|\.\./cinch-sqlite|$PWD|"
+    } >"$project/package.toml"
+    (cd "$project" && cinch build main.cinch --no-specialise-arguments -o program && ./program >said)
+    diff "${example}output.txt" "$project/said"
+    echo "ok $example as a project that depends on the package"
+done
