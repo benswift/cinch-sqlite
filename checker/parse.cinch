@@ -1,0 +1,185 @@
+-- Reading a statement as SQLite does.
+--
+-- SQLite's parser is made by Lemon, from a grammar that says what each part of a statement can
+-- be made of. checker/grammar has the tables that Lemon makes. The parser goes along the words
+-- with a stack of parts. The state on top of the stack and the next word decide whether that
+-- word goes on the stack too, or whether the topmost parts are all that a rule needs. Then what
+-- the rule makes takes their place.
+
+import algebra/semigroup
+import data/array as array
+import data/char as char
+import data/list as list
+import data/map (Map)
+import data/map as map-of
+import data/nat as nat
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/grammar as table
+import checker/tokens (Blob, Decimal, Number, Parameter, Quoted, Sign, Text, Token, Word, and-then)
+
+export Grammar, grammar, Node (..), parsed
+
+-- | A word of a statement, or what a rule makes of its parts. The text of the rule says what
+-- they are, as in `expr ::= expr AND expr`.
+data Node
+  | Written Token
+  | Made String (List Node)
+
+data Production = { makes: Nat, size: Nat, text: String }
+
+-- | The tables, ready to look things up in. A symbol is the number of a kind of word or part.
+data Grammar =
+  { actions: Array Nat
+  , lookaheads: Array Nat
+  , shifts: Array Nat
+  , defaults: Array Nat
+  , fallbacks: Array Nat
+  , gotos: Array Nat
+  , rules: Array Production
+  , symbols: Map String Nat
+  , keywords: Map String String
+  }
+
+grammar: Unit -> Grammar
+grammar _ = Grammar
+  { actions = numbers table/actions
+  , lookaheads = numbers table/lookaheads
+  , shifts = numbers table/shifts
+  , defaults = numbers table/defaults
+  , fallbacks = numbers table/fallbacks
+  , gotos = numbers table/gotos
+  , rules = array/from-list (list/filter-map production (scan/string-split-on "\n" table/rules))
+  , symbols = map-of/from-pairs (map (\(number, name) -> (name, number)) (list/indexed (scan/string-words table/symbols)))
+  , keywords = map-of/from-pairs (list/filter-map pair (scan/string-split-on "\n" table/keywords))
+  }
+
+numbers: String -> Array Nat
+numbers text = array/from-list (map number (scan/string-words text))
+
+number: String -> Nat
+number digits = list/foldl (\total c -> 10 * total + nat/saturating-sub (char/code c) 48) 0 (string/unpack digits)
+
+production: String -> Option Production
+production line = case scan/string-words line of
+  makes : size : words -> Some (Production { makes = number makes, size = number size, text = scan/string-unwords words })
+  _ -> None
+
+pair: String -> Option (String, String)
+pair line = case scan/string-words line of
+  [word, name] -> Some (word, name)
+  _ -> None
+
+number-at: Array Nat -> Nat -> Nat
+number-at numbers at = option/from 0 (array/get numbers at)
+
+symbol-named: Grammar -> String -> Nat
+symbol-named grammar name = option/from 0 (map-of/lookup name grammar.symbols)
+
+-- Words
+
+-- | The grammar's name for a word by itself.
+name-of: Grammar -> Token -> String
+name-of grammar one = case one.kind of
+  Word -> option/from "ID" (map-of/lookup (scan/string-upcase-ascii one.text) grammar.keywords)
+  Quoted -> "ID"
+  Parameter -> "VARIABLE"
+  Number -> number-name "INTEGER" one
+  Decimal -> number-name "FLOAT" one
+  Text -> "STRING"
+  Blob -> "BLOB"
+  Sign -> option/from "ILLEGAL" (list/lookup one.text signs)
+
+-- | A number can have underscores between its digits.
+number-name: String -> Token -> String
+number-name name one = if list/elem '_' (string/unpack one.text) then "QNUMBER" else name
+
+signs: List (String, String)
+signs =
+  [("(", "LP"), (")", "RP"), (",", "COMMA"), (".", "DOT"), (";", "SEMI")
+  , ("=", "EQ"), ("==", "EQ"), ("<>", "NE"), ("!=", "NE"), ("<", "LT"), ("<=", "LE"), (">", "GT"), (">=", "GE")
+  , ("+", "PLUS"), ("-", "MINUS"), ("*", "STAR"), ("/", "SLASH"), ("%", "REM"), ("||", "CONCAT"), ("->", "PTR"), ("->>", "PTR")
+  , ("&", "BITAND"), ("|", "BITOR"), ("~", "BITNOT"), ("<<", "LSHIFT"), (">>", "RSHIFT")]
+
+-- | The words of a statement with their symbols. WINDOW, OVER and FILTER are only keywords
+-- in front of certain others, and otherwise names.
+numbered: Grammar -> Bool -> List Token -> List (Nat, Token)
+numbered grammar after-bracket words = case words of
+  [] -> []
+  one : rest ->
+    let
+      name = case (name-of grammar one, map (name-of grammar) (list/take 2 rest)) of
+        ("WINDOW", next) -> case next of
+          [first, "AS"] | can-be-name grammar first -> "WINDOW"
+          _ -> "ID"
+        ("OVER", next) -> case next of
+          first : _ | after-bracket && (first == "LP" || can-be-name grammar first) -> "OVER"
+          _ -> "ID"
+        ("FILTER", next) -> case next of
+          "LP" : _ | after-bracket -> "FILTER"
+          _ -> "ID"
+        (other, _) -> other
+    in (symbol-named grammar name, one) : numbered grammar (name == "RP") rest
+
+can-be-name: Grammar -> String -> Bool
+can-be-name grammar name =
+  list/elem name ["ID", "STRING", "JOIN_KW", "WINDOW", "OVER"] || fallback grammar (symbol-named grammar name) == Some (symbol-named grammar "ID")
+
+-- | What a keyword is where it can't be one: mostly a name.
+fallback: Grammar -> Nat -> Option Nat
+fallback grammar symbol = case number-at grammar.fallbacks symbol of
+  0 -> None
+  other -> Some other
+
+-- Parts
+
+-- | The tree of a statement, unless its syntax isn't in this grammar.
+parsed: Grammar -> List Token -> Option Node
+parsed grammar words =
+  let
+    end = Token { kind = Sign, text = ";", start = 0, end = 0 }
+    -- A statement ends with a semicolon, and the text of all statements with the symbol 0
+    symbols = numbered grammar False words <> [(symbol-named grammar "SEMI", end), (0, end)]
+  -- Few words complete more than ten parts
+  in run grammar (100 * list/length-nat symbols) [] symbols
+
+run: Grammar -> Nat -> List (Nat, Node) -> List (Nat, Token) -> Option Node
+run grammar left stack words = if left == 0 then None else case words of
+  [] -> None
+  (symbol, one) : rest ->
+    let action = next grammar (state stack) symbol
+    in if action >= table/first-reduce then (case array/get grammar.rules (nat/saturating-sub action table/first-reduce) of
+        Some rule -> run grammar (left - 1) (reduced grammar rule stack) words
+        None -> None)
+      else if action <= table/last-state then run grammar (left - 1) ((action, Written one) : stack) rest
+      -- With this word, a rule has all of its parts
+      else if action >= table/first-shift-reduce && action <= table/last-shift-reduce then
+        run grammar (left - 1) ((nat/saturating-sub action table/first-shift-reduce + table/first-reduce, Written one) : stack) rest
+      else if action == table/accepting then map (\(_, whole) -> whole) (list/head stack)
+      else None
+
+state: List (Nat, Node) -> Nat
+state stack = case stack of
+  (top, _) : _ -> top
+  [] -> 0
+
+-- | What to do in a state when a word comes: go to another state, use a rule, or stop.
+next: Grammar -> Nat -> Nat -> Nat
+next grammar here symbol = if here > table/last-state then here else
+  option/from (number-at grammar.defaults here)
+    (option/or-else (action-for grammar here symbol) (and-then (action-for grammar here) (fallback grammar symbol)))
+
+action-for: Grammar -> Nat -> Nat -> Option Nat
+action-for grammar here symbol =
+  let at = number-at grammar.shifts here + symbol
+  in if array/get grammar.lookaheads at == Some symbol then array/get grammar.actions at else None
+
+-- | Put what a rule makes in the place of its parts.
+reduced: Grammar -> Production -> List (Nat, Node) -> List (Nat, Node)
+reduced grammar rule stack =
+  let
+    (parts, below) = list/split-at rule.size stack
+    at = nat/saturating-sub (number-at grammar.gotos (state below) + rule.makes) table/least-goto
+  in (number-at grammar.actions at, Made rule.text (list/reverse (map (\(_, part) -> part) parts))) : below

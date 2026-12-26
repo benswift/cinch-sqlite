@@ -4,9 +4,11 @@
 
 import algebra/semigroup
 import data/list as list
+import data/option as option
 import data/string as string
 
 import checker/describe (describe)
+import checker/parse (Grammar, parsed)
 import checker/results (Known, known)
 import checker/schema as schema
 import checker/tokens (tokens, trees)
@@ -26,32 +28,34 @@ each act all = case all of
 
 -- | What's claimed of a statement's columns, and which values show that a claim is false, for
 -- each of the databases. If SQLite can't run it, its error is in place of the claims.
-tried: String -> [IO] List (String, Result String (String, List String))
-tried sql = each (\(label, fill) -> do
-  outcome <- on-database sql fill
+tried: Grammar -> String -> [IO] List (String, Result String (String, List String))
+tried table sql = each (\(label, fill) -> do
+  outcome <- on-database table sql fill
   (label, outcome)) databases
 
-on-database: String -> String -> [IO] Result String (String, List String)
-on-database sql fill = do
+on-database: Grammar -> String -> String -> [IO] Result String (String, List String)
+on-database table sql fill = do
   opened <- sqlite/open-in-memory
   case opened of
     Err failed -> Err (sqlite/explain failed)
     Ok db -> do
-      outcome <- compared (borrow db) sql fill
+      outcome <- compared table (borrow db) sql fill
       sqlite/close db
       case outcome of
         Err failed -> Err (sqlite/explain failed)
         Ok (claims, wrong) -> Ok (string/join (map shown claims) ", ", wrong)
 
-compared: Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Known, List String)
-compared db sql fill = do
+compared: Grammar -> Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Known, List String)
+compared table db sql fill = do
   _ <-? sqlite/exec-script db tables
   _ <-? sqlite/exec-script db fill
   known-schema <-? schema/read db
   described <-? describe db sql
-  let claims = known known-schema (trees (tokens sql)) described
+  let
+    claims = known known-schema (trees (tokens sql)) described
+    unread = if option/is-none (parsed table (tokens sql)) then ["the tool can't read it"] else []
   rows <-? sqlite/query db (sqlite/dynamic sql (\row -> values row (list/length claims) 0)) []
-  Ok (claims, list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
+  Ok (claims, unread <> list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
 
 values: Ref Row -> Int -> I32 -> [IO] Result Error (List Value)
 values row left column = if left <= 0 then Ok [] else do

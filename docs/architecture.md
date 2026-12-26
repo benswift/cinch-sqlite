@@ -105,6 +105,8 @@ view keeps it inside the function that reads the row.
 | `schema`     | asks SQLite about the tables, their columns, keys and indexes                                                 |
 | `describe`   | asks SQLite about a statement: whether it writes, its parameters, and the table and column behind each result |
 | `tokens`     | tells the words of a statement from its texts and comments                                                    |
+| `grammar`    | SQLite's grammar, as tables for a parser                                                                      |
+| `parse`      | makes a tree of a statement with that grammar                                                                 |
 | `parameters` | works out what each parameter holds                                                                           |
 | `results`    | works out what each column of the result holds                                                                |
 | `names`      | makes the names in Cinch                                                                                      |
@@ -114,15 +116,18 @@ view keeps it inside the function that reads the row.
 | `snapshot`   | writes the JSON                                                                                               |
 | `main`       | reads the command line and the files                                                                          |
 
-SQLite decides what a statement means, and there's no parser of SQL in the tool.
-It looks at the words of a statement for two questions that SQLite doesn't
-answer:
+SQLite decides what a statement means. The tool looks at the words of a statement
+for two questions that SQLite doesn't answer:
 
 - **Can a column be NULL here, although its table says `NOT NULL`?** `results`
   says that it can't only if the rows come straight from tables, without an
   outer join and without an aggregate over all rows.
 - **Which column does a parameter belong to?** `parameters` only answers if the
   two stand beside each other.
+
+Types of expressions need more than the words. `parse` reads a statement with
+[SQLite's own grammar](decisions/sqlites-grammar.md), and nothing uses its tree
+yet.
 
 If neither SQLite nor these rules give a type, the tool reports it and says what
 to write. [sql-support.md](sql-support.md) lists the rules.
@@ -133,4 +138,5 @@ constraint allows.
 
 `mise run test:random` tests the first of these rules. It makes a hundred
 thousand random statements, runs each on three small databases, and compares
-every value with what the tool found for its column.
+every value with what the tool found for its column. A statement that SQLite can
+read and `parse` can't is a failure there too.

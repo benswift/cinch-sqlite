@@ -10,6 +10,7 @@ import effect/fs as fs
 import effect/process as process
 import text/scan as scan
 
+import checker/parse (Grammar, grammar)
 import support/claims (each, tried)
 
 data Outcome
@@ -35,14 +36,15 @@ main = do
 
 try-all: List String -> [IO] Int
 try-all statements = do
-  outcomes <- each outcome-of statements
+  let table = grammar ()
+  outcomes <- each (outcome-of table) statements
   let number = \expected -> string/from-int (list/length (list/filter (\one -> one == expected) outcomes))
   print (string/concat-all [number AsClaimed, " statements gave what was claimed, ", number Otherwise, " didn't, and SQLite couldn't run ", number Failed])
   if list/elem Otherwise outcomes then 1 else 0
 
-outcome-of: String -> [IO] Outcome
-outcome-of sql = do
-  tries <- tried sql
+outcome-of: Grammar -> String -> [IO] Outcome
+outcome-of table sql = do
+  tries <- tried table sql
   let wrong = list/concat-map (\(database, one) -> case one of
         Ok (_, values) -> map (\value -> string/concat-all [database, ": ", value]) values
         Err _ -> []) tries

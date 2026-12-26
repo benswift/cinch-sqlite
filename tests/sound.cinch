@@ -2,13 +2,15 @@
 
 import effect/test (Case, Check, assert, assert-eq)
 
+import checker/parse (grammar)
 import support/check (run-cases)
 import support/claims (each, tried)
 
 main: [IO] Int
 main = do
+  let table = grammar ()
   cases <- each (\(sql, expected) -> do
-    outcomes <- tried sql
+    outcomes <- tried table sql
     Case sql (\_ -> map (\(database, outcome) -> case outcome of
       Ok found -> assert-eq database (expected, []) found
       Err why -> assert why False) outcomes)) statements

@@ -46,7 +46,8 @@ has its own SQL parser and makes Kotlin from named queries in files.
 - **Different:** it verifies the migrations from database files of old versions,
   which somebody has to save. Here they start from nothing, so every version
   between is tried.
-- **Left out:** its own grammar of SQL, which has to follow SQLite's for ever.
+- **Left out:** its own grammar of SQL, which has to follow SQLite's for ever. The
+  tool here [takes SQLite's](decisions/sqlites-grammar.md).
 - **A warning:** the type of a `CASE` is
   [that of its first branch](https://github.com/sqldelight/sqldelight/blob/20a8d09f703e9bf9764e8be1b87ddebf34d948e4/sqldelight-compiler/src/main/kotlin/app/cash/sqldelight/core/lang/util/ExprUtil.kt#L205).
   Here an expression whose type SQLite doesn't give is an error that says what
@@ -71,11 +72,9 @@ tables with rows.
 ## syntaqlite
 
 [syntaqlite](https://github.com/LalitMaganti/syntaqlite/tree/ed056bad41b4caf98b6c43e33ed55b52257a5c71)
-is SQLite's own grammar as a C library that gives a syntax tree. It could be the
-parser for M5, which has to see inside expressions. Its analyser finds the names
-in a statement, and knows nothing of types or NULLs yet. The first checker does
-without a parser: it asks SQLite what a statement does, and only trusts
-`NOT NULL` in statements of a simple shape.
+is SQLite's own grammar as a C library that gives a syntax tree. Its analyser
+finds the names in a statement, and knows nothing of types or NULLs yet. The
+tool uses the same grammar [without the C](decisions/sqlites-grammar.md).
 
 ## What SQLite says
 

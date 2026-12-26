@@ -1,0 +1,95 @@
+-- That the tool can read the statements that SQLite can, and no others. SQLite is asked about each
+-- one too, so nothing here says which they are.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+import text/scan as scan
+
+import checker/describe (describe)
+import checker/parse (Grammar, Made, Node, Written, grammar, parsed)
+import checker/tokens (tokens)
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import support/check (in-memory, run-cases)
+import support/claims (each)
+
+main: [IO] Int
+main = do
+  let table = grammar ()
+  statements <- in-memory "statements" (all table)
+  run-cases [statements, Case "how a statement is put together" (\_ -> shapes table)]
+
+all: Grammar -> Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+all table db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE t (a, b, c); CREATE VIRTUAL TABLE words USING fts5 (body)"
+  checks <- each (\sql -> do
+    described <- describe db sql
+    let is-sql = case described of
+          Ok _ -> True
+          -- Another error comes after SQLite has read all of it
+          Err why -> not (list/any (\part -> scan/string-contains part (sqlite/message why)) ["syntax error", "unrecognized token", "incomplete input"])
+    assert-eq sql is-sql (option/is-some (parsed table (tokens sql)))) statements
+  -- Otherwise a mistake above could pass each of them
+  Ok (assert "some are SQL" (list/any (\sql -> option/is-some (parsed table (tokens sql))) statements) : checks)
+
+statements: List String
+statements =
+  ["SELECT 1", "SELECT 1;", "", ";", "SELECT", "SELECT 1 2", "SELECT 1,", "SELECT (1", "SELECT 1)", "SELECT a FROM", "nonsense"
+  , "SELECT 1, 1.5, .5, 1e5, 0x1F, 1_000, 1_0.5, 'text', x'00FF', NULL, CURRENT_TIMESTAMP, TRUE"
+  , "SELECT ?, ?2, :a, @b, $c", "SELECT a AS 'text', b \"quoted\", c [name], a `name` FROM t"
+  , "SELECT -a, +a, ~a, NOT a, a + b - c * a / b % c || a, a < b, a <= b, a > b, a >= b, a = b, a == b, a <> b, a != b FROM t"
+  , "SELECT a & b | c << 1 >> 2, a -> 'x', a ->> 'x', a - > b FROM t", "SELECT a -> 'x', a ->> 'x' FROM t"
+  , "SELECT a IS b, a IS NOT b, a IS DISTINCT FROM b, a IS NOT DISTINCT FROM b, a ISNULL, a NOTNULL, a NOT NULL FROM t"
+  , "SELECT a LIKE 'x', a NOT LIKE 'x' ESCAPE '!', a GLOB 'x', a NOT IN (1, 2), a IN (), a IN t, a IN (SELECT 1) FROM t"
+  , "SELECT a BETWEEN 1 AND 2 AND b, a NOT BETWEEN 1 AND 2, a BETWEEN 1 FROM t", "SELECT a BETWEEN 1 AND 2 AND b FROM t"
+  , "SELECT CASE a WHEN 1 THEN 2 END, CASE WHEN a THEN b ELSE c END, CAST(a AS TEXT), CAST(a AS VARCHAR(3, 4)), CAST(a AS) FROM t"
+  , "SELECT CASE a END FROM t", "SELECT CAST(a TEXT) FROM t", "SELECT (a, b) = (1, 2), EXISTS (SELECT 1), (SELECT 1), (VALUES (1)) FROM t"
+  , "SELECT count(*), count(DISTINCT a), group_concat(a, ',' ORDER BY b DESC NULLS LAST), max(a) FILTER (WHERE b) FROM t"
+  , "SELECT max(a) OVER (), max(a) FILTER (WHERE b) OVER w, max(a) OVER (w ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM t WINDOW w AS (PARTITION BY a ORDER BY b), x AS (w)"
+  , "SELECT * FROM t, t AS u JOIN t v ON 1 LEFT JOIN t w USING (a, b) NATURAL FULL OUTER JOIN t x CROSS JOIN (t y) CROSS JOIN (SELECT 1) z"
+  , "SELECT * FROM t LEFT t u", "SELECT * FROM (t u JOIN t v) AS w, json_each('[1]') AS x, main.t INDEXED BY i, t NOT INDEXED"
+  , "SELECT DISTINCT a FROM t WHERE b GROUP BY c, a HAVING count(*) > 1 ORDER BY 1 LIMIT 2 OFFSET 3", "SELECT ALL a FROM t LIMIT 1, 2"
+  , "SELECT a FROM t LIMIT 1 WHERE a", "SELECT a FROM t UNION SELECT 1 UNION ALL VALUES (1), (2) EXCEPT SELECT 2 INTERSECT SELECT 3 ORDER BY 1"
+  , "VALUES (1, 2), (3, 4)", "VALUES ()", "WITH u (a) AS (SELECT 1), v AS NOT MATERIALIZED (SELECT 2) SELECT * FROM u, v"
+  , "WITH RECURSIVE u (n) AS MATERIALIZED (VALUES (1) UNION ALL SELECT n + 1 FROM u WHERE n < 5) SELECT n FROM u"
+  -- Names that are also keywords
+  , "SELECT over, filter, window, abort, natural.a, left.b FROM (SELECT 1 AS over, 2 AS filter, 3 AS window, 4 AS abort), t AS natural, t AS left", "SELECT 1 FROM t left"
+  , "SELECT count(*) over, count(*) filter, count(*) window FROM t", "SELECT count(*) OVER over FROM t WINDOW over AS ()"
+  , "SELECT count(*) OVER window FROM t WINDOW window AS (), window2 AS ()", "SELECT a window FROM t window", "SELECT max(a) FILTER, max(a) OVER (b) FROM t"
+  , "SELECT select FROM t", "SELECT 1 AS select", "SELECT 1 AS table", "SELECT a FROM t AS where", "SELECT replace('a', 'b', 'c'), glob('a', 'b'), like('a', 'b') FROM t"
+  , "SELECT a FROM t AS cross, t AS full, t AS inner, t AS outer, t AS right", "SELECT rowid FROM t indexed"
+  -- Changes
+  , "INSERT INTO t VALUES (1, 2, 3)", "INSERT OR REPLACE INTO main.t AS u (a, b) SELECT 1, 2 WHERE 1 ON CONFLICT (a) WHERE b DO UPDATE SET a = excluded.a, (b, c) = (1, 2) WHERE u.a ON CONFLICT DO NOTHING RETURNING *, a AS x"
+  , "INSERT INTO t DEFAULT VALUES RETURNING a", "REPLACE INTO t (a) VALUES (1)", "INSERT t VALUES (1)", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO NOTHING ON CONFLICT DO UPDATE SET a = 1"
+  , "WITH u AS (SELECT 1 AS n) UPDATE OR IGNORE t AS v SET a = 1, (b, c) = (SELECT 1, 2) FROM u, t w WHERE v.a = n RETURNING a, v.b", "UPDATE t SET", "UPDATE t a = 1"
+  , "DELETE FROM t", "DELETE FROM t AS u WHERE u.a RETURNING *", "WITH u AS (SELECT 1) DELETE FROM t INDEXED BY i WHERE a IN u", "DELETE t"
+  , "INSERT INTO words (words, rank) VALUES ('rank', 'bm25(1.0)')", "SELECT highlight(words, 0, '<', '>') FROM words WHERE words MATCH 'a' ORDER BY rank"
+  -- Others
+  , "CREATE TABLE u (a INTEGER PRIMARY KEY, b TEXT NOT NULL DEFAULT 'x' CHECK (b <> ''), c AS (a + 1) STORED, FOREIGN KEY (a) REFERENCES t (a) ON DELETE CASCADE) STRICT, WITHOUT ROWID"
+  , "CREATE VIEW IF NOT EXISTS u (a) AS SELECT 1", "CREATE UNIQUE INDEX u ON t (a COLLATE NOCASE DESC, lower(b)) WHERE c", "CREATE TRIGGER u AFTER UPDATE OF a ON t WHEN new.a BEGIN UPDATE t SET a = 1; SELECT RAISE(ABORT, 'no'); END"
+  , "EXPLAIN QUERY PLAN SELECT 1", "PRAGMA table_info(t)", "ALTER TABLE t RENAME TO u", "BEGIN IMMEDIATE", "DROP TABLE IF EXISTS u"]
+
+shapes: Grammar -> List Check
+shapes table = map (\(sql, expected) -> assert-eq sql expected (option/maybe "none" (shown False) (parsed table (tokens (string/concat "SELECT " sql)))))
+  [("a + b * c - d", "((a + (b * c)) - d)")
+  , ("a OR b AND NOT c = d", "(a OR (b AND (NOT (c = d))))")
+  , ("(a OR b) AND c", "((( (a OR b) )) AND c)")
+  , ("- a || b", "((- a) || b)")
+  , ("a BETWEEN b AND c AND d", "((a BETWEEN b AND c) AND d)")
+  , ("a IS NOT b = c", "((a IS NOT b) = c)")
+  , ("a LIKE b COLLATE c", "(a LIKE (b COLLATE c))")]
+
+-- | The first expression of a SELECT, with brackets around each that has an operator in it.
+shown: Bool -> Node -> String
+shown inside node = case node of
+  Written one -> if inside then one.text else ""
+  Made rule parts ->
+    let
+      is-expression = scan/string-starts-with "expr ::=" rule
+      texts = list/filter (\one -> one /= "") (list/map (\part -> shown (inside || is-expression) part) parts)
+    in if is-expression && list/length texts > 1 then string/concat-all ["(", string/join texts " ", ")"]
+      else if inside || is-expression then string/join texts " "
+      else option/from "" (list/head texts)

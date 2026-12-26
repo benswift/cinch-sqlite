@@ -58,5 +58,5 @@ description = "Run the test programs with the compiler that's written in Cinch, 
 run = "uv run tools/stage3.py"
 
 [tasks.lint]
-description = "Check the shell scripts, the imports and the code in the README"
-run = ["shellcheck tools/*.sh", "uv run tools/imports.py", "uv run tools/readme.py"]
+description = "Check the shell scripts, the imports, the code in the README and the grammar"
+run = ["shellcheck tools/*.sh", "uv run tools/imports.py", "uv run tools/readme.py", "uv run tools/grammar.py --check"]
