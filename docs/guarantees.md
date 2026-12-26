@@ -62,6 +62,7 @@ something, in a database that has others.
   holds exactly. SQLite would convert each of these without a word.
 - **The number of values and the names of parameters.** SQLite takes a missing
   one to be NULL.
+- **NaN.** SQLite takes that to be NULL too, so a call that passes one fails.
 - **The columns of a statement that names them,** as checked statements do,
   once, when it's compiled. So a `SELECT *` fails if the table has changed, and
   doesn't put values in the wrong fields.

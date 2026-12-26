@@ -296,8 +296,7 @@ bind-in-order compiled sql lends wanted at values = case values of
   value : rest -> do
     let index = wrapping-add-i32 at 1
     if index > wanted then miscounted sql wanted (wrapping-add-i32 at (list/foldl (\total _ -> wrapping-add-i32 total 1) 0 values)) else do
-      code <- bind-one compiled index lends value
-      _ <-? checked code compiled sql
+      _ <-? bound compiled sql index lends value
       bind-in-order compiled sql lends wanted index rest
 
 bind-by-name: I64 -> String -> (lends: Bool) -> List (String, Value) -> [IO] Result Error Unit
@@ -306,12 +305,19 @@ bind-by-name compiled sql lends values = case values of
   (name, value) : rest -> do
     index <- ffi/with-text name (\address _ -> ffi/bind-parameter-index compiled address)
     if index == 0 then unfit sql (string/concat-all ["it has no parameter ", name]) else do
-      code <- bind-one compiled index lends value
-      _ <-? checked code compiled sql
+      _ <-? bound compiled sql index lends value
       bind-by-name compiled sql lends rest
 
 miscounted: String -> I32 -> I32 -> [IO] Result Error Unit
 miscounted sql wanted given = unfit sql (string/concat-all ["it has ", number wanted, " parameters, and got ", number given, " values"])
+
+-- | SQLite would take NaN for NULL, and the type of a parameter says whether it can be that.
+bound: I64 -> String -> I32 -> (lends: Bool) -> Value -> [IO] Result Error Unit
+bound compiled sql index lends value = case value of
+  Real fraction | fne-f64 fraction fraction -> unfit sql (string/concat-all ["its parameter ", number index, " is NaN, which SQLite would take for NULL"])
+  _ -> do
+    code <- bind-one compiled index lends value
+    checked code compiled sql
 
 -- | SQLite takes a missing address to be NULL, so an empty text or blob needs another. The
 -- bytes of a `Text` are made here and gone when this returns, so it copies those.

@@ -47,7 +47,7 @@ storage db = do
   let
     given =
       [Null, Integer 0, Integer 9223372036854775807, Integer (-9223372036854775808)
-      , Real 0.5, Real 1.0e300, Text "", Text "naïve 日本語 🦆", Text "a\u{0}b", Blob (bytes/new 0), Blob (string/to-bytes "\u{0}\u{1}")]
+      , Real 0.5, Real 1.0e300, Real (mul-f64 1.0e300 1.0e300), Text "", Text "naïve 日本語 🦆", Text "a\u{0}b", Blob (bytes/new 0), Blob (string/to-bytes "\u{0}\u{1}")]
   _ <-? sqlite/exec-script db "CREATE TABLE thing (at INTEGER PRIMARY KEY, what ANY) STRICT"
   _ <-? sqlite/exec-each db (sqlite/command "INSERT INTO thing (what) VALUES (?)") (list/map (\one -> [one]) given)
   found <-? sqlite/query db (sqlite/dynamic "SELECT what FROM thing ORDER BY at" (\row -> one-value row)) []
@@ -58,7 +58,7 @@ storage db = do
     Ok (class, size))) [Utf8 (string/to-bytes "né")]
   nothing <-? sqlite/query-one db (sqlite/dynamic "SELECT typeof(?)" (\row -> sqlite/text row 0)) [Utf8 (bytes/new 0)]
   Ok [assert-eq "what was stored" given found
-     , assert-eq "its classes" ["null", "integer", "integer", "integer", "real", "real", "text", "text", "text", "blob", "blob"] classes
+     , assert-eq "its classes" ["null", "integer", "integer", "integer", "real", "real", "real", "text", "text", "text", "blob", "blob"] classes
      , assert-eq "bytes as text" ("text", 2) bytes
      , assert-eq "no bytes as text" "text" nothing]
 
@@ -103,6 +103,9 @@ parameters db = do
   let
     both = sqlite/dynamic "SELECT ?1 || ?2" (\row -> sqlite/text row 0)
     named = sqlite/dynamic-named "SELECT :one || $other || :one" (\row -> sqlite/text row 0)
+    nan = div-f64 0.0 0.0
+  strange <- sqlite/query-one db both [Text "a", Real nan]
+  odd <- sqlite/query-one db named [(":one", Real nan), ("$other", Text "-")]
   few <- sqlite/query-one db both [Text "a"]
   many <- sqlite/query-one db both [Text "a", Text "b", Text "c", Text "d"]
   right <-? sqlite/query-one db both [Text "a", Text "b"]
@@ -114,7 +117,9 @@ parameters db = do
      , assert-eq "enough" "ab" right
      , assert-eq "by name, in any order" "x-x" joined
      , because "a name left out" "it has 2 parameters, and got 1 values" forgotten
-     , because "a name that isn't there" "it has no parameter :two" unknown]
+     , because "a name that isn't there" "it has no parameter :two" unknown
+     , because "NaN" "its parameter 2 is NaN, which SQLite would take for NULL" strange
+     , because "NaN by name" "its parameter 1 is NaN, which SQLite would take for NULL" odd]
 
 shape: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 shape db = do
