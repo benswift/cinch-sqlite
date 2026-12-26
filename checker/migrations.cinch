@@ -13,7 +13,7 @@ import text/scan as scan
 import checker/schema (Made, is-same, made-by)
 import checker/source (Place, Problem, error-line)
 import checker/tokens (
-  Kind, Literal, Parameter, Quoted, Sign, Token, Word, any-word, is-sign, is-word, named, tokens
+  Kind, Parameter, Quoted, Sign, Token, Word, any-word, is-sign, is-word, named, tokens
 )
 import checker/trial (trial)
 import sqlite (Conn, Error, Migration, Migrations, ReadWrite, Text)
@@ -182,9 +182,9 @@ spelt one =
   in case one.kind of
     Word -> scan/string-downcase-ascii one.text
     Quoted -> string/concat "\"" one.text
-    Literal -> string/concat-all ["'", quotes, one.text]
     Parameter -> one.text
     Sign -> one.text
+    _ -> string/concat-all ["'", quotes, one.text]
 
 -- Running them
 

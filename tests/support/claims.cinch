@@ -9,8 +9,8 @@ import data/string as string
 import checker/describe (describe)
 import checker/results (Known, known)
 import checker/schema as schema
-import checker/source (Class, class-name)
 import checker/tokens (tokens, trees)
+import checker/values (Class, class-name)
 import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
 import sqlite as sqlite
 

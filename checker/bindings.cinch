@@ -11,8 +11,9 @@ import checker/parameters (Use, bare, settled, uses)
 import checker/results (Outcome, decided, known)
 import checker/schema (Column, Ordinary, Schema, Table)
 import checker/schema as schema
-import checker/source (Asked, Class, Given, Place, Problem, Source, Wanted)
+import checker/source (Asked, Given, Place, Problem, Source, Wanted)
 import checker/tokens (Token, Tree, any-word, tokens, trees)
+import checker/values (Class)
 import sqlite (Conn, Error, Failed, Failure)
 import sqlite as sqlite
 import sqlite/error (line-at)

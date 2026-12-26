@@ -9,7 +9,7 @@ import text/show (show)
 
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table)
 import checker/schema as schema
-import checker/source (class-name)
+import checker/values (class-name)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)

@@ -6,20 +6,23 @@ import effect/test (Case, Check, assert-eq)
 import text/scan as scan
 
 import checker/tokens (
-  Group, Leaf, Literal, Parameter, Quoted, Sign, Token, Tree, Word, tokens, trees
+  Blob, Decimal, Group, Leaf, Number, Parameter, Quoted, Sign, Text, Token, Tree, Word, tokens,
+  trees
 )
 import support/check (run-cases)
 
 main: [IO] Int
 main = run-cases
   [Case "words" (\_ ->
-      [assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, l:1.5e-3 s:+ l:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
-      , assert-eq "exponents, and what isn't one" "l:1e+5 s:- l:2E-7 s:- l:0xe s:- l:1 s:+ l:0X1E s:+ l:2" (shown "1e+5-2E-7-0xe-1+0X1E+2")
-      , assert-eq "a text with a quote and a comment in it" "w:SELECT l:it's -- not one w:FROM w:t" (shown "SELECT 'it''s -- not one' FROM t")
-      , assert-eq "comments" "w:SELECT l:1 s:- l:2 s:/ l:3" (shown "SELECT /* 'one */ 1 -- 'two\n - 2 / 3 --")
-      , assert-eq "a comment with half of its end in it" "l:1 l:2" (shown "1 /* a * b / c */ 2")
+      [assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, d:1.5e-3 s:+ n:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
+      , assert-eq "exponents, and what isn't one" "d:1e+5 s:- d:2E-7 s:- n:0xe s:- n:1 s:+ n:0X1E s:+ n:2" (shown "1e+5-2E-7-0xe-1+0X1E+2")
+      , assert-eq "numbers with a point or underscores" "d:.5 s:, d:1. s:, n:1_000 s:, w:a s:. w:b" (shown ".5, 1., 1_000, a.b")
+      , assert-eq "arrows" "w:a s:-> n:1 s:->> t:x s:- s:> w:b" (shown "a->1->>'x' - > b")
+      , assert-eq "a text with a quote and a comment in it" "w:SELECT t:it's -- not one w:FROM w:t" (shown "SELECT 'it''s -- not one' FROM t")
+      , assert-eq "comments" "w:SELECT n:1 s:- n:2 s:/ n:3" (shown "SELECT /* 'one */ 1 -- 'two\n - 2 / 3 --")
+      , assert-eq "a comment with half of its end in it" "n:1 n:2" (shown "1 /* a * b / c */ 2")
       , assert-eq "names in quotes" "q:a \"b q:c`d q:e f s:. w:g" (shown "\"a \"\"b\" `c``d` [e f].g")
-      , assert-eq "a blob, and a name that ends like one" "l:00ff s:, w:max l:a" (shown "x'00ff', max'a'")
+      , assert-eq "a blob, and a name that ends like one" "b:00ff s:, w:max t:a" (shown "x'00ff', max'a'")
       , assert-eq "parameters" "p::first s:= p:@second s:|| p:$third" (shown ":first=@second||$third")
       , assert-eq "letters beyond ASCII" "w:prénom s:<> w:名前" (shown "prénom<>名前")
       , assert-eq "nothing" "" (shown "  -- nothing")])
@@ -33,7 +36,10 @@ shown: String -> String
 shown sql = string/join (map (\one -> string/concat (case one.kind of
   Word -> "w:"
   Quoted -> "q:"
-  Literal -> "l:"
+  Number -> "n:"
+  Decimal -> "d:"
+  Text -> "t:"
+  Blob -> "b:"
   Parameter -> "p:"
   Sign -> "s:") one.text) (tokens sql)) " "
 

@@ -16,8 +16,9 @@ import text/scan as scan
 
 import checker/schema (Column, Index, Ordinary, Part, Table)
 import checker/schema as schema
-import checker/source (Anything, Class, Fraction, Raw, Whole, Words, error-line)
-import checker/tokens (Literal, Token, tokens)
+import checker/source (error-line)
+import checker/tokens (Token, is-literal, tokens)
+import checker/values (Anything, Class, Fraction, Raw, Whole, Words)
 import sqlite (Conn, Error, Failed, ReadWrite)
 import sqlite as sqlite
 
@@ -261,7 +262,7 @@ variants choices values = case values of
     in list/append (if is-named then map (\choice -> choice : others) choices else []) (map (\more -> one : more) (variants choices rest))
 
 options: Table -> List String
-options table = list/append (list/concat-map (\one -> if one.kind == Literal then like one else []) (tokens table.sql)) ["NULL", "'{}'", "'2000-01-01'", "'2000-01-01T00:00:00Z'"]
+options table = list/append (list/concat-map (\one -> if is-literal one then like one else []) (tokens table.sql)) ["NULL", "'{}'", "'2000-01-01'", "'2000-01-01T00:00:00Z'"]
 
 -- | A literal, and what a constraint could mean with it: a pattern or a length.
 like: Token -> List String

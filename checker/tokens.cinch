@@ -7,13 +7,15 @@
 import algebra/semigroup
 import data/char as char
 import data/list as list
+import data/option as option
 import data/string as string
 -- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-export Kind (..), Token (..), Tree (..), tokens, trees, is-word, any-word, is-sign, named
+export Kind (..), Token (..), Tree (..), tokens, trees, is-word, any-word, is-sign, is-literal,
+  named
 export flat, leaves, every, after, between-commas, and-then
 
 data Kind
@@ -21,8 +23,12 @@ data Kind
   -- ^ a keyword or a name, as it's written
   | Quoted
   -- ^ a name in quotes, without them
-  | Literal
-  -- ^ a number, a text or a blob
+  | Number
+  | Decimal
+  -- ^ a number with a point or an exponent
+  | Text
+  -- ^ without its quotes, and so is a blob
+  | Blob
   | Parameter
   -- ^ with what's before its name, as in `:id`
   | Sign
@@ -59,7 +65,7 @@ scan-from state at left found = case left of
     Between -> begin at c rest found
     Inside kind start so-far ->
       if continues kind so-far c then scan-from (Inside kind start (c : so-far)) (at + 1) rest found
-        else if c == '\'' && is-blob kind so-far then scan-from (Enclosed Literal start c []) (at + 1) rest found
+        else if c == '\'' && is-blob kind so-far then scan-from (Enclosed Blob start c []) (at + 1) rest found
         else begin at c rest (token kind start at so-far : found)
     Enclosed kind start close so-far ->
       if c /= close then scan-from (Enclosed kind start close (c : so-far)) (at + 1) rest found else case rest of
@@ -80,13 +86,14 @@ begin at c rest found =
     else if c == '/' && next == Some '*' then case rest of
         _ : more -> scan-from Block (at + 2) more found
         [] -> found
-    else if c == '\'' then scan-from (Enclosed Literal at c []) (at + 1) rest found
+    else if c == '\'' then scan-from (Enclosed Text at c []) (at + 1) rest found
     else if c == '"' || c == '`' then scan-from (Enclosed Quoted at c []) (at + 1) rest found
     else if c == '[' then scan-from (Enclosed Quoted at ']' []) (at + 1) rest found
     else if c == '?' || c == ':' || c == '@' || c == '$' then scan-from (Inside Parameter at [c]) (at + 1) rest found
-    else if char/is-ascii-digit c then scan-from (Inside Literal at [c]) (at + 1) rest found
+    else if char/is-ascii-digit c || (c == '.' && option/maybe False char/is-ascii-digit next) then scan-from (Inside Number at [c]) (at + 1) rest found
     else if in-name c then scan-from (Inside Word at [c]) (at + 1) rest found
     else case rest of
+      d : e : more | c == '-' && d == '>' && e == '>' -> scan-from Between (at + 3) more (token Sign at (at + 3) [e, d, c] : found)
       d : more | list/elem (string/pack [c, d]) pairs -> scan-from Between (at + 2) more (token Sign at (at + 2) [d, c] : found)
       _ -> scan-from Between (at + 1) rest (token Sign at (at + 1) [c] : found)
 
@@ -95,12 +102,12 @@ pairs = ["<=", ">=", "<>", "!=", "==", "||", "<<", ">>", "->"]
 
 continues: Kind -> List Char -> Char -> Bool
 continues kind so-far c =
-  in-name c || (kind == Literal && (c == '.' || ((c == '+' || c == '-') && ends-in-e so-far)))
+  in-name c || (kind == Number && (c == '.' || ((c == '+' || c == '-') && ends-in-e so-far)))
 
 -- | Whether a number so far ends with the e of an exponent.
 ends-in-e: List Char -> Bool
 ends-in-e so-far = case so-far of
-  e : _ -> (e == 'e' || e == 'E') && not (list/elem 'x' so-far || list/elem 'X' so-far)
+  e : _ -> (e == 'e' || e == 'E') && not (is-hexadecimal so-far)
   [] -> False
 
 is-blob: Kind -> List Char -> Bool
@@ -110,7 +117,16 @@ in-name: Char -> Bool
 in-name c = char/is-ascii-alpha-numeric c || c == '_' || c == '$' || char/code c >= 128
 
 token: Kind -> Nat -> Nat -> List Char -> Token
-token kind start end backwards = Token { kind, text = string/pack (list/reverse backwards), start, end }
+token kind start end backwards = Token
+  { kind = if kind == Number && is-decimal backwards then Decimal else kind
+  , text = string/pack (list/reverse backwards), start, end }
+
+-- | Whether a number has a point or an exponent. One in hexadecimal digits can have an e.
+is-decimal: List Char -> Bool
+is-decimal digits = list/elem '.' digits || (not (is-hexadecimal digits) && (list/elem 'e' digits || list/elem 'E' digits))
+
+is-hexadecimal: List Char -> Bool
+is-hexadecimal digits = list/elem 'x' digits || list/elem 'X' digits
 
 -- | Put what's in brackets together. SQLite has checked by then that they match.
 trees: List Token -> List Tree
@@ -135,6 +151,9 @@ any-word words one = list/any (\word -> is-word word one) words
 
 is-sign: String -> Token -> Bool
 is-sign text one = one.kind == Sign && one.text == text
+
+is-literal: Token -> Bool
+is-literal one = list/elem one.kind [Number, Decimal, Text, Blob]
 
 -- | The name that a token can be, in lower case. SQLite's names don't differ by case.
 named: Token -> Option String

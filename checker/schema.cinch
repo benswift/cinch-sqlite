@@ -9,7 +9,7 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-import checker/source (Anything, Class, Fraction, Raw, Whole, Words)
+import checker/values (Anything, Class, Fraction, Raw, Whole, Words)
 import sqlite (Conn, Error, Row, Text, Value)
 import sqlite as sqlite
 

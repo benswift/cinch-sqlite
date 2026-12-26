@@ -12,11 +12,12 @@ import text/scan as scan
 
 import checker/schema (Column, Schema, Table)
 import checker/schema as schema
-import checker/source (Anything, Class, Fraction, Given, RawWords, Whole, Words, class-name)
+import checker/source (Given)
 import checker/tokens (
   Group, Leaf, Parameter, Sign, Token, Tree, after, and-then, any-word, between-commas, every, flat,
   is-sign, is-word, leaves, named
 )
+import checker/values (Anything, Class, Fraction, RawWords, Whole, Words, class-name)
 
 export Use (..), uses, settled, bare
 

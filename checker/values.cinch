@@ -1,0 +1,38 @@
+-- What a value can be.
+
+-- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+import meta/derive/eq
+import meta/derive/show
+
+export Class (..), class-name, class-named
+
+-- | What a parameter or a column can hold.
+data Class
+  | Whole
+  | Fraction
+  | Words
+  | Raw
+  | Anything
+  | RawWords
+  -- ^ text that the program has as bytes, for a parameter
+  deriving (Eq, Show)
+
+class-name: Class -> String
+class-name holds = case holds of
+  Whole -> "INTEGER"
+  Fraction -> "REAL"
+  Words -> "TEXT"
+  Raw -> "BLOB"
+  Anything -> "ANY"
+  RawWords -> "UTF8"
+
+class-named: String -> Option Class
+class-named name = case name of
+  "INTEGER" -> Some Whole
+  "INT" -> Some Whole
+  "REAL" -> Some Fraction
+  "TEXT" -> Some Words
+  "BLOB" -> Some Raw
+  "ANY" -> Some Anything
+  "UTF8" -> Some RawWords
+  _ -> None

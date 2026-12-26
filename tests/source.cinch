@@ -4,7 +4,8 @@ import algebra/semigroup
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/source (Asked, Given, Place, Wanted, class-name, read, shown)
+import checker/source (Asked, Given, Place, Wanted, read, shown)
+import checker/values (class-name)
 import support/check (run-cases)
 
 main: [IO] Int

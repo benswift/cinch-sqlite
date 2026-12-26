@@ -12,7 +12,7 @@ import text/json as json
 
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
-import checker/source (Class, class-name)
+import checker/values (Class, class-name)
 import sqlite (Migration, Migrations)
 
 export render, made-with

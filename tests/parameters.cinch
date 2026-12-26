@@ -7,8 +7,9 @@ import effect/test (Case, Check, assert-eq)
 import checker/parameters (Use, settled, uses)
 import checker/schema (Schema)
 import checker/schema as schema
-import checker/source (Anything, Fraction, Given, RawWords, Whole, Words, class-name)
+import checker/source (Given)
 import checker/tokens (tokens, trees)
+import checker/values (Anything, Fraction, RawWords, Whole, Words, class-name)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)
