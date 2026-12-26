@@ -6,9 +6,9 @@
 
     statements.py SEED COUNT
 
-They have what the checker has to be careful with: outer joins, aggregates, subqueries,
-views, compound statements, and names that are also keywords. SQLite reports a mistake in
-about a third of them.
+They have what the checker has to be careful with: conditions that say something of a column,
+outer joins, aggregates, windows, subqueries, recursion, views, compound statements, and names
+that are also keywords. SQLite reports a mistake in about a third of them.
 """
 
 import random
@@ -22,6 +22,8 @@ TABLES = {
     "other": ["id", "name"],
     "keyed": ["code", "n"],
     "loose": ["id", "name", "n"],
+    # This has all combinations of a few values and NULL
+    "gaps": ["a", "b", "c", "d", "e"],
     "words": ["body"],
     # Views
     "named": ["id", "name"],
@@ -29,28 +31,82 @@ TABLES = {
     "indirect": ["id", "name"],
     "padded": ["pet", "owner"],
     "merged": ["id"],
+    "totals": ["n", "oldest", "load"],
+    "owners": ["owner", "pets", "first", "load"],
 }
-NUMBERED = {"person", "pet", "other", "loose", "words"}
-COMPUTED = {"initial", "size"}
+NUMBERED = {"person", "pet", "other", "loose", "gaps", "words"}
+COMPUTED = {"initial", "size", "e"}
 # SQLite takes these as names where a keyword can't be
 KEYWORDS = [
-    "over",
-    "filter",
-    "window",
-    "replace",
-    "left",
-    "full",
-    "natural",
-    "by",
-    "rows",
-    "with",
-    "desc",
-    "end",
+    *["over", "filter", "window", "replace", "left", "full", "natural", "by", "rows"],
+    *["with", "desc", "end"],
 ]
 JOINS = [
     *["JOIN", "INNER JOIN", "LEFT JOIN", "LEFT JOIN", "LEFT OUTER JOIN", "left join"],
     *["RIGHT JOIN", "FULL JOIN", "FULL OUTER JOIN", "CROSS JOIN", ","],
 ]
+NUMBERS = [
+    *[
+        "0",
+        "1",
+        "1",
+        "2",
+        "5",
+        "5",
+        "-1",
+        "-7",
+        "10",
+        "64",
+        "0x10",
+        "0.0",
+        "2.5",
+        "-0.5",
+    ],
+    *["1e300", "9e999", "9223372036854775807", "-9223372036854775808"],
+    *["9223372036854775808", "4611686018427387904"],
+]
+# Some that are in many rows, for the columns whose type is known by their name
+FAMILIAR = {
+    **dict.fromkeys(["id", "age", "n", "owner", "pets", "a", "b", "d"], ["0", "1", "5"]),
+    **dict.fromkeys(["name", "code", "c", "initial"], ["'5'", "'x'", "''", "'Rex'"]),
+}
+WORDS = ["'x'", "'5'", "''", "'-7'", "'1e5'", "'Rex'", "'0'"]
+OTHERS = ["NULL", "NULL", "NULL", "x'01'", "x''", "x'35'", "TRUE", "FALSE"]
+JSON = [
+    """'{"a": 1, "b": [null, 2.5, "x"]}'""",
+    """'[1, null, 2.5, "x", {"a": true}]'""",
+    "'null'",
+    "'5'",
+]
+PATHS = ["'$'", "'$.a'", "'$.b[1]'", "'$[0]'", "'$[1]'", "'$.c'", "'a'"]
+JSON_COLUMNS = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"]
+COMPARISONS = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
+OPERATORS = [
+    *["+", "-", "*", "/", "%", "||", "&", "|", "<<", ">>", "AND", "OR", *COMPARISONS],
+    *["IS", "IS NOT", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "NOT GLOB"],
+]
+# The functions, with how many arguments each can have
+FUNCTIONS = {
+    **dict.fromkeys(["abs", "length", "lower", "upper", "hex", "typeof"], [1]),
+    **dict.fromkeys(["octet_length", "quote", "unicode", "sign", "likely"], [1]),
+    **dict.fromkeys(["unlikely", "json_quote", "json_valid"], [1]),
+    **dict.fromkeys(["ifnull", "nullif", "instr", "timediff"], [2]),
+    **dict.fromkeys(["coalesce", "max", "min", "iif", "if", "substr"], [2, 3]),
+    **dict.fromkeys(["trim", "ltrim", "rtrim", "round", "unhex"], [1, 2]),
+    **dict.fromkeys(["date", "time", "datetime", "julianday", "unixepoch"], [0, 1, 2]),
+    **dict.fromkeys(["strftime", "char"], [1, 2]),
+    **dict.fromkeys(["concat", "format", "printf", "json_array"], [1, 2, 3]),
+    "concat_ws": [2, 3],
+    "replace": [3],
+}
+FRAMES = [
+    *["UNBOUNDED PRECEDING", "CURRENT ROW", "1 PRECEDING"],
+    *["BETWEEN 1 PRECEDING AND 1 FOLLOWING", "BETWEEN 2 PRECEDING AND 1 PRECEDING"],
+    *["BETWEEN 1 FOLLOWING AND 3 FOLLOWING", "BETWEEN CURRENT ROW AND CURRENT ROW"],
+    *["BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING"],
+]
+EXCLUDED = ["CURRENT ROW", "GROUP", "TIES", "NO OTHERS"]
+CASTS = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC", "VARCHAR(5)", "DECIMAL"]
 
 R = random.Random()
 
@@ -88,80 +144,205 @@ def table(name: str) -> Source:
 
 def column(scope: list[Source]) -> str:
     source = R.choice(scope)
-    name = "rowid" if source.numbered and chance(0.05) else R.choice(source.columns)
+    if source.numbered and chance(0.05):
+        name = one("rowid", "_rowid_", "oid")
+    else:
+        name = R.choice(source.columns)
     return (
         f"{source.name}.{quoted(name)}" if source.name and chance(0.9) else quoted(name)
     )
 
 
 def literal() -> str:
-    return one("1", "0", "5", "2.5", "'x'", "'5'", "NULL", "x'01'", "-1", "''")
+    return one(R.choice(NUMBERS), R.choice(NUMBERS), R.choice(WORDS), R.choice(OTHERS))
 
 
-OPERATORS = [
-    *["+", "-", "||", "=", "<", "/", "->>", "AND", "OR", "IS", "IS NOT"],
-    *["IS DISTINCT FROM"] * 3,
-]
+def familiar(name: str) -> str:
+    """A literal to compare a column with."""
+    some = FAMILIAR.get(re.sub(r"\W", "", name.split(".")[-1]).lower())
+    return R.choice(some) if some and chance(0.7) else literal()
 
 
 def expression(scope: list[Source], depth: int, aggregates: bool = False) -> str:
-    if depth <= 0 or chance(0.45):
+    if depth <= 0 or chance(0.4):
         return column(scope) if scope and chance(0.8) else literal()
-    if aggregates and chance(0.3):
+    if aggregates and chance(0.35):
         return aggregate(scope, depth)
 
     def inner() -> str:
         return expression(scope, depth - 1, aggregates)
 
     def subquery(width: int | None = 1) -> str:
-        return f"({select(depth - 1, width, scope if chance(0.5) else [])})"
+        outer = scope if chance(0.5) else []
+        start, withs = with_tables(depth - 1, [0] * 9 + [1], outer)
+        found = select(depth - 1, width, outer, withs=withs)
+        return f"({start}{found}{ending() if chance(0.2) else ''})"
 
+    def when() -> str:
+        return f"WHEN {condition(scope, 1) if scope else inner()} THEN {inner()}"
+
+    otherwise = one("", f" ELSE {inner()}")
     forms = {
-        lambda: f"{one('lower', 'abs', 'length', 'typeof', 'hex')}({inner()})": 6,
-        lambda: f"{one('coalesce', 'nullif', 'max', 'min')}({inner()}, {inner()})": 6,
-        lambda: f"{inner()} {one(*OPERATORS)} {inner()}": 6,
-        lambda: f"({inner()})": 4,
-        lambda: f"{one('+', '-', 'NOT ', '~')}{inner()}": 3,
+        lambda: call(inner): 10,
+        lambda: f"{inner()} {R.choice(OPERATORS)} {inner()}": 9,
+        lambda: f"({inner()})": 3,
+        lambda: f"{one('+', '-', '-', 'NOT ', '~')}{inner()}": 4,
+        lambda: f"CASE {when()}{one('', ' ' + when())}{otherwise} END": 4,
         lambda: (
-            f"CASE WHEN {inner()} THEN {inner()}{one('', ' ELSE ' + inner())} END"
-        ): 3,
-        lambda: f"CAST({inner()} AS {one('INTEGER', 'TEXT', 'REAL', 'BLOB')})": 2,
-        lambda: f"{inner()} COLLATE NOCASE": 2,
-        lambda: f"{inner()} {one('IS NULL', 'ISNULL', 'NOTNULL', 'IS NOT NULL')}": 2,
-        lambda: f"{inner()} {one('IN', 'NOT IN')} {subquery()}": 3,
-        lambda: f"{one('', 'NOT ')}EXISTS {subquery(None)}": 4,
+            f"CASE {inner()} WHEN {inner()} THEN {inner()} WHEN {literal()} "
+            f"THEN {inner()}{otherwise} END"
+        ): 2,
+        lambda: (
+            f"iif({condition(scope, 1) if scope else inner()}, {inner()}, {inner()})"
+        ): 2,
+        lambda: f"CAST({inner()} AS {R.choice(CASTS)})": 3,
+        lambda: f"{inner()} COLLATE NOCASE": 1,
+        lambda: f"{inner()} {one('->', '->>')} {R.choice([*PATHS, '0', '1'])}": 1,
+        lambda: f"{R.choice(JSON)} {one('->', '->>')} {R.choice([*PATHS, '1'])}": 1,
+        lambda: f"json_extract({R.choice(JSON)}, {R.choice(PATHS[:-1])})": 1,
+        lambda: f"{inner()} {one('IN', 'NOT IN')} {subquery()}": 2,
+        lambda: f"{one('', 'NOT ')}EXISTS {subquery(None)}": 3,
         subquery: 8,
     }
+    if scope:
+        forms[lambda: condition(scope, depth)] = 6
     return R.choices(list(forms), list(forms.values()))[0]()
+
+
+def call(inner) -> str:
+    if chance(0.02):
+        return one("random()", "changes()", "last_insert_rowid()", "sqlite_version()")
+    if chance(0.05):
+        return f"likelihood({inner()}, 0.5)"
+    name = R.choice(list(FUNCTIONS))
+    return f"{name}({', '.join(inner() for _ in range(R.choice(FUNCTIONS[name])))})"
+
+
+def condition(scope: list[Source], depth: int) -> str:
+    """Something that says more of its columns where it's true, or where it's false."""
+    if depth > 0 and chance(0.45):
+        some, more = condition(scope, depth - 1), condition(scope, depth - 1)
+        truth = one("TRUE", "NOT TRUE", "FALSE", "NOT FALSE", "1", "NULL", "NOT NULL")
+        return one(
+            *[f"({some} AND {more})", f"({some} OR {more})", f"NOT ({some})"] * 3,
+            *[f"({some}) IS {truth}", f"iif({some}, {more}, {literal()})"],
+            f"CASE WHEN {some} THEN {more} END",
+            f"likely({some})",
+            f"coalesce({some}, {more})",
+        )
+    here = column(scope)
+    there = column(scope) if chance(0.3) else familiar(here)
+    how = one(*COMPARISONS, *COMPARISONS, "IS", "IS NOT", "IS DISTINCT FROM")
+    listed = ", ".join(
+        column(scope) if chance(0.15) else familiar(here)
+        for _ in range(R.randint(0, 3))
+    )
+    no = one("", "", "NOT ")
+    return one(
+        *[f"{here} {how} {there}", f"{there} {how} {here}"] * 3,
+        *[f"{here} IS NOT NULL", f"{here} NOTNULL", f"{here} IS NULL", here],
+        f"{here} {no}BETWEEN {familiar(here)} AND {familiar(here)}",
+        f"{here} {no}BETWEEN {familiar(here)} AND {there}",
+        f"{literal()} {no}BETWEEN {here} AND {there}",
+        *[f"{here} {no}IN ({listed})", f"{here} {no}IN ({listed})"],
+        f"{here} {no}LIKE {one(there, "'%5%'")}",
+        f"{here} {one('+', '-', '*', '||', '&')} {literal()} {how} {literal()}",
+        f"({here}, {column(scope)}) {how} ({there}, {literal()})",
+        f"({here}, {there}) {no}IN (SELECT id, name FROM {one('pet', 'other')})",
+        f"{one('coalesce', 'ifnull', 'nullif', 'max', 'min')}({here}, 1) {how} {there}",
+        f"{one('abs', 'length', 'lower', 'typeof', 'sign')}({here}) {how} {there}",
+    )
 
 
 def aggregate(scope: list[Source], depth: int) -> str:
     inner = expression(scope, depth - 1)
-    call = one("count(*)", "COUNT(*)", '"count"(*)', f"count(DISTINCT {inner})")
-    if chance(0.6):
-        call = f"{one('count', 'max', 'min', 'sum', 'total', 'group_concat')}({inner})"
-    if chance(0.15):
-        call += f" FILTER (WHERE {expression(scope, depth - 1)})"
+    windowed = chance(0.3)
+    if windowed and chance(0.5):
+        apart = one("", f", {R.choice([0, 1, 2])}", f", 1, {literal()}")
+        made = one(
+            *[
+                "row_number()",
+                "rank()",
+                "dense_rank()",
+                "percent_rank()",
+                "cume_dist()",
+            ],
+            *[f"ntile({R.randint(1, 3)})", f"nth_value({inner}, {R.randint(1, 3)})"],
+            *[f"{one('lag', 'lead')}({inner}{apart})"] * 4,
+            *[f"{one('first_value', 'last_value')}({inner})"] * 3,
+        )
+        return f"{made} OVER {window(scope)}"
+    order = f" ORDER BY {column(scope)}" if scope and chance(0.1) else ""
+    unique = "DISTINCT " if chance(0.1) and not windowed else ""
+    name = one(
+        *["count", "max", "min", "sum", "total", "avg", "group_concat"],
+        "json_group_array",
+    )
+    made = one(
+        *["count(*)", "COUNT(*)", '"count"(*)', f"string_agg({inner}, ','{order})"],
+        *[f"{name}({unique}{inner}{order})"] * 6,
+    )
     if chance(0.2):
-        by = f"{one('ORDER', 'PARTITION')} BY {column(scope)}" if scope else ""
-        call += f" OVER {one('()', f'({by})', 'w')}"
-    return call
+        said = condition(scope, 1) if scope else expression(scope, depth - 1)
+        made += f" FILTER (WHERE {said})"
+    return f"{made} OVER {window(scope)}" if windowed else made
 
 
-def source(depth: int, withs: list[Source]) -> tuple[str, list[Source]]:
+def window(scope: list[Source]) -> str:
+    if chance(0.25):
+        return one("w", "(w)", f"(w ROWS {R.choice(FRAMES)})")
+    return f"({window_parts(scope)})"
+
+
+def window_parts(scope: list[Source]) -> str:
+    parts = []
+    if scope and chance(0.3):
+        parts.append(f"PARTITION BY {column(scope)}")
+    ordered = scope and chance(0.6)
+    if ordered:
+        parts.append(f"ORDER BY {column(scope)}{one('', ' DESC', ' NULLS LAST')}")
+    if chance(0.5):
+        how = one("ROWS", "RANGE", "GROUPS") if ordered else "ROWS"
+        without = f" EXCLUDE {R.choice(EXCLUDED)}" if chance(0.3) else ""
+        parts.append(f"{how} {R.choice(FRAMES)}{without}")
+    return " ".join(parts)
+
+
+def source(
+    depth: int, withs: list[Source], outer: list[Source]
+) -> tuple[str, list[Source]]:
     kind = R.random()
     if depth > 0 and kind < 0.15:
         names = R.sample(["id", "name", "n", "age"], R.randint(1, 3))
         made = Source(some_name() if chance(0.85) else one("person", "pet"), names)
-        body = select(depth - 1, len(names), names=names, withs=withs)
+        around = outer if chance(0.5) else []
+        body = select(depth - 1, len(names), around, names, withs)
         return f"({body}){one(' AS ', ' ')}{made.name}", [made]
     if depth > 0 and kind < 0.23:
-        inner, sources = joined(depth - 1, withs)
-        return f"({inner})", sources
-    if withs and kind < 0.4:
+        inner, sources = joined(depth - 1, withs, outer)
+        if chance(0.7) or len(named(sources)) < 2:
+            return f"({inner})", sources
+        alias = some_name()
+        columns = [name for each in sources for name in each.columns]
+        return f"({inner}) AS {alias}", [Source(alias, columns)]
+    if kind < 0.27:
+        alias = some_name()
+        made = one("json_each", "json_tree")
+        return f"{made}({R.choice(JSON)}) AS {alias}", [Source(alias, JSON_COLUMNS)]
+    if kind < 0.31:
+        # There's always one row here
+        alias, inside = some_name(), table(one("pet", "person", "gaps"))
+        items = f"count(*) AS n, max({column([inside])}) AS id"
+        made = f"(SELECT {items} FROM {inside.name}) AS {alias}"
+        return made, [Source(alias, ["n", "id"])]
+    if kind < 0.33:
+        alias = some_name()
+        rows = one("(1, 'x')", "(1, NULL), (2.5, 'y')", "(5, 0), (NULL, 1)")
+        return f"(VALUES {rows}) AS {alias}", [Source(alias, ["column1", "column2"])]
+    if withs and kind < 0.45:
         found = R.choice(withs)
     else:
-        found = table(one(*TABLES, *["person", "pet"] * 3, "other"))
+        found = table(one(*TABLES, *["person", "pet", "gaps"] * 3, "other"))
     if chance(0.35):
         alias = some_name()
         text = f"{found.name}{one(' AS ', ' ')}{alias}"
@@ -175,10 +356,19 @@ def named(sources: list[Source]) -> set[str]:
     return {each.name for each in sources if each.name}
 
 
-def joined(depth: int, withs: list[Source]) -> tuple[str, list[Source]]:
-    text, sources = source(depth, withs)
+def joined(
+    depth: int, withs: list[Source], outer: list[Source]
+) -> tuple[str, list[Source]]:
+    text, sources = source(depth, withs, outer)
     for _ in range(R.choice([0, 0, 1, 1, 2])):
-        more, others = source(depth, withs)
+        more, others = source(depth, withs, outer)
+        if named(sources) and chance(0.04):
+            # A function can use the tables on its left
+            alias = some_name()
+            more = (
+                f"json_each(json_array({column(sources)}, {column(sources)})) {alias}"
+            )
+            others = [Source(alias, JSON_COLUMNS)]
         both = sources + others
         if named(sources) & named(others):
             continue
@@ -197,9 +387,21 @@ def joined(depth: int, withs: list[Source]) -> tuple[str, list[Source]]:
             text += f" NATURAL {how} {more}"
         else:
             same = f"{column(both)} = {column(both)}"
-            text += f" {how} {more} ON {one(same, '1', '0', expression(both, 1))}"
+            text += f" {how} {more} ON {one(same, same, '1', '0', condition(both, 1))}"
         sources = both
     return text, sources
+
+
+def ending() -> str:
+    limits = [
+        "LIMIT 1",
+        "LIMIT 1",
+        "LIMIT 0",
+        "LIMIT -1",
+        "LIMIT 1 OFFSET 1",
+        "LIMIT 1 + 1",
+    ]
+    return one("", " ORDER BY 1") + f" {R.choice(limits)}"
 
 
 def select(
@@ -210,16 +412,20 @@ def select(
     withs: list[Source] | None = None,
 ) -> str:
     """A query with so many columns, or any number. It can use the columns of an outer one."""
-    if width and chance(0.04):
-        row = f"({', '.join(literal() for _ in range(width))})"
-        return f"VALUES {one(row, f'{row}, ({", ".join(["NULL"] * width)})')}"
-    first = core(depth, width, outer or [], names, withs or [])
-    if width and depth > 0 and chance(0.12):
-        how = one("UNION", "UNION ALL", "INTERSECT", "EXCEPT")
-        return (
-            f"{first} {how} {core(depth - 1, width, outer or [], names, withs or [])}"
-        )
-    return first
+
+    def arm() -> str:
+        if width and chance(0.05):
+            rows = [
+                f"({', '.join(literal() for _ in range(width))})"
+                for _ in range(R.randint(1, 3))
+            ]
+            return f"VALUES {', '.join(rows)}"
+        return core(max(depth, 0), width, outer or [], names, withs or [])
+
+    arms = arm()
+    while width and depth > 0 and chance(0.12):
+        arms += f" {one('UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT')} {arm()}"
+    return arms
 
 
 def core(
@@ -229,15 +435,17 @@ def core(
     names: list[str] | None,
     withs: list[Source],
 ) -> str:
-    text, sources = ("", []) if chance(0.03) else joined(depth, withs)
+    text, sources = ("", []) if chance(0.08) else joined(depth, withs, outer)
     scope = sources + (outer if chance(0.6) else [])
     aggregates = chance(0.3)
     items = []
     for at in range(width or R.randint(1, 4)):
-        if not width and sources and chance(0.25):
-            items.append(one("*", *[f"{name}.*" for name in sorted(named(sources))]))
+        if not width and sources and chance(0.35):
+            items.append(
+                one("*", "*", *[f"{name}.*" for name in sorted(named(sources))])
+            )
             continue
-        simple = scope and chance(0.55)
+        simple = scope and chance(0.45)
         item = column(scope) if simple else expression(scope, depth, aggregates)
         name = names[at] if names else one(some_name(), f'"c {at}"', *KEYWORDS[:2])
         items.append(
@@ -246,45 +454,94 @@ def core(
     sql = f"SELECT {one('', '', '', 'DISTINCT ', 'ALL ')}{', '.join(items)}"
     if text:
         sql += f" FROM {text}"
-        if chance(0.4):
-            sql += f" WHERE {expression(scope, 2)}"
+        if chance(0.55):
+            said = condition(scope, 2) if chance(0.85) else expression(scope, 2)
+            sql += f" WHERE {said}"
     if scope and chance(0.35 if aggregates else 0.06):
         sql += f" GROUP BY {column(scope)}"
         if chance(0.3):
-            sql += f" HAVING {expression(scope, 1, True)}"
-    if " OVER w" in sql:
-        sql += f" WINDOW w AS ({one('', 'ORDER BY 1')})"
+            said = condition(scope, 1) if chance(0.5) else expression(scope, 1, True)
+            sql += f" HAVING {said}"
+    elif aggregates and chance(0.05):
+        sql += f" HAVING {expression(scope, 1, True)}"
+    if re.search(r" OVER \(?w\b", sql):
+        sql += f" WINDOW w AS ({one('', window_parts(scope))})"
     return sql
 
 
-def query(depth: int) -> str:
+def recursive(name: str, columns: list[str]) -> str:
+    """Rows that are made from the ones before. There are 20 at most."""
+    made = Source(name, columns)
+
+    def step(column: str) -> str:
+        return one(
+            *[f"{column} + 1", f"{column} * 2", f"{column} / 2", f"-{column}", column],
+            *[f"{column} || 'x'", f"coalesce({column}, 0)", f"nullif({column}, 5)"],
+            *[expression([made], 1), literal(), f"max({column}, {literal()})"],
+        )
+
+    first = ", ".join(expression([], 1) for _ in columns)
+    steps = ", ".join(step(column) for column in columns)
+    others = one(
+        *[""] * 3, ", pet", " JOIN person", f" LEFT JOIN pet ON pet.id = {columns[0]}"
+    )
+    here = made if others else Source("", columns)
+    where = one("", f" WHERE {condition([here], 1)}", f" WHERE {name}.{columns[0]} < 9")
+    how = one("UNION", "UNION ALL", "UNION ALL")
+    return f"SELECT {first} {how} SELECT {steps} FROM {name}{others}{where} LIMIT 20"
+
+
+def with_tables(
+    depth: int, chances: list[int], outer: list[Source]
+) -> tuple[str, list[Source]]:
     withs: list[Source] = []
     parts = []
-    for _ in range(R.choice([0, 0, 0, 0, 1, 2])):
+    for _ in range(R.choice(chances)):
         columns = R.sample(["id", "name", "n"], R.randint(1, 2))
         made = Source(some_name() if chance(0.8) else one("person", "pet"), columns)
-        body = select(depth - 1, len(columns), names=columns, withs=withs)
-        if re.search(rf"\b{made.name}\b", body, re.IGNORECASE):
-            # This can make the table recursive, and its rows endless.
-            body += " LIMIT 20"
         listed = one("", f" ({', '.join(columns)})")
+        if chance(0.3):
+            body, listed = recursive(made.name, columns), f" ({', '.join(columns)})"
+        else:
+            body = select(depth - 1, len(columns), outer, columns, withs)
+            if re.search(rf"\b{made.name}\b", body, re.IGNORECASE):
+                # This can make the table recursive, and its rows endless.
+                body += " LIMIT 20"
         parts.append(f"{made.name}{listed} AS {one('', 'MATERIALIZED ')}({body})")
         withs.append(made)
     start = f"WITH {one('', 'RECURSIVE ')}{', '.join(parts)} " if parts else ""
-    order = one(
-        "", "", "", " ORDER BY 1", " ORDER BY 1 DESC LIMIT 3", " LIMIT 1 OFFSET 1"
-    )
+    return start, withs
+
+
+def query(depth: int) -> str:
+    start, withs = with_tables(depth, [0, 0, 0, 1, 2], [])
+    order = one("", "", "", " ORDER BY 1", " ORDER BY 1 DESC LIMIT 3", ending())
     return (
         start + select(depth, R.choice([None, None, None, 1, 2]), withs=withs) + order
     )
 
 
+def narrowing() -> str:
+    """Rows of which a condition says something, and nothing else that's difficult."""
+    text, sources = joined(0, [], [])
+    said, here, there = condition(sources, 2), column(sources), column(sources)
+    return one(
+        *[f"SELECT * FROM {text} WHERE {said}"] * 3,
+        f"SELECT CASE WHEN {said} THEN {here} ELSE {there} END FROM {text}",
+        f"SELECT iif({said}, {here}, {there}), iif({said}, {there}, {here}) FROM {text}",
+        f"SELECT count(*), {here}, sum({there}), max({here}) FROM {text} WHERE {said}",
+    )
+
+
 def change() -> str:
-    target = table(one("person", "pet", "other", "keyed", "loose", "named"))
+    target = table(one("person", "pet", "gaps", "other", "keyed", "loose", "named"))
     columns = [name for name in target.columns if name not in COMPUTED]
-    start = f"WITH {some_name()} AS ({select(1, 1)}) " if chance(0.1) else ""
+    start, withs = with_tables(1, [0, 0, 0, 0, 1], [])
     returned = [
-        one("*", column([target]), column([target]), expression([target], 2))
+        one(
+            *["*", column([target]), *[expression([target], 2)] * 3],
+            f"{one('coalesce', 'max', 'min')}({column([target])}, {column([target])})",
+        )
         for _ in range(3)
     ]
     returning = f" RETURNING {', '.join(returned)}"
@@ -293,20 +550,27 @@ def change() -> str:
         kind = one("INSERT", "INSERT OR IGNORE", "INSERT OR REPLACE", "REPLACE")
         some = R.sample(columns, R.randint(1, len(columns)))
         row = f"({', '.join(expression([], 1) for _ in some)})"
+        excluded = [target, Source("excluded", target.columns)]
+        stored = f"{R.choice(columns)} = {expression(excluded, 1)}"
         rows = one(
             f"VALUES {row}",
             f"VALUES {row} ON CONFLICT DO NOTHING",
-            select(1, len(some)),
+            f"VALUES {row} ON CONFLICT ({columns[0]}) DO UPDATE SET {stored}",
+            select(1, len(some), withs=withs),
         )
         return f"{start}{kind} INTO {target.name} ({', '.join(some)}) {rows}{returning}"
-    where = one("", f" WHERE {expression([target], 1)}")
+    where = one("", f" WHERE {condition([target], 1)}")
     if kind == "DELETE":
         return f"{start}DELETE FROM {target.name}{where}{returning}"
-    more, others = joined(1, []) if chance(0.4) else ("", [])
+    more, others = joined(1, withs, []) if chance(0.4) else ("", [])
     if target.name in named(others):
         more, others = "", []
     some = R.sample(columns, R.randint(1, min(3, len(columns))))
-    stored = ", ".join(f"{name} = {expression([target, *others], 1)}" for name in some)
+    from_all = [target, *others]
+    stored = ", ".join(f"{name} = {expression(from_all, 1)}" for name in some)
+    if chance(0.15):
+        values = ", ".join(expression(from_all, 1) for _ in some)
+        stored = f"({', '.join(some)}) = ({one(values, select(0, len(some)))})"
     how = one("", "OR IGNORE ", "OR REPLACE ")
     using = f" FROM {more}" if more else ""
     return f"{start}UPDATE {how}{target.name} SET {stored}{using}{where}{returning}"
@@ -315,4 +579,10 @@ def change() -> str:
 if __name__ == "__main__":
     R.seed(int(sys.argv[1]))
     for _ in range(int(sys.argv[2])):
-        print(change() if chance(0.25) else query(R.randint(1, 3)))
+        kind = R.random()
+        if kind < 0.2:
+            print(change())
+        elif kind < 0.4:
+            print(narrowing())
+        else:
+            print(query(R.choice([1, 1, 2, 2, 3])))

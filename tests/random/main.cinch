@@ -1,5 +1,6 @@
 -- Statements from a file, one on each line. This prints those of which the checker claims
--- something false, and how many SQLite could run.
+-- something false. The last line has how many statements there were of each kind, and how many
+-- of their columns the checker knows the type of.
 
 import algebra/semigroup
 import data/list as list
@@ -10,14 +11,9 @@ import effect/fs as fs
 import effect/process as process
 import text/scan as scan
 
-import checker/parse (Grammar, grammar)
 import support/claims (each, tried)
 
-data Outcome
-  | AsClaimed
-  | Otherwise
-  | Failed
-  deriving (Eq)
+data Counts = { right: Int, wrong: Int, failed: Int, columns: Int, typed: Int }
 
 main: [IO] Int
 main = do
@@ -36,28 +32,34 @@ main = do
 
 try-all: List String -> [IO] Int
 try-all statements = do
-  let table = grammar ()
-  outcomes <- each (outcome-of table) statements
-  let number = \expected -> string/from-int (list/length (list/filter (\one -> one == expected) outcomes))
-  print (string/concat-all [number AsClaimed, " statements gave what was claimed, ", number Otherwise, " didn't, and SQLite couldn't run ", number Failed])
-  if list/elem Otherwise outcomes then 1 else 0
+  found <- tried statements
+  let outcomes = list/zip-with outcome-of statements found
+  _ <- each (\(_, wrong) -> if list/is-empty wrong then () else print (string/join wrong "\n  ")) outcomes
+  let
+    none = Counts { right = 0, wrong = 0, failed = 0, columns = 0, typed = 0 }
+    all = list/foldl (\so-far (one, _) -> Counts
+      { right = so-far.right + one.right, wrong = so-far.wrong + one.wrong, failed = so-far.failed + one.failed
+      , columns = so-far.columns + one.columns, typed = so-far.typed + one.typed }) none outcomes
+  print (string/join ("total" : map string/from-int [all.right, all.wrong, all.failed, all.columns, all.typed]) " ")
+  if all.wrong > 0 then 1 else 0
 
-outcome-of: Grammar -> String -> [IO] Outcome
-outcome-of table sql = do
-  tries <- tried table sql
-  let wrong = list/concat-map (\(database, one) -> case one of
-        Ok (_, values) -> map (\value -> string/concat-all [database, ": ", value]) values
-        Err _ -> []) tries
-  if not (list/is-empty wrong) then do
-      print (string/join (sql : wrong) "\n  ")
-      Otherwise
-    else if list/any (\(_, one) -> is-error one) tries then Failed
-    else AsClaimed
-
-is-error: forall a. Result String a -> Bool
-is-error one = case one of
-  Err _ -> True
-  Ok _ -> False
+-- | What became of a statement on all of the databases, and what to print if a claim is false.
+outcome-of: String -> List (String, Result String (List String, List String)) -> (Counts, List String)
+outcome-of sql tries =
+  let
+    wrong = list/concat-map (\(database, one) -> case one of
+      Ok (_, values) -> map (\value -> string/concat-all [database, ": ", value]) values
+      Err _ -> []) tries
+    claims = list/filter-map (\(_, one) -> case one of
+      Ok (all, _) -> Some all
+      Err _ -> None) tries
+    is-run = list/length claims == list/length tries
+    columns = if is-run then option/from [] (list/head claims) else []
+    count = \is-so -> if is-so then 1 else 0
+  in (Counts
+    { right = count (is-run && list/is-empty wrong), wrong = count (not (list/is-empty wrong)), failed = count (not is-run && list/is-empty wrong)
+    , columns = list/length columns, typed = list/length (list/filter (\one -> not (string/has-suffix " -" one)) columns) }
+  , if list/is-empty wrong then [] else sql : wrong)
 
 print: String -> [IO] Unit
 print text = ioWrite (string/to-bytes (text <> "\n"))

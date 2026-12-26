@@ -6,12 +6,16 @@ import data/option as option
 import data/string as string
 
 import checker/describe (Description, Origin, describe)
+import checker/infer (outermost)
 import checker/names (apart, field-name, is-plain, is-value-name, type-name)
 import checker/parameters (Use, bare, settled, uses)
+import checker/parse (Grammar, grammar)
 import checker/results (Outcome, decided, known)
 import checker/schema (Column, Ordinary, Schema, Table)
 import checker/schema as schema
+import checker/scope (Scope)
 import checker/source (Asked, Given, Place, Problem, Source, Wanted)
+import checker/syntax (read)
 import checker/tokens (Token, Tree, any-word, tokens, trees)
 import checker/values (Class)
 import sqlite (Conn, Error, Failed, Failure)
@@ -59,7 +63,10 @@ data Bindings = { tables: List Table-binding, statements: List Statement-binding
 
 bindings: forall access. Ref (Conn access) -> Schema -> Source -> [IO] (Bindings, List Problem)
 bindings db schema source = do
-  bound <- each (statement-binding db schema) source.statements
+  let
+    syntax = grammar ()
+    scope = outermost syntax schema
+  bound <- each (statement-binding db schema syntax scope) source.statements
   let
     unwanted = list/filter-map (table-problem schema source.tables) source.tables
     tables = map (table-binding source.tables) schema.tables
@@ -117,8 +124,8 @@ table-row binding = case binding.base of
 
 -- Statements
 
-statement-binding: forall access. Ref (Conn access) -> Schema -> Asked -> [IO] Result (List Problem) Statement-binding
-statement-binding db schema asked =
+statement-binding: forall access. Ref (Conn access) -> Schema -> Grammar -> Scope -> Asked -> [IO] Result (List Problem) Statement-binding
+statement-binding db schema syntax scope asked =
   let
     words = tokens asked.sql
     wrong why = Problem { place = asked.place, why = string/concat-all [asked.name, ": ", why] }
@@ -133,7 +140,7 @@ statement-binding db schema asked =
           let
             statement = trees words
             (takes, wrong-takes) = parameters schema statement asked.takes description.parameters
-            (outcomes, wrong-gives) = decided (known schema statement description) asked.gives
+            (outcomes, wrong-gives) = decided (known scope (read syntax words) description) asked.gives
             gives = map (\one -> Field { sql = one.name, field = field-name one.name, holds = one.holds, nullable = one.nullable }) outcomes
             problems = wrong-takes <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
             begins = type-name (option/from asked.name asked.row)

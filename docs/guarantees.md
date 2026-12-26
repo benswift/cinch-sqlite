@@ -40,11 +40,12 @@ And for the statements and tables of a snapshot:
 files. So a wrong table, column or function is an error there, and so is a row
 with too few values.
 
-It takes the type of a column from SQLite only where SQLite makes sure of it: in
-a STRICT table, for the number of a row, and for `count(…)` and `EXISTS`. It
-says that a column is never NULL only where
-[sql-support.md](sql-support.md#types-of-columns) says so. You have to write
-down the rest, and the tool doesn't check that.
+It gives a column a type only if SQLite can give no other there. That rests on
+three things: SQLite stores nothing else in a STRICT table, its functions give
+what the tool's table says, and the tool reads a statement as SQLite does. The
+last two are tested with every function and with random statements, and not
+proved. You have to write down the type of the other columns, and the tool
+checks that it's possible there.
 
 It runs the migrations on an empty database, and what they make has to have the
 same SQL as the schema files, apart from comments, spaces, and the case and
@@ -97,6 +98,8 @@ something, in a database that has others.
   words of their SQL.
 - What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
   only when it's stored in a STRICT table.
+- What `-- gives:` says of a column, until a row is read that has something
+  else.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when
   it runs.
 - Whether the bytes of a `Utf8`, or of a parameter with the type `UTF8`, are

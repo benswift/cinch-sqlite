@@ -90,7 +90,7 @@ statements db = do
      , assert-list "a parameter that's NULL" [1] nickless
      , assert-list "and one that isn't" [3] nicked
      , assert-list "EXISTS" [1, 0] [friendly, alone]
-     , assert-list "a WITH, with a column that the checker takes to be possibly NULL" [Some "Ada"] further
+     , assert-list "a WITH" ["Ada"] further
      , assert-list "VALUES" [1, 2, 3] numbers
      , assert-eq "REPLACE" (Some "Deutsch") (option/map (\one -> one.name) german)
      , assert-list "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)

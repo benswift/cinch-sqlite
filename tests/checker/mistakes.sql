@@ -16,10 +16,16 @@ SELECT name FROM person JOIN pet ON owner = person.id;
 SELECT id FORM person WHERE id = 1;
 
 -- name: computed
-SELECT id, upper(name) AS loud FROM person;
+SELECT id, age + 1 AS next FROM person;
 
 -- name: computed-alone
-SELECT upper(name) FROM person;
+SELECT coalesce(age, name) FROM person;
+
+-- name: always-null
+SELECT id, NULL AS blank FROM person;
+
+-- name: from-json
+SELECT id, json_extract(name, '$.first') AS first FROM person;
 
 -- name: not-strict
 SELECT id, what FROM loose;
@@ -30,6 +36,10 @@ SELECT id FROM person UNION SELECT name FROM pet;
 -- name: wrong-type
 -- gives: id TEXT, name REAL
 SELECT id, name FROM person;
+
+-- name: impossible-type
+-- gives: size TEXT, next TEXT
+SELECT length(name) AS size, age + 1 AS next FROM person;
 
 -- name: no-such-column
 -- gives: nmae TEXT

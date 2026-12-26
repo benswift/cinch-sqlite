@@ -11,6 +11,5 @@ WHERE name = :author AND year >= :since ORDER BY year;
 UPDATE book SET is_read = 1 WHERE id = :id;
 
 -- name: shelf
--- gives: name TEXT, latest INTEGER?
 SELECT name, count(book.id) AS books, max(year) AS latest
 FROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name;

@@ -45,7 +45,6 @@ SELECT id FROM person WHERE nick IS :nick ORDER BY id;
 SELECT EXISTS (SELECT 1 FROM friendship WHERE person = :person);
 
 -- name: friend-names
--- gives: names TEXT?
 SELECT person.name, (SELECT group_concat(other.name, ', ' ORDER BY other.name) FROM friendship JOIN person AS other ON other.id = friend WHERE friendship.person = person.id) AS names
 FROM person ORDER BY person.id;
 
@@ -56,7 +55,6 @@ UPDATE person SET name = :name, nick = :nick WHERE id = :id;
 REPLACE INTO language (code, name) VALUES (:code, :name);
 
 -- name: small-numbers
--- gives: INTEGER
 VALUES (1), (2), (3);
 
 -- name: friends-of-friends
@@ -74,7 +72,6 @@ INSERT INTO loose (what) VALUES (:what) RETURNING id, what;
 
 -- name: average-age
 -- takes: now INTEGER
--- gives: REAL?
 SELECT avg(:now - born) FROM person;
 
 -- name: add-page

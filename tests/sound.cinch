@@ -2,27 +2,26 @@
 
 import effect/test (Case, Check, assert, assert-eq)
 
-import checker/parse (grammar)
+import data/list as list
+import data/string as string
+
 import support/check (run-cases)
-import support/claims (each, tried)
+import support/claims (tried)
 
 main: [IO] Int
 main = do
-  let table = grammar ()
-  cases <- each (\(sql, expected) -> do
-    outcomes <- tried table sql
-    Case sql (\_ -> map (\(database, outcome) -> case outcome of
-      Ok found -> assert-eq database (expected, []) found
-      Err why -> assert why False) outcomes)) statements
-  run-cases cases
+  found <- tried (map (\(sql, _) -> sql) statements)
+  run-cases (list/zip-with (\(sql, expected) outcomes -> Case sql (\_ -> map (\(database, outcome) -> case outcome of
+    Ok (claims, wrong) -> assert-eq database (expected, []) (string/join claims ", ", wrong)
+    Err why -> assert why False) outcomes)) statements found)
 
 statements: List (String, String)
 statements =
   [("SELECT * FROM person", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
   , ("SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
-    , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name -, name COLLATE NOCASE -, extra ANY")
+    , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name TEXT, name COLLATE NOCASE TEXT, extra ANY")
   , ("SELECT DISTINCT count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
-  , ("SELECT count(*) / 0 AS n, EXISTS (SELECT 1) + NULL AS e FROM person", "n -, e -")
+  , ("SELECT count(*) / 0 AS n, EXISTS (SELECT 1) + NULL AS e FROM person", "n INTEGER?, e -")
   , ("SELECT ALL count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
   , ("select Name, COUNT(*) as n from Person group by name", "name TEXT, n INTEGER")
   , ("SELECT * FROM keyed", "code TEXT, n INTEGER")
@@ -32,112 +31,115 @@ statements =
   , ("SELECT DISTINCT name, height FROM person ORDER BY height DESC LIMIT 2", "name TEXT, height REAL")
   -- Joins
   , ("SELECT person.name, pet.name, pet.weight FROM person JOIN pet ON pet.owner = person.id", "name TEXT, name TEXT, weight REAL?")
-  , ("SELECT person.name, pet.name, pet.id FROM person LEFT JOIN pet ON pet.owner = person.id", "name TEXT?, name TEXT?, id INTEGER?")
-  , ("SELECT person.name, pet.name, person.id FROM person RIGHT JOIN pet ON pet.owner = person.id", "name TEXT?, name TEXT?, id INTEGER?")
+  , ("SELECT person.name, pet.name, pet.id FROM person LEFT JOIN pet ON pet.owner = person.id", "name TEXT, name TEXT?, id INTEGER?")
+  , ("SELECT person.name, pet.name, person.id FROM person RIGHT JOIN pet ON pet.owner = person.id", "name TEXT?, name TEXT, id INTEGER?")
   , ("SELECT person.name, pet.name FROM person FULL OUTER JOIN pet ON pet.owner = person.id", "name TEXT?, name TEXT?")
   , ("SELECT * FROM person NATURAL JOIN other", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
   , ("SELECT person.*, pet.* FROM person JOIN pet ON pet.owner = person.id"
     , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
   , ("SELECT pet.*, 1, person.*, person.id FROM person JOIN pet ON pet.owner = person.id"
-    , "id INTEGER, owner INTEGER, name TEXT, weight REAL?, 1 -, id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, id INTEGER")
+    , "id INTEGER, owner INTEGER, name TEXT, weight REAL?, 1 INTEGER, id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, id INTEGER")
   , ("SELECT person.*, pet.* FROM person LEFT JOIN pet ON pet.owner = person.id"
-    , "id INTEGER?, name TEXT?, age INTEGER?, height REAL?, photo BLOB?, extra ANY?, initial TEXT?, size REAL?, id INTEGER?, owner INTEGER?, name TEXT?, weight REAL?")
+    , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, id INTEGER?, owner INTEGER?, name TEXT?, weight REAL?")
   , ("SELECT id FROM person JOIN other USING (id)", "id INTEGER")
   , ("SELECT id FROM other JOIN person USING (id)", "id TEXT")
-  , ("SELECT id, person.id, other.id FROM person RIGHT JOIN other USING (id)", "id TEXT?, id INTEGER?, id TEXT?")
+  , ("SELECT id, person.id, other.id FROM person RIGHT JOIN other USING (id)", "id TEXT, id INTEGER?, id TEXT")
   , ("SELECT id FROM person FULL JOIN other USING (id)", "id -")
   , ("SELECT id FROM person NATURAL FULL JOIN other", "id -")
-  , ("SELECT id, name FROM person NATURAL RIGHT JOIN other", "id TEXT?, name INTEGER?")
-  , ("SELECT id FROM person LEFT JOIN other USING (id)", "id INTEGER?")
-  , ("select person.name, pet.name from person left join pet on pet.owner = person.id", "name TEXT?, name TEXT?")
-  , ("SELECT person.name IS DISTINCT FROM 'x', pet.name FROM person LEFT JOIN pet ON pet.owner = person.id", "person.name IS DISTINCT FROM 'x' -, name TEXT?")
-  , ("SELECT window.name, pet.name FROM person AS window LEFT JOIN pet ON pet.owner = window.id", "name TEXT?, name TEXT?")
+  , ("SELECT id, name FROM person NATURAL RIGHT JOIN other", "id TEXT, name INTEGER")
+  , ("SELECT id FROM person LEFT JOIN other USING (id)", "id INTEGER")
+  , ("select person.name, pet.name from person left join pet on pet.owner = person.id", "name TEXT, name TEXT?")
+  , ("SELECT person.name IS DISTINCT FROM 'x', pet.name FROM person LEFT JOIN pet ON pet.owner = person.id"
+    , "person.name IS DISTINCT FROM 'x' INTEGER, name TEXT?")
+  , ("SELECT window.name, pet.name FROM person AS window LEFT JOIN pet ON pet.owner = window.id", "name TEXT, name TEXT?")
   , ("SELECT person.name FROM (SELECT 1 AS one) AS first LEFT JOIN person ON person.id = first.one", "name TEXT?")
   , ("SELECT person.name FROM json_each('[1, 9]') AS wanted LEFT JOIN person ON person.id = wanted.value", "name TEXT?")
   , ("SELECT * FROM merged", "id -")
   -- Several places
   , ("SELECT id FROM person UNION SELECT id FROM other", "id -")
   , ("SELECT id, name FROM person INTERSECT SELECT id, name FROM other", "id -, name -")
-  , ("SELECT id, name FROM person EXCEPT SELECT id, name FROM other", "id -, name -")
+  , ("SELECT id, name FROM person EXCEPT SELECT id, name FROM other", "id INTEGER, name TEXT")
   , ("SELECT id FROM (SELECT id FROM person UNION ALL SELECT id FROM other)", "id -")
   , ("SELECT * FROM both", "id -, name -")
   , ("SELECT name FROM indirect", "name -")
   , ("SELECT (SELECT name FROM both LIMIT 1 OFFSET 1)", "(SELECT name FROM both LIMIT 1 OFFSET 1) -")
   , ("SELECT * FROM (VALUES (1), ('a'), (NULL))", "column1 -")
-  , ("VALUES (1, 'a'), (NULL, 2)", "column1 -, column2 -")
+  , ("VALUES (1, 'a'), (NULL, 2)", "column1 INTEGER?, column2 -")
   , ("VALUES ((SELECT id FROM person)), ('x')", "column1 -")
-  , ("SELECT (VALUES (name)), (VALUES (name), (NULL)) FROM person", "(VALUES (name)) -, (VALUES (name), (NULL)) -")
-  , ("SELECT count(*) FROM person UNION ALL SELECT NULL", "count(*) -")
-  , ("SELECT count(*) FROM person INTERSECT SELECT NULL", "count(*) -")
-  , ("SELECT count(*) FROM person EXCEPT SELECT NULL", "count(*) -")
+  , ("SELECT (VALUES (name)), (VALUES (name), (NULL)) FROM person", "(VALUES (name)) TEXT, (VALUES (name), (NULL)) TEXT?")
+  , ("SELECT count(*) FROM person UNION ALL SELECT NULL", "count(*) INTEGER?")
+  , ("SELECT count(*) FROM person INTERSECT SELECT NULL", "count(*) INTEGER?")
+  , ("SELECT count(*) FROM person EXCEPT SELECT NULL", "count(*) INTEGER")
   , ("WITH RECURSIVE up (id) AS (SELECT id FROM person UNION ALL SELECT id || 'x' FROM up WHERE length(id) < 4) SELECT id FROM up", "id -")
-  , ("WITH some AS (SELECT name FROM person) SELECT name FROM some", "name TEXT?")
-  , ("WITH some AS (SELECT 1) SELECT count(*), replace(name, 'A', 'B') FROM person GROUP BY name", "count(*) INTEGER, replace(name, 'A', 'B') -")
-  , ("WITH some AS (SELECT id FROM person), more AS (SELECT id FROM other) SELECT some.id, more.id FROM some, more", "id INTEGER?, id TEXT?")
+  , ("WITH some AS (SELECT name FROM person) SELECT name FROM some", "name TEXT")
+  , ("WITH some AS (SELECT 1) SELECT count(*), replace(name, 'A', 'B') FROM person GROUP BY name", "count(*) INTEGER, replace(name, 'A', 'B') TEXT")
+  , ("WITH some AS (SELECT id FROM person), more AS (SELECT id FROM other) SELECT some.id, more.id FROM some, more", "id INTEGER, id TEXT")
   -- Views and subqueries
-  , ("SELECT * FROM named", "id INTEGER?, name TEXT?")
-  , ("SELECT * FROM padded", "pet TEXT?, owner TEXT?")
-  , ("SELECT owner FROM padded WHERE pet IS NULL", "owner TEXT?")
+  , ("SELECT * FROM named", "id INTEGER, name TEXT")
+  , ("SELECT * FROM padded", "pet TEXT?, owner TEXT")
+  , ("SELECT owner FROM padded WHERE pet IS NULL", "owner TEXT")
   , ("SELECT (SELECT name FROM person WHERE id = 99)", "(SELECT name FROM person WHERE id = 99) TEXT?")
   , ("SELECT name, (SELECT pet.name FROM pet WHERE pet.owner = person.id) FROM person", "name TEXT, (SELECT pet.name FROM pet WHERE pet.owner = person.id) TEXT?")
-  , ("SELECT name FROM (SELECT name FROM person ORDER BY id LIMIT 1)", "name TEXT?")
+  , ("SELECT name FROM (SELECT name FROM person ORDER BY id LIMIT 1)", "name TEXT")
   , ("SELECT outside.name FROM (SELECT name, max(age) FROM person) AS outside", "name TEXT?")
-  , ("SELECT person.name FROM pet LEFT JOIN (SELECT 1) JOIN person ON person.id = pet.owner", "name TEXT?")
+  , ("SELECT person.name FROM pet LEFT JOIN (SELECT 1) JOIN person ON person.id = pet.owner", "name TEXT")
   , ("SELECT name FROM person WHERE EXISTS (SELECT 1 FROM pet WHERE pet.owner = person.id)", "name TEXT")
   , ("SELECT name FROM person WHERE id IN (SELECT id FROM person UNION SELECT 3) ORDER BY (SELECT 1 FROM pet LEFT JOIN other)", "name TEXT")
-  , ("SELECT name FROM person WHERE id < (SELECT max(id) FROM pet)", "name TEXT?")
-  , ("SELECT name FROM person, (SELECT 1 FROM pet)", "name TEXT?")
-  , ("SELECT name FROM person, (VALUES (1))", "name -")
+  , ("SELECT name FROM person WHERE id < (SELECT max(id) FROM pet)", "name TEXT")
+  , ("SELECT name FROM person, (SELECT 1 FROM pet)", "name TEXT")
+  , ("SELECT name FROM person, (VALUES (1))", "name TEXT")
   , ("SELECT *, (SELECT name FROM person WHERE id = 99), * FROM pet"
-    , "id INTEGER?, owner INTEGER?, name TEXT?, weight REAL?, (SELECT name FROM person WHERE id = 99) TEXT?, id INTEGER?, owner INTEGER?, name TEXT?, weight REAL?")
+    , "id INTEGER, owner INTEGER, name TEXT, weight REAL?, (SELECT name FROM person WHERE id = 99) TEXT?, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
   , ("SELECT name FROM person GROUP BY (SELECT 1), name", "name TEXT")
   , ("SELECT name FROM person ORDER BY (SELECT 1)", "name TEXT")
   , ("SELECT name FROM person LIMIT (SELECT 1)", "name TEXT")
   , ("SELECT name FROM person WINDOW w AS (ORDER BY (SELECT 1))", "name TEXT")
   , ("SELECT name AS who, person.name called, main.person.id FROM main.person", "who TEXT, called TEXT, id INTEGER")
-  , ("SELECT named.name FROM person JOIN named USING (id)", "name TEXT?")
+  , ("SELECT named.name FROM person JOIN named USING (id)", "name TEXT")
   -- Aggregates
   , ("SELECT count(*) FROM person", "count(*) INTEGER")
   , ("SELECT count(*), name FROM person", "count(*) INTEGER, name TEXT?")
   , ("SELECT name, count(*) AS n FROM person GROUP BY name", "name TEXT, n INTEGER")
-  , ("SELECT name, max(height) FROM person", "name TEXT?, max(height) -")
-  , ("SELECT name, max(id, 3) FROM person", "name TEXT, max(id, 3) -")
+  , ("SELECT name, max(height) FROM person", "name TEXT?, max(height) REAL?")
+  , ("SELECT name, max(id, 3) FROM person", "name TEXT, max(id, 3) INTEGER")
   , ("SELECT name, \"count\"(id) FROM person", "name TEXT?, \"count\"(id) INTEGER")
   , ("SELECT name, (1 + sum(id)) FROM person", "name TEXT?, (1 + sum(id)) -")
   , ("SELECT name, 1 + (id) FROM person", "name TEXT, 1 + (id) -")
   , ("SELECT count(*) HAVING count(*) > 0", "count(*) INTEGER")
   , ("SELECT name, count(*) FILTER (WHERE id > 1) FROM person", "name TEXT?, count(*) FILTER (WHERE id > 1) INTEGER")
-  , ("SELECT name, count(*) OVER (), row_number() OVER (ORDER BY id) FROM person", "name TEXT, count(*) OVER () INTEGER, row_number() OVER (ORDER BY id) -")
+  , ("SELECT name, count(*) OVER (), row_number() OVER (ORDER BY id) FROM person", "name TEXT, count(*) OVER () INTEGER, row_number() OVER (ORDER BY id) INTEGER")
   , ("SELECT name, count(*) FILTER (WHERE id > 1) OVER w FROM person WINDOW w AS (ORDER BY id)", "name TEXT, count(*) FILTER (WHERE id > 1) OVER w INTEGER")
   , ("SELECT name, count(*) OVER w FROM person WINDOW w AS (ORDER BY id)", "name TEXT, count(*) OVER w INTEGER")
   , ("SELECT name, count(*) over FROM person", "name TEXT?, over INTEGER")
   , ("SELECT name, count(*) OVER window FROM person WINDOW window AS (ORDER BY id)", "name TEXT, count(*) OVER window INTEGER")
   , ("SELECT name, count(*) filter FROM person", "name TEXT?, filter INTEGER")
-  , ("SELECT name, (SELECT count(person.id) over WHERE 1) FROM person", "name TEXT?, (SELECT count(person.id) over WHERE 1) -")
-  , ("SELECT name FROM person ORDER BY (SELECT count(*) FROM pet)", "name TEXT?")
-  , ("SELECT name, (SELECT count(person.id)) FROM person", "name TEXT?, (SELECT count(person.id)) -")
-  , ("SELECT name, group_concat(name) FROM person WHERE id > 100", "name TEXT?, group_concat(name) -")
+  , ("SELECT name, (SELECT count(person.id) over WHERE 1) FROM person", "name TEXT?, (SELECT count(person.id) over WHERE 1) INTEGER?")
+  , ("SELECT name FROM person ORDER BY (SELECT count(*) FROM pet)", "name TEXT")
+  , ("SELECT name, (SELECT count(person.id)) FROM person", "name TEXT?, (SELECT count(person.id)) INTEGER")
+  , ("SELECT name, group_concat(name) FROM person WHERE id > 100", "name TEXT?, group_concat(name) TEXT?")
   , ("SELECT name FROM person GROUP BY name HAVING count(*) > 0", "name TEXT")
-  , ("SELECT name, total(id) FROM person WHERE id > 100", "name TEXT?, total(id) -")
+  , ("SELECT name, total(id) FROM person WHERE id > 100", "name TEXT?, total(id) REAL")
   -- Expressions
-  , ("SELECT *, count(*) AS n FROM person GROUP BY id", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, n INTEGER")
+  , ("SELECT *, count(*) AS n FROM person GROUP BY id"
+    , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, n INTEGER")
   , ("SELECT person.*, count(*), id IS DISTINCT FROM 4, NULL FROM person GROUP BY id"
-    , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, count(*) INTEGER, id IS DISTINCT FROM 4 -, NULL -")
+    , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, count(*) INTEGER, id IS DISTINCT FROM 4 INTEGER, NULL -")
   , ("SELECT count(*) IS NULL, count(*) ISNULL, count(id) + NULL, count(*) x, count(*) AS y, count(*) COLLATE NOCASE FROM person"
-    , "count(*) IS NULL -, count(*) ISNULL INTEGER, count(id) + NULL -, x INTEGER, y INTEGER, count(*) COLLATE NOCASE -")
-  , ("SELECT count(*) + (NULL), EXISTS (SELECT 1) + (NULL), + EXISTS (SELECT 1) FROM person", "count(*) + (NULL) -, EXISTS (SELECT 1) + (NULL) -, + EXISTS (SELECT 1) -")
+    , "count(*) IS NULL INTEGER, count(*) ISNULL INTEGER, count(id) + NULL -, x INTEGER, y INTEGER, count(*) COLLATE NOCASE INTEGER")
+  , ("SELECT count(*) + (NULL), EXISTS (SELECT 1) + (NULL), + EXISTS (SELECT 1) FROM person"
+    , "count(*) + (NULL) -, EXISTS (SELECT 1) + (NULL) -, + EXISTS (SELECT 1) INTEGER")
   , ("SELECT EXISTS (SELECT 1 FROM person), NOT EXISTS (SELECT 1 FROM person) AS none, EXISTS (SELECT 1) AND NULL, NOT EXISTS (SELECT 1) || 'x'"
-    , "EXISTS (SELECT 1 FROM person) INTEGER, none INTEGER, EXISTS (SELECT 1) AND NULL -, NOT EXISTS (SELECT 1) || 'x' -")
+    , "EXISTS (SELECT 1 FROM person) INTEGER, none INTEGER, EXISTS (SELECT 1) AND NULL INTEGER?, NOT EXISTS (SELECT 1) || 'x' INTEGER")
   , ("SELECT CAST(name AS INTEGER), CASE WHEN id > 1 THEN name END, coalesce(age, name), age + 1, age / 0 FROM person"
-    , "CAST(name AS INTEGER) -, CASE WHEN id > 1 THEN name END -, coalesce(age, name) -, age + 1 -, age / 0 -")
+    , "CAST(name AS INTEGER) INTEGER, CASE WHEN id > 1 THEN name END TEXT?, coalesce(age, name) -, age + 1 -, age / 0 INTEGER?")
   -- Changes
   , ("INSERT INTO person (name, height, extra) VALUES ('New', 3, 4 || 'x') ON CONFLICT DO NOTHING RETURNING *"
     , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
   , ("INSERT INTO person (name, height, extra) VALUES ('New', 3, 4) RETURNING *"
     , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
   , ("INSERT INTO person (id, name, height, extra) VALUES (NULL, 5, '3', x'05'), (77, 6.5, 4, 4) RETURNING id, rowid, name, height, extra, size, initial, id IS NULL"
-    , "id INTEGER, id INTEGER, name TEXT, height REAL, extra ANY, size REAL, initial TEXT?, id IS NULL -")
-  , ("INSERT INTO pet SELECT id + 100, id, name, id FROM person UNION SELECT 500, 1, 'x', 2 RETURNING *", "id INTEGER, owner INTEGER, name TEXT, weight REAL?")
+    , "id INTEGER, id INTEGER, name TEXT, height REAL, extra ANY, size REAL, initial TEXT?, id IS NULL INTEGER")
+  , ("INSERT INTO pet SELECT NULL, id, name, id FROM person UNION SELECT 500, 1, 'x', 2 RETURNING *", "id INTEGER, owner INTEGER, name TEXT, weight REAL?")
   , ("INSERT INTO named VALUES ('text', NULL) RETURNING *", "id -, name -")
   , ("INSERT INTO named (id) VALUES (3) RETURNING id, name", "id -, name -")
   , ("INSERT INTO loose (name) VALUES (5) RETURNING *", "id INTEGER, name -, n -")
@@ -150,4 +152,127 @@ statements =
   , ("UPDATE person SET height = other.name FROM other WHERE person.id = other.id RETURNING person.id, height", "id INTEGER, height REAL")
   , ("UPDATE pet SET name = person.name FROM person LEFT JOIN other WHERE person.id = pet.owner RETURNING pet.name, weight", "name TEXT, weight REAL?")
   , ("DELETE FROM person RETURNING *", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
-  , ("WITH some AS (SELECT 1 AS id UNION SELECT 2) DELETE FROM pet WHERE id IN (SELECT id FROM some) RETURNING id, name, weight", "id INTEGER, name TEXT, weight REAL?")]
+  , ("WITH some AS (SELECT 1 AS id UNION SELECT 2) DELETE FROM pet WHERE id IN (SELECT id FROM some) RETURNING id, name, weight"
+    , "id INTEGER, name TEXT, weight REAL?")
+  -- Calculations
+  , ("SELECT id + 1, id / 2, id % 7, age * 1.5, name || 1, -age, ~age, id & 1 FROM person"
+    , "id + 1 -, id / 2 INTEGER, id % 7 INTEGER, age * 1.5 REAL?, name || 1 TEXT, -age -, ~age INTEGER?, id & 1 INTEGER")
+  , ("SELECT 1 + 1, 7 / 2, 7 / 2.0, 1 / 0, 9223372036854775807 + 1, -9223372036854775808, 9223372036854775808, 0x10, 1e3, 'a', x'00', NULL"
+    , "1 + 1 INTEGER, 7 / 2 INTEGER, 7 / 2.0 REAL, 1 / 0 INTEGER?, 9223372036854775807 + 1 REAL, -9223372036854775808 INTEGER, 9223372036854775808 REAL, 0x10 INTEGER, 1e3 REAL, 'a' TEXT, x'00' BLOB, NULL -")
+  , ("SELECT count(*) * 100 / 3, length(name) * 2 - 1, sum(age) + 1 FROM person", "count(*) * 100 / 3 INTEGER, length(name) * 2 - 1 INTEGER?, sum(age) + 1 -")
+  , ("SELECT CAST(name AS INTEGER), CAST(age AS TEXT), CAST(name AS REAL), CAST(age AS BLOB), CAST(name AS NUMERIC), CAST(NULL AS INT) FROM person"
+    , "CAST(name AS INTEGER) INTEGER, CAST(age AS TEXT) TEXT?, CAST(name AS REAL) REAL, CAST(age AS BLOB) BLOB?, CAST(name AS NUMERIC) -, CAST(NULL AS INT) INTEGER?")
+  , ("SELECT name = 'x', age = 1, age IS 1, age IS NULL, name LIKE 'a%', age BETWEEN 1 AND 9, name IN ('a'), name IN ('a', NULL), id IN () FROM person"
+    , "name = 'x' INTEGER, age = 1 INTEGER?, age IS 1 INTEGER, age IS NULL INTEGER, name LIKE 'a%' INTEGER, age BETWEEN 1 AND 9 INTEGER?, name IN ('a') INTEGER, name IN ('a', NULL) INTEGER?, id IN () INTEGER")
+  , ("SELECT name = 'x' AND age, age OR 1, NOT age, NOT id FROM person", "name = 'x' AND age INTEGER?, age OR 1 INTEGER?, NOT age INTEGER?, NOT id INTEGER")
+  , ("SELECT id IN (SELECT owner FROM pet), id IN (SELECT weight FROM pet), age IN (SELECT id FROM pet), id IN (VALUES (1), (NULL)) FROM person"
+    , "id IN (SELECT owner FROM pet) INTEGER, id IN (SELECT weight FROM pet) INTEGER?, age IN (SELECT id FROM pet) INTEGER?, id IN (VALUES (1), (NULL)) INTEGER?")
+  , ("SELECT (id, name) = (1, 'x'), (id, age) = (1, 2), (id, name) IN (SELECT owner, name FROM pet) FROM person"
+    , "(id, name) = (1, 'x') INTEGER, (id, age) = (1, 2) INTEGER?, (id, name) IN (SELECT owner, name FROM pet) INTEGER")
+  , ("SELECT CURRENT_DATE, CURRENT_TIMESTAMP, TRUE, FALSE", "CURRENT_DATE TEXT, CURRENT_TIMESTAMP TEXT, TRUE INTEGER, FALSE INTEGER")
+  -- Functions
+  , ("SELECT upper(name), length(name), length(age), abs(id % 7), abs(name), round(height), round(age, 1), typeof(age), hex(photo) FROM person"
+    , "upper(name) TEXT, length(name) INTEGER, length(age) INTEGER?, abs(id % 7) INTEGER, abs(name) REAL, round(height) REAL, round(age, 1) REAL?, typeof(age) TEXT, hex(photo) TEXT")
+  , ("SELECT coalesce(age, 0), coalesce(age, name), ifnull(photo, x''), nullif(id, 1), iif(age > 1, 'a', 'b'), iif(age > 1, 'a'), if(id, 1, 2.5) FROM person"
+    , "coalesce(age, 0) INTEGER, coalesce(age, name) -, ifnull(photo, x'') BLOB, nullif(id, 1) INTEGER?, iif(age > 1, 'a', 'b') TEXT, iif(age > 1, 'a') TEXT?, if(id, 1, 2.5) -")
+  , ("SELECT max(age, 1), min(id, 2), max(name, 'x'), substr(name, 1, 2), replace(name, 'a', 'b'), instr(name, 'a'), trim(name), char(65), unicode(name) FROM person"
+    , "max(age, 1) INTEGER?, min(id, 2) INTEGER, max(name, 'x') TEXT, substr(name, 1, 2) TEXT, replace(name, 'a', 'b') TEXT, instr(name, 'a') INTEGER, trim(name) TEXT, char(65) TEXT, unicode(name) INTEGER?")
+  , ("SELECT date('now'), date(name), datetime(), unixepoch(), unixepoch(name), unixepoch('now', 'subsec'), julianday('now'), strftime('%Y', 'now'), strftime('%q', 'now') FROM person"
+    , "date('now') TEXT, date(name) TEXT?, datetime() TEXT, unixepoch() INTEGER, unixepoch(name) -, unixepoch('now', 'subsec') REAL?, julianday('now') REAL, strftime('%Y', 'now') TEXT, strftime('%q', 'now') TEXT?")
+  , ("SELECT json_extract(name, '$.a'), name -> 'a', name ->> 'a', json_array(1), json_valid(name) FROM person WHERE json_valid(name)"
+    , "json_extract(name, '$.a') -, name -> 'a' TEXT?, name ->> 'a' -, json_array(1) TEXT, json_valid(name) INTEGER")
+  , ("SELECT random(), changes(), last_insert_rowid(), sqlite_version(), zeroblob(3), printf('%d', 1), quote(NULL)"
+    , "random() INTEGER, changes() INTEGER, last_insert_rowid() INTEGER, sqlite_version() TEXT, zeroblob(3) BLOB, printf('%d', 1) TEXT, quote(NULL) TEXT")
+  , ("SELECT key, value, type, atom, json_each.id, parent, fullkey FROM json_each('[1, \"a\"]')"
+    , "key -, value -, type TEXT, atom -, id INTEGER, parent INTEGER?, fullkey TEXT")
+  , ("SELECT bm25(words), highlight(words, 0, '<', '>'), snippet(words, 0, '<', '>', '', 5) FROM words WHERE words MATCH 'a'"
+    , "bm25(words) REAL, highlight(words, 0, '<', '>') TEXT?, snippet(words, 0, '<', '>', '', 5) TEXT?")
+  -- CASE
+  , ("SELECT CASE WHEN age > 17 THEN 'adult' WHEN age > 12 THEN 'teen' ELSE 'child' END, CASE age WHEN 1 THEN 'one' END, CASE WHEN id THEN 1 ELSE 'x' END FROM person"
+    , "CASE WHEN age > 17 THEN 'adult' WHEN age > 12 THEN 'teen' ELSE 'child' END TEXT, CASE age WHEN 1 THEN 'one' END TEXT?, CASE WHEN id THEN 1 ELSE 'x' END -")
+  , ("SELECT CASE WHEN age IS NULL THEN 0 ELSE age END, CASE WHEN age IS NOT NULL THEN age ELSE id END, CASE WHEN age > 1 THEN 0 ELSE age END FROM person"
+    , "CASE WHEN age IS NULL THEN 0 ELSE age END INTEGER, CASE WHEN age IS NOT NULL THEN age ELSE id END INTEGER, CASE WHEN age > 1 THEN 0 ELSE age END INTEGER?")
+  , ("SELECT CASE WHEN a > 1 AND b < 5 THEN a + b END, CASE WHEN a > 1 OR b < 5 THEN a ELSE b END, iif(a BETWEEN 0 AND 5, a + 1, 0) FROM gaps"
+    , "CASE WHEN a > 1 AND b < 5 THEN a + b END -, CASE WHEN a > 1 OR b < 5 THEN a ELSE b END INTEGER?, iif(a BETWEEN 0 AND 5, a + 1, 0) INTEGER")
+  -- What conditions say
+  , ("SELECT age, age + 1 FROM person WHERE age > 17 AND age < 65", "age INTEGER, age + 1 INTEGER")
+  , ("SELECT age FROM person WHERE age", "age INTEGER")
+  , ("SELECT age FROM person WHERE NOT age IS NULL", "age INTEGER")
+  , ("SELECT age, photo FROM person WHERE age = 5 OR photo = x'01'", "age INTEGER?, photo BLOB?")
+  , ("SELECT age, photo FROM person WHERE NOT (age = 5 OR photo = x'01')", "age INTEGER, photo BLOB")
+  , ("SELECT age, photo FROM person WHERE NOT (age = 5 AND photo = x'01')", "age INTEGER?, photo BLOB?")
+  , ("SELECT age FROM person WHERE age IN (1, 2) AND photo NOT IN (SELECT photo FROM person)", "age INTEGER")
+  , ("SELECT a, b FROM gaps WHERE (a, b) = (5, 5)", "a INTEGER, b INTEGER")
+  , ("SELECT a, b FROM gaps WHERE (a, b) <> (5, 5)", "a INTEGER?, b INTEGER?")
+  , ("SELECT a, a + 1 FROM gaps WHERE a > 1 OR a > 0", "a INTEGER, a + 1 -")
+  , ("SELECT a, b FROM gaps WHERE a IS b", "a INTEGER?, b INTEGER?")
+  , ("SELECT a, b, c FROM gaps WHERE length(c) = 1 AND coalesce(a, b) > 0 AND abs(b) < 9", "a INTEGER?, b INTEGER, c TEXT")
+  , ("SELECT c FROM gaps WHERE c LIKE '%5%' AND CASE WHEN a THEN b END", "c TEXT")
+  , ("SELECT person.name, pet.name, weight FROM person LEFT JOIN pet ON pet.owner = person.id WHERE pet.id IS NOT NULL", "name TEXT, name TEXT, weight REAL?")
+  , ("SELECT person.name, pet.name, weight FROM person LEFT JOIN pet ON pet.owner = person.id AND weight > 1 WHERE pet.id = 1"
+    , "name TEXT, name TEXT, weight REAL")
+  , ("SELECT age, a FROM person JOIN gaps ON age = a", "age INTEGER, a INTEGER")
+  , ("SELECT age, a FROM person LEFT JOIN gaps ON age = a", "age INTEGER?, a INTEGER?")
+  , ("SELECT sum(age), max(age), name, count(*) FROM person WHERE age IS NOT NULL", "sum(age) INTEGER?, max(age) INTEGER?, name TEXT?, count(*) INTEGER")
+  , ("SELECT count(*), age FROM (SELECT -1 AS age FROM person) WHERE age = 1", "count(*) INTEGER, age INTEGER?")
+  -- Brackets
+  , ("SELECT * FROM (person JOIN pet ON pet.owner = person.id) JOIN totals"
+    , "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL, id INTEGER, owner INTEGER, name TEXT, weight REAL?, n INTEGER, oldest INTEGER?, load REAL?")
+  , ("SELECT * FROM totals JOIN (pet JOIN other ON 1) ON 1"
+    , "n INTEGER, oldest INTEGER?, load REAL?, id INTEGER, owner INTEGER, name TEXT, weight REAL?, id:1 TEXT, name:1 INTEGER")
+  , ("SELECT * FROM totals JOIN (pet JOIN other USING (id)) ON 1", "n -, oldest -, load -, id -, owner -, name -, weight -, name:1 -")
+  , ("SELECT weight, n FROM totals JOIN (pet JOIN other USING (id)) ON 1", "weight REAL?, n INTEGER")
+  , ("SELECT g.weight, pet.weight, g.id FROM totals JOIN (pet JOIN other ON 1) AS g ON 1", "weight REAL?, weight REAL?, id INTEGER")
+  , ("SELECT person.name FROM pet JOIN (person AS p) ON 1", "name TEXT")
+  , ("WITH some AS (SELECT 1 AS n) SELECT * FROM totals, (some AS s JOIN pet ON n = s.n)"
+    , "n INTEGER, oldest INTEGER?, load REAL?, n INTEGER, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
+  , ("SELECT * FROM (loose JOIN pet) AS g RIGHT JOIN json_each('[1]') USING (id)"
+    , "id INTEGER, name -, n -, id:1 INTEGER?, owner INTEGER?, name:1 TEXT?, weight REAL?, key -, value -, type TEXT, atom -, parent INTEGER?, fullkey TEXT, path TEXT")
+  -- Aggregates that belong to a query further out
+  , ("SELECT name, (SELECT x FROM (SELECT count(person.id) AS x)) FROM person", "name TEXT?, (SELECT x FROM (SELECT count(person.id) AS x)) INTEGER")
+  , ("SELECT name, (WITH c AS (SELECT count(person.id) AS x) SELECT x FROM c) FROM person"
+    , "name TEXT?, (WITH c AS (SELECT count(person.id) AS x) SELECT x FROM c) INTEGER")
+  , ("SELECT (SELECT count((SELECT x FROM (SELECT person.id AS x))) FROM pet) FROM person"
+    , "(SELECT count((SELECT x FROM (SELECT person.id AS x))) FROM pet) INTEGER?")
+  , ("SELECT (SELECT max(person.id)), (SELECT max(pet.id) FROM pet), (SELECT count(person.id) FROM pet) FROM person"
+    , "(SELECT max(person.id)) INTEGER?, (SELECT max(pet.id) FROM pet) INTEGER?, (SELECT count(person.id) FROM pet) INTEGER?")
+  -- Rows that are always there
+  , ("SELECT (SELECT count(*) FROM pet), (SELECT max(id) FROM pet), (SELECT count(*) FROM pet HAVING 1), (SELECT count(*) FROM pet LIMIT 0), (SELECT 1), (SELECT 1 WHERE id) FROM person"
+    , "(SELECT count(*) FROM pet) INTEGER, (SELECT max(id) FROM pet) INTEGER?, (SELECT count(*) FROM pet HAVING 1) INTEGER?, (SELECT count(*) FROM pet LIMIT 0) INTEGER?, (SELECT 1) INTEGER, (SELECT 1 WHERE id) INTEGER?")
+  , ("SELECT (SELECT n FROM totals), (SELECT totals.n FROM pet LEFT JOIN totals ON 1), (SELECT totals.n FROM totals LEFT JOIN pet ON 1), (SELECT 1 FROM totals JOIN totals AS t ON 0)"
+    , "(SELECT n FROM totals) INTEGER, (SELECT totals.n FROM pet LEFT JOIN totals ON 1) INTEGER?, (SELECT totals.n FROM totals LEFT JOIN pet ON 1) INTEGER, (SELECT 1 FROM totals JOIN totals AS t ON 0) INTEGER?")
+  , ("SELECT max(n) FROM (SELECT count(*) AS n FROM pet)", "max(n) INTEGER")
+  , ("SELECT (SELECT 1 UNION SELECT 2 FROM pet), (SELECT 1 INTERSECT SELECT 2), (SELECT 1 EXCEPT SELECT 1)"
+    , "(SELECT 1 UNION SELECT 2 FROM pet) INTEGER, (SELECT 1 INTERSECT SELECT 2) INTEGER?, (SELECT 1 EXCEPT SELECT 1) INTEGER?")
+  -- Windows
+  , ("SELECT rank() OVER (ORDER BY id), ntile(2) OVER (), percent_rank() OVER (ORDER BY id), lag(id) OVER (ORDER BY id), lag(id, 1, 0) OVER (ORDER BY id), lead(name, 1, 0) OVER () FROM person"
+    , "rank() OVER (ORDER BY id) INTEGER, ntile(2) OVER () INTEGER, percent_rank() OVER (ORDER BY id) REAL, lag(id) OVER (ORDER BY id) INTEGER?, lag(id, 1, 0) OVER (ORDER BY id) INTEGER, lead(name, 1, 0) OVER () -")
+  , ("SELECT first_value(name) OVER (ORDER BY id), last_value(name) OVER w, nth_value(name, 2) OVER (), sum(age) OVER (ORDER BY id), sum(id) OVER () FROM person WINDOW w AS (ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING)"
+    , "first_value(name) OVER (ORDER BY id) TEXT, last_value(name) OVER w TEXT?, nth_value(name, 2) OVER () TEXT?, sum(age) OVER (ORDER BY id) INTEGER?, sum(id) OVER () INTEGER")
+  , ("SELECT max(id) OVER w, max(id) OVER (w), count(*) FILTER (WHERE 0) OVER w, max(id) FILTER (WHERE 0) OVER w FROM person WINDOW w AS (ORDER BY id)"
+    , "max(id) OVER w INTEGER, max(id) OVER (w) INTEGER, count(*) FILTER (WHERE 0) OVER w INTEGER, max(id) FILTER (WHERE 0) OVER w INTEGER?")
+  -- Tables that a statement makes
+  , ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 10) SELECT n FROM c", "n INTEGER")
+  , ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c LIMIT 5) SELECT n FROM c", "n -")
+  , ("WITH RECURSIVE c(id, path) AS (SELECT id, name FROM person UNION ALL SELECT pet.id, path || '/' || pet.name FROM c JOIN pet ON pet.owner = c.id WHERE length(path) < 9) SELECT * FROM c"
+    , "id INTEGER, path TEXT")
+  , ("WITH a AS (SELECT x FROM b), b AS (SELECT name AS x FROM pet) SELECT x FROM a", "x TEXT")
+  , ("SELECT x FROM (SELECT 1 AS x EXCEPT SELECT weight FROM pet)", "x -")
+  , ("SELECT x FROM (SELECT 1 AS x UNION ALL SELECT NULL UNION ALL SELECT id FROM pet)", "x INTEGER?")
+  , ("SELECT * FROM (VALUES (1, 'a'), (2, NULL)) AS v JOIN pet ON pet.id = v.column1"
+    , "column1 INTEGER, column2 TEXT?, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
+  , ("SELECT * FROM owners", "owner INTEGER, pets INTEGER, first TEXT, load REAL?")
+  , ("SELECT n, oldest, load FROM totals", "n INTEGER, oldest INTEGER?, load REAL?")
+  -- What changes give back
+  , ("UPDATE pet SET weight = 2 RETURNING weight, coalesce(weight, 0.5), weight * 2, owner + 1, owner / 2"
+    , "weight REAL?, coalesce(weight, 0.5) -, weight * 2 -, owner + 1 -, owner / 2 INTEGER")
+  , ("DELETE FROM pet RETURNING id, coalesce(weight, 0.5), (SELECT count(*) FROM pet)"
+    , "id INTEGER, coalesce(weight, 0.5) REAL, (SELECT count(*) FROM pet) INTEGER")
+  , ("INSERT INTO other (id, name) SELECT name, owner FROM pet RETURNING *, upper(id)", "id TEXT, name INTEGER, upper(id) TEXT")
+  -- What a wrong rule would get past the others
+  , ("SELECT max(id) FILTER (WHERE id > 5) FROM person GROUP BY name", "max(id) FILTER (WHERE id > 5) INTEGER?")
+  , ("SELECT (SELECT max(person.id) FILTER (WHERE person.id > 5)) FROM person GROUP BY name", "(SELECT max(person.id) FILTER (WHERE person.id > 5)) INTEGER?")
+  , ("SELECT id, CASE WHEN id < 2 THEN 0 ELSE id END FROM person WHERE NOT id < 2", "id INTEGER, CASE WHEN id < 2 THEN 0 ELSE id END INTEGER")
+  , ("SELECT age FROM person WHERE age NOT IN ()", "age INTEGER?")
+  , ("SELECT pet.id, other.id FROM person LEFT JOIN pet ON pet.owner = person.id LEFT JOIN other ON other.name = person.id WHERE pet.id IS NOT NULL"
+    , "id INTEGER, id TEXT?")]

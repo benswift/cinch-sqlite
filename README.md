@@ -37,9 +37,7 @@ CREATE TABLE book (
 ) STRICT;
 ```
 
-`statements.sql` has the statements, each with a name. SQLite doesn't say what
-`max(year)` holds, or that `name` is never NULL in the last one, so a comment
-does:
+`statements.sql` has the statements, each with a name:
 
 ```sql
 -- table: author
@@ -55,7 +53,6 @@ WHERE name = :author AND year >= :since ORDER BY year;
 UPDATE book SET is_read = 1 WHERE id = :id;
 
 -- name: shelf
--- gives: name TEXT, latest INTEGER?
 SELECT name, count(book.id) AS books, max(year) AS latest
 FROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name;
 ```
@@ -97,8 +94,10 @@ fill db = sqlite/transaction db (\_ -> do
 ```
 
 A `ShelfRow` has a `name` that's a `String`, `books` as an `I64` and `latest` as
-an `Option I64`. Leaving out the check for a missing year, or passing the year
-as text, is a type error. A mistake in the SQL is an error from the tool:
+an `Option I64`. The tool has worked that out from the tables: `latest` is NULL
+for an author without books, and `name` never is. Leaving out the check for a
+missing year, or passing the year as text, is a type error. A mistake in the SQL
+is an error from the tool:
 
 ```
 statements.sql:7: books-by: no such column: titel

@@ -54,26 +54,45 @@ there's `exec-script`, for settings `pragma`, and for `BEGIN` the functions
 
 ## Types of columns
 
-| the column is                                           | its type           | can it be NULL                   |
-| ------------------------------------------------------- | ------------------ | -------------------------------- |
-| a column of a table, by its name alone                  | the table's        | as in the table, except as below |
-| `count(…)` or `EXISTS (…)`, and nothing more            | `INTEGER`          | no                               |
-| a table's column through a view, a subquery or a `WITH` | the table's        | taken to be possible             |
-| anything else that's computed                           | you have to say it | you have to say it               |
+The tool works out what a column can hold from the tables, the calculations and
+SQLite's functions, also through views, subqueries, `WITH`, `UNION` and
+`RETURNING`. [What a column can hold](decisions/types-of-columns.md) has the
+reasoning.
 
-A column can be NULL although the table says `NOT NULL`:
+A column can be NULL if the table allows it, and in two more cases:
 
-- in a statement with an outer join
-- beside an aggregate such as `max(year)` without a `GROUP BY`, which gives a
-  row even if there are none in the table
+- An outer join can leave its side without a row.
+- There's an aggregate such as `max(year)` and no `GROUP BY`. That gives a row
+  even if the table has none, and then `max(year)` and the columns beside it are
+  NULL. `count(…)` never is.
 
-You have to say the type if a row can come from several places, of which SQLite
-reports only one: with `UNION`, `INTERSECT`, `EXCEPT` or `VALUES`.
+It can't be NULL where a condition rules that out. In
+`SELECT year FROM book WHERE year > 1990`, a row without a year isn't there. The
+same goes for `IS NOT NULL`, for the condition of a join, and inside a `CASE`.
 
-`-- gives:` can also correct what the tool assumes, as in `-- gives: name TEXT`
-for a column that's never NULL in this join. It can't contradict the table. The
-tool doesn't check what you write there, and reading a row fails if it isn't
-true.
+If a column can have more than one type, you have to say which it is. The
+message has the reason:
+
+```
+statements.sql:12: next-page: column "next" can be INTEGER or REAL, because a result that's too large for an INTEGER is a REAL. Say what it holds, as in "-- gives: next INTEGER"
+```
+
+| the column is                                                                  | why its type isn't clear                                                                                           |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `page + 1`, `-page` or `page * 10`                                             | SQLite makes a REAL of a result that's too large. After `WHERE page BETWEEN 1 AND 1000` it can't be, so it's clear |
+| `coalesce(year, 'unknown')`, or a `CASE` or `UNION` of different types         | it can be either                                                                                                   |
+| from a table that isn't `STRICT`, or a virtual table                           | it could hold anything                                                                                             |
+| a value from JSON, as in `json_extract(…)`                                     | it can be an INTEGER, a REAL or a TEXT                                                                             |
+| a number that's read from text, as in `name + 1`                               | it can be an INTEGER or a REAL. A `CAST` says which                                                                |
+| a function that isn't SQLite's own                                             | the tool doesn't know it                                                                                           |
+| `*`, with a join in brackets that has `USING` or `NATURAL` and isn't the first | SQLite puts these columns in an order of its own. Name them                                                        |
+| an expression with a `REAL` column in `RETURNING`, as in `coalesce(size, 0.5)` | SQLite gives back a whole number as an INTEGER there. The column by itself is a REAL                               |
+| always `NULL`                                                                  | it has no type                                                                                                     |
+
+`-- gives:` can also correct what the tool finds, as in `-- gives: name TEXT`
+for a column that's never NULL for a reason that isn't in the SQL. It can only
+name a type that's possible there. The tool doesn't check the rest of what you
+write, and reading a row fails if it isn't true.
 
 ## Types of parameters
 

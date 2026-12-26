@@ -1,0 +1,350 @@
+-- Where the columns in a statement come from, and what's known of them there.
+--
+-- SQLite looks for a name among the sources of the query that it's in, then among the names
+-- that this query gives to its results, and after that it does the same for the query around
+-- it. For the rows that a condition lets through, more can be known of a column than its
+-- table says.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+-- The compiler that's written in Cinch needs this for `deriving (Eq)`
+import meta/derive/eq
+import text/scan as scan
+
+import checker/possible (Possible, never-null, number, of-class, or-null, unknown, within)
+import checker/schema (Column, Ordinary, Shape, Table, View)
+import checker/syntax (Join)
+import checker/tokens (and-then)
+
+export Cell (..), Relation (..), stored-relation, no-relation
+export Position (..), Seen (..), Level (..), Scope (..), Meaning (..), meaning, own-columns,
+  value-at
+export Fact (..), known, both, common, assume, holding
+export Joined (..), no-sources, alone, beside
+
+data Cell =
+  { name: Option String
+  -- ^ in lower case, unless it's only the text of an expression
+  , value: Possible
+  , hidden: Bool
+  -- ^ whether a `*` leaves it out
+  }
+
+-- | What rows can be read from: a table, a view, or what a query gives.
+data Relation =
+  { cells: List Cell
+  , number: Option Possible
+  -- ^ the number of a row, if its rows have any
+  , complete: Bool
+  -- ^ whether these are all of its columns, with their names
+  , shape: Option Shape
+  -- ^ what it is in the database, unless it's only in the statement
+  , some: Bool
+  -- ^ whether it always has a row
+  , reads: List Nat
+  -- ^ the depths of the queries around it whose columns it uses, with 0 for one that can't be
+  -- told
+  , owners: List Nat
+  -- ^ and of those whose rows an aggregate in it takes together
+  }
+
+-- | A table of the schema. Nothing is known yet of what's in the columns of a view.
+stored-relation: Table -> Relation
+stored-relation table =
+  let number-name = option/from "rowid" (list/find-map numbering table.columns)
+  in Relation
+    { cells = map (stored-cell table) table.columns, number = if table.rowid then Some (from-table table number-name number) else None
+    , complete = True, shape = Some table.shape, some = False, reads = [], owners = [] }
+
+numbering: Column -> Option String
+numbering column = if column.numbers-rows then Some column.name else None
+
+stored-cell: Table -> Column -> Cell
+stored-cell table column =
+  let value = case column.holds of
+        Some class -> of-class class
+        None -> unknown (table.name <> (if table.shape == Ordinary then " isn't STRICT" else " can hold anything"))
+  in Cell
+    { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name (Possible { ..value, null = column.nullable }), hidden = column.hidden }
+
+-- | A value with the column that it's from, unless that's only a view's.
+from-table: Table -> String -> Possible -> Possible
+from-table table column value = if table.shape == View then value
+  else Possible { ..value, origin = Some (scan/string-downcase-ascii table.name, scan/string-downcase-ascii column) }
+
+-- | Something that the tool knows nothing of.
+no-relation: Relation
+no-relation = Relation { cells = [], number = None, complete = False, shape = None, some = False, reads = [], owners = [] }
+
+-- Names
+
+-- | A column that can be used somewhere: the depth of a query, the place of a source in its
+-- FROM, and the column's place in that. The number of a row has no such place.
+data Position = { level: Nat, source: Nat, column: Option Nat }
+  deriving (Eq)
+
+data Seen =
+  { name: String
+  , relation: Relation
+  , pads: List Nat
+  -- ^ the outer joins that can leave it without a row, so that its columns are NULL
+  }
+
+-- | A query with what can be named in it.
+data Level =
+  { depth: Nat
+  -- ^ 1 for the outermost
+  , sources: List Seen
+  , star: List (Option String, List Position)
+  -- ^ what a `*` gives, which a name by itself stands for too. Joined columns can share a
+  -- name, which then stands for the first of them that isn't NULL.
+  , clear: Bool
+  -- ^ whether that's known. Otherwise it's empty.
+  , groups: List (String, List (Option String, List Position))
+  -- ^ the names of joins in brackets
+  , aliases: List (String, Possible)
+  -- ^ the names of its results, where those can be used
+  , empty: Bool
+  -- ^ whether an aggregate can have no row to work on
+  , absent: Option (List Seen)
+  -- ^ if that leaves the columns outside of an aggregate without a row, the sources without
+  -- what the conditions say. SQLite can still give what a subquery always has in a column.
+  , framed: Bool
+  -- ^ whether a window that has a name says which rows are in a frame
+  }
+
+data Scope =
+  { tables: List (String, Relation)
+  , withs: List (String, Option Relation)
+  -- ^ the tables of the WITH clauses. There's nothing for one of which no row is known yet.
+  , levels: List Level
+  -- ^ the innermost first
+  , aggregates: List String
+  , parameters: List (String, Possible)
+  }
+
+data Meaning
+  | Columns (List Position)
+  -- ^ the first of these that isn't NULL
+  | Alias Possible
+  | Unsure
+  -- ^ it can be a column of a source that isn't known well enough
+  | Nowhere
+
+-- | What a name stands for, which can have the names of a table and a database before it.
+meaning: List Level -> List String -> Meaning
+meaning levels name = case levels of
+  [] -> Nowhere
+  level : around -> case in-level level name of
+    Nowhere -> meaning around name
+    found -> found
+
+in-level: Level -> List String -> Meaning
+in-level level name = case name of
+  [column] -> case list/lookup (Some column) level.star of
+    Some positions -> Columns positions
+    None ->
+      if not level.clear && list/any (\one -> not one.relation.complete) level.sources then Unsure
+        else case in-sources level (\_ -> True) column of
+          Nowhere -> option/maybe Nowhere (\value -> Alias value) (list/lookup column level.aliases)
+          found -> found
+  [table, column] -> case list/lookup table level.groups of
+    Some columns -> option/maybe Unsure (\positions -> Columns positions) (list/lookup (Some column) columns)
+    None -> in-sources level (is-named table) column
+  [database, table, column] -> if database == "main" then in-sources level (\one -> is-named table one && option/is-some one.relation.shape) column else Unsure
+  _ -> Unsure
+
+-- | A column of the sources that a name could be about. If two have it, then SQLite takes
+-- them together, or it's an error. The number of a row only counts if no column has the name.
+in-sources: Level -> (Seen -> Bool) -> String -> Meaning
+in-sources level is-it column =
+  let
+    candidates = list/filter (\(_, one) -> is-it one) (list/indexed level.sources)
+    positions = list/filter-map (\(at, one) -> option/map (\(place, _) -> Position { level = level.depth, source = at, column = Some place })
+      (list/find (\(_, cell) -> is-called column cell) (list/indexed one.relation.cells))) candidates
+    numbers = list/filter-map (\(at, one) -> option/map (\_ -> Position { level = level.depth, source = at, column = None }) one.relation.number) candidates
+    is-number = list/elem column ["rowid", "oid", "_rowid_"]
+    is-known = list/all (\(_, one) -> one.relation.complete) candidates
+  in case (positions, if is-number then numbers else []) of
+    ([one], _) -> Columns [one]
+    ([], [one]) | is-known -> Columns [one]
+    ([], []) | is-known -> Nowhere
+    _ -> Unsure
+
+is-named: String -> Seen -> Bool
+is-named name seen = seen.name == name
+
+is-called: String -> Cell -> Bool
+is-called name cell = cell.name == Some name
+
+-- | What `table.*` gives, if it's known.
+own-columns: Level -> String -> Option (List (Option String, List Position))
+own-columns level table = case list/find (\(_, one) -> is-named table one) (list/indexed level.sources) of
+  Some (at, one) | one.relation.complete || not (list/is-empty one.relation.cells) -> Some (visible level.depth at one.relation)
+  _ -> None
+
+visible: Nat -> Nat -> Relation -> List (Option String, List Position)
+visible depth at relation = list/filter-map (\(place, cell) -> in-star (Position { level = depth, source = at, column = Some place }) cell) (list/indexed relation.cells)
+
+in-star: Position -> Cell -> Option (Option String, List Position)
+in-star position cell = if cell.hidden then None else Some (cell.name, [position])
+
+-- | What a column can be, for the queries around a place in a statement.
+value-at: List Level -> Position -> Possible
+value-at levels position = option/from (unknown "the tool lost track of it") (and-then (\level -> value-in level position) (list/find (\one -> one.depth == position.level) levels))
+
+value-in: Level -> Position -> Option Possible
+value-in level position =
+  let
+    seen = list/head (list/drop position.source (option/from level.sources level.absent))
+    can-lack = option/is-some level.absent || option/maybe False (\one -> not (list/is-empty one.pads)) seen
+    value = and-then (\one -> case position.column of
+      None -> one.relation.number
+      Some place -> option/map (\cell -> cell.value) (list/head (list/drop place one.relation.cells))) seen
+  in option/map (\one -> if can-lack then or-null one else one) value
+
+-- What's known in some rows
+
+-- | That a column isn't NULL, and perhaps the least and the greatest INTEGER that it can be.
+data Fact = { position: Position, low: Option Int, high: Option Int }
+
+known: Position -> Fact
+known position = Fact { position, low = None, high = None }
+
+-- | What's known if all of both lists is true. Each column is in it once.
+both: List Fact -> List Fact -> List Fact
+both some others = list/foldl with-one some others
+
+with-one: List Fact -> Fact -> List Fact
+with-one all one = case all of
+  [] -> [one]
+  first : rest ->
+    if first.position == one.position then
+      Fact { position = one.position, low = tighter (\a b -> a > b) first.low one.low, high = tighter (\a b -> a < b) first.high one.high } : rest
+    else first : with-one rest one
+
+tighter: (Int -> Int -> Bool) -> Option Int -> Option Int -> Option Int
+tighter is-tighter one other = case (one, other) of
+  (Some a, Some b) -> Some (if is-tighter a b then a else b)
+  (None, found) -> found
+  (found, None) -> found
+
+-- | What's known if all of one list is true, or all of the other.
+common: List Fact -> List Fact -> List Fact
+common some others = list/filter-map (\one -> option/map (\other ->
+  Fact { position = one.position, low = looser (\a b -> a < b) one.low other.low, high = looser (\a b -> a > b) one.high other.high })
+  (list/find (\other -> other.position == one.position) others)) some
+
+looser: (Int -> Int -> Bool) -> Option Int -> Option Int -> Option Int
+looser is-looser one other = case (one, other) of
+  (Some a, Some b) -> Some (if is-looser a b then a else b)
+  _ -> None
+
+-- | The same columns where some facts are true. If a column of a source isn't NULL, then the
+-- source has a row, and so do the others that the same outer join would have left without.
+assume: List Level -> List Fact -> List Level
+assume levels facts = map (\level -> case list/filter (\one -> one.position.level == level.depth) facts of
+  [] -> level
+  here -> assume-here level here) levels
+
+assume-here: Level -> List Fact -> Level
+assume-here level facts =
+  let
+    about at = list/filter (\one -> one.position.source == at) facts
+    excluded = list/concat-map (\(at, seen) -> if list/is-empty (about at) then [] else seen.pads) (list/indexed level.sources)
+  in Level { ..level, sources = map (\(at, seen) -> Seen
+    { ..seen, relation = narrowed (about at) seen.relation, pads = list/filter (\pad -> not (list/elem pad excluded)) seen.pads }) (list/indexed level.sources) }
+
+-- | All that's known of the rows of a query, given some facts. The condition of an outer join
+-- only adds to them once it's clear that the join hasn't left a side of it without a row.
+holding: Level -> List (List Nat, List Fact) -> List Fact -> List Fact
+holding level conditions facts = held (list/length-nat conditions) level conditions facts
+
+held: Nat -> Level -> List (List Nat, List Fact) -> List Fact -> List Fact
+held left level waiting facts =
+  let
+    has-row at = list/any (\one -> one.position.level == level.depth && one.position.source == at) facts
+    excluded = list/concat-map (\(at, seen) -> if has-row at then seen.pads else []) (list/indexed level.sources)
+    (now, later) = list/partition (\(unless, _) -> list/all (\pad -> list/elem pad excluded) unless) waiting
+  in if left == 0 || list/is-empty now then facts
+    else held (left - 1) level later (list/foldl (\so-far (_, more) -> both so-far more) facts now)
+
+narrowed: List Fact -> Relation -> Relation
+narrowed facts relation = if list/is-empty facts then relation else
+  let limited = \place value -> list/foldl (\so-far one -> if one.position.column == place then never-null (within one.low one.high so-far) else so-far) value facts
+  in Relation
+    { ..relation, number = option/map (\value -> limited None value) relation.number
+    , cells = map (\(place, cell) -> Cell { ..cell, value = limited (Some place) cell.value }) (list/indexed relation.cells) }
+
+-- Joins
+
+-- | One source, or several that are joined.
+data Joined =
+  { sources: List Seen
+  , star: List (Option String, List Position)
+  , clear: Bool
+  , groups: List (String, List (Option String, List Position))
+  , joins: List (Nat, (List Nat, List Position))
+  -- ^ by the place of the source that each joins: the outer joins that can leave a side of it
+  -- without a row, and the columns that otherwise aren't NULL because of a USING
+  , some: Bool
+  -- ^ whether there's always a row
+  , pending: Bool
+  -- ^ whether one of them is a table of a WITH of which no row is known yet
+  }
+
+no-sources: Joined
+no-sources = Joined { sources = [], star = [], clear = True, groups = [], joins = [], some = True, pending = False }
+
+-- | A source with its place among those of a query.
+alone: Nat -> Nat -> String -> Option Relation -> Joined
+alone depth at name found =
+  let relation = option/from no-relation found
+  in Joined
+    { sources = [Seen { name, relation, pads = [] }], star = visible depth at relation, clear = True, groups = [], joins = [], some = relation.some
+    , pending = option/is-none found }
+
+-- | Two sides of a join, of which the right one begins at some place. An outer join has a
+-- number for each side that it can leave without a row.
+beside: Nat -> Join -> Joined -> Joined -> Joined
+beside at join left right =
+  let
+    left-pads = if join.pads-left then [2 * at + 1] else []
+    right-pads = if join.pads-right then [2 * at] else []
+    padded = \pads seen -> Seen { ..seen, pads = pads <> seen.pads }
+    more = \pads (place, (unless, equal)) -> (place, (pads <> unless, equal))
+    shared = if join.natural then list/filter (\name -> list/elem name (names-in left)) (names-in right) else join.using
+    -- After a RIGHT JOIN a shared name stands for the column on the right, and after a FULL
+    -- JOIN for either
+    merged = \name positions -> if not join.pads-left then positions else if join.pads-right then positions <> places-of name right else places-of name right
+    single = \positions -> if list/length positions == 1 then positions else []
+    is-free = not join.natural && list/is-empty join.using && list/is-empty join.on
+    clear = left.clear && right.clear && (if join.natural then list/all is-known (left.sources <> right.sources)
+      else list/all (\name -> list/elem name (names-in left) && list/elem name (names-in right)) shared)
+  in Joined
+    { sources = map (padded left-pads) left.sources <> map (padded right-pads) right.sources
+    , star = if clear then sharing shared (\name positions -> [(Some name, merged name positions)]) left.star <> sharing shared (\_ _ -> []) right.star else [], clear
+    , groups = left.groups <> right.groups
+    , joins = map (more left-pads) left.joins <> map (more right-pads) right.joins <> (if list/is-empty left.sources then [] else
+        [(at, (left-pads <> right-pads, list/concat-map (\name -> single (places-of name left) <> single (places-of name right)) shared))])
+    , some = (left.some && right.some && is-free) || (left.some && join.pads-right) || (right.some && join.pads-left)
+    , pending = left.pending || right.pending
+    }
+
+names-in: Joined -> List String
+names-in side = list/filter-map (\(name, _) -> name) side.star
+
+places-of: String -> Joined -> List Position
+places-of name side = option/from [] (list/lookup (Some name) side.star)
+
+is-known: Seen -> Bool
+is-known seen = seen.relation.complete
+
+-- | One side of a join with something else for each shared column. Brackets can have two of a
+-- name, of which only the first is joined.
+sharing: List String -> (String -> List Position -> List (Option String, List Position)) -> List (Option String, List Position) -> List (Option String, List Position)
+sharing names instead star = case star of
+  [] -> []
+  (Some name, positions) : more | list/elem name names -> instead name positions <> sharing (list/filter (\one -> one /= name) names) instead more
+  first : more -> first : sharing names instead more

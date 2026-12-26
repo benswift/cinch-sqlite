@@ -110,8 +110,10 @@ view keeps it inside the function that reads the row.
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions give                                                                            |
+| `scope`      | finds what a name stands for, and what a condition says of it                                                 |
+| `infer`      | works out what each expression and query gives                                                                |
 | `parameters` | works out what each parameter holds                                                                           |
-| `results`    | works out what each column of the result holds                                                                |
+| `results`    | compares what `infer` found with what the file says of a column                                               |
 | `names`      | makes the names in Cinch                                                                                      |
 | `bindings`   | puts these together, and finds what would have the same name                                                  |
 | `migrations` | runs the migrations, and compares them with the schema and with earlier snapshots                             |
@@ -119,31 +121,32 @@ view keeps it inside the function that reads the row.
 | `snapshot`   | writes the JSON                                                                                               |
 | `main`       | reads the command line and the files                                                                          |
 
-SQLite decides what a statement means. The tool looks at the words of a statement
-for two questions that SQLite doesn't answer:
-
-- **Can a column be NULL here, although its table says `NOT NULL`?** `results`
-  says that it can't only if the rows come straight from tables, without an
-  outer join and without an aggregate over all rows.
-- **Which column does a parameter belong to?** `parameters` only answers if the
-  two stand beside each other.
-
-Types of expressions need more than the words. `parse` reads a statement with
+SQLite decides what a statement means, but it doesn't say which types its
+results have. For that, `parse` reads the statement with
 [SQLite's own grammar](decisions/sqlites-grammar.md), and `syntax` makes a tree
-of it that has a type for each kind of part. `possible` has the rules for
-calculations: which types a value can have, the least and the greatest INTEGER
-that it can be, and whether it can be NULL. An INTEGER that gets too large turns
-into a REAL, so `n + 1` has one type only if `n` can't be the largest one.
-Nothing uses these four yet.
+of it that has a type for each kind of part. `infer` goes through the tree with
+a `Scope`: the tables that can be named in each place, and what's known of their
+columns there. It ends with a `Possible` for each result, which has all the
+types that the value can have. If that's one, the column has a type.
+[What a column can hold](decisions/types-of-columns.md) has more about it.
 
-If neither SQLite nor these rules give a type, the tool reports it and says what
-to write. [sql-support.md](sql-support.md) lists the rules.
+SQLite still has the last word. It says how many columns there are, and for many
+of them which table's column it is. If `infer` has found something else, the
+tool takes nothing from it.
+
+For a parameter, `parameters` looks at the words beside it, and only answers if
+one of them is a column.
+
+If these rules give no type, the tool reports it and says what to write.
+[sql-support.md](sql-support.md) lists the rules.
 
 For migrations it also uses the words of a statement: to find where each one in
 a file ends, to compare two of them, and to find the values that a CHECK
 constraint allows.
 
-`mise run test:random` tests the first of these rules. It makes a hundred
-thousand random statements, runs each on three small databases, and compares
-every value with what the tool found for its column. A statement that SQLite can
-read and `parse` can't is a failure there too.
+`mise run test:random` tests what the tool says of results. It makes a hundred
+thousand random statements, runs each on four small databases, and compares
+every value with what the tool found for its column: the type, whether it's
+NULL, and the least and the greatest INTEGER. One of the databases has extreme
+values. A statement that SQLite can read and `parse` can't is a failure there
+too.

@@ -1,6 +1,6 @@
--- What the checker claims of a statement's columns, and whether it's true. A statement runs on
--- an empty, a sparse and a full database, and no value may differ from what was claimed of its
--- column.
+-- What the checker claims of the columns of statements, and whether it's true. Each statement
+-- runs on databases with different rows, and every value has to be one of those that are
+-- possible for its column.
 
 import algebra/semigroup
 import data/list as list
@@ -8,13 +8,18 @@ import data/option as option
 import data/string as string
 
 import checker/describe (describe)
-import checker/parse (Grammar, parsed)
+import checker/infer (outermost)
+import checker/parse (Grammar, grammar)
+import checker/possible (claimed)
 import checker/results (Known, known)
 import checker/schema as schema
-import checker/tokens (tokens, trees)
-import checker/values (Class, class-name)
-import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
+import checker/scope (Scope)
+import checker/syntax (read)
+import checker/tokens (tokens)
+import checker/values (class-name)
+import sqlite (Conn, Error, ReadWrite, Row, Value)
 import sqlite as sqlite
+import support/edges (exact, fits, shown)
 
 export each, tried
 
@@ -26,36 +31,66 @@ each act all = case all of
     others <- each act rest
     here : others
 
--- | What's claimed of a statement's columns, and which values show that a claim is false, for
--- each of the databases. If SQLite can't run it, its error is in place of the claims.
-tried: Grammar -> String -> [IO] List (String, Result String (String, List String))
-tried table sql = each (\(label, fill) -> do
-  outcome <- on-database table sql fill
-  (label, outcome)) databases
+-- | What's claimed of the columns of each statement, and which values show that a claim is
+-- false, for each of the databases. If SQLite can't run it, its error is in place of the
+-- claims.
+tried: List String -> [IO] List (List (String, Result String (List String, List String)))
+tried statements = do
+  let table = grammar ()
+  outcomes <- each (\(label, fill) -> do
+    found <- on-database table statements fill
+    map (\one -> (label, one)) found) databases
+  list/foldr (\found so-far -> list/zip-with (\one others -> one : others) found so-far) (map (\_ -> []) statements) outcomes
 
-on-database: Grammar -> String -> String -> [IO] Result String (String, List String)
-on-database table sql fill = do
+on-database: Grammar -> List String -> String -> [IO] List (Result String (List String, List String))
+on-database table statements fill = do
   opened <- sqlite/open-in-memory
   case opened of
-    Err failed -> Err (sqlite/explain failed)
+    Err failed -> map (\_ -> Err (sqlite/explain failed)) statements
     Ok db -> do
-      outcome <- compared table (borrow db) sql fill
+      ready <- filled table (borrow db) fill
+      outcomes <- (case ready of
+        Err failed -> map (\_ -> Err (sqlite/explain failed)) statements
+        Ok scope -> each-undone table scope (borrow db) statements)
       sqlite/close db
-      case outcome of
-        Err failed -> Err (sqlite/explain failed)
-        Ok (claims, wrong) -> Ok (string/join (map shown claims) ", ", wrong)
+      outcomes
 
-compared: Grammar -> Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Known, List String)
-compared table db sql fill = do
+filled: Grammar -> Ref (Conn ReadWrite) -> String -> [IO] Result Error Scope
+filled table db fill = do
   _ <-? sqlite/exec-script db tables
   _ <-? sqlite/exec-script db fill
   known-schema <-? schema/read db
+  Ok (outermost table known-schema)
+
+each-undone: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String (List String, List String))
+each-undone table scope db statements = case statements of
+  [] -> []
+  sql : rest -> do
+    here <- undone table scope db sql
+    others <- each-undone table scope db rest
+    here : others
+
+-- | The next statement finds the same rows.
+undone: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result String (List String, List String)
+undone table scope db sql = do
+  begun <- sqlite/exec-script db "BEGIN"
+  outcome <- compared table scope db sql
+  ended <- sqlite/exec-script db "ROLLBACK"
+  case (begun, outcome, ended) of
+    (Ok _, Ok found, Ok _) -> Ok found
+    (Err failed, _, _) -> Err (sqlite/explain failed)
+    (_, Err failed, _) -> Err (sqlite/explain failed)
+    (_, _, Err failed) -> Err (sqlite/explain failed)
+
+compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String, List String)
+compared table scope db sql = do
   described <-? describe db sql
   let
-    claims = known known-schema (trees (tokens sql)) described
-    unread = if option/is-none (parsed table (tokens sql)) then ["the tool can't read it"] else []
+    statement = read table (tokens sql)
+    claims = known scope statement described
+    unread = if option/is-none statement then ["the tool can't read it"] else []
   rows <-? sqlite/query db (sqlite/dynamic sql (\row -> values row (list/length claims) 0)) []
-  Ok (claims, unread <> list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
+  Ok (map claim claims, unread <> list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
 
 values: Ref Row -> Int -> I32 -> [IO] Result Error (List Value)
 values row left column = if left <= 0 then Ok [] else do
@@ -65,29 +100,19 @@ values row left column = if left <= 0 then Ok [] else do
 
 -- | What's wrong with a claim, if a value shows it.
 broken: (Known, Value) -> Option String
-broken (claim, found) =
-  let kind = case found of
-        Null -> "NULL"
-        Integer _ -> "INTEGER"
-        Real _ -> "REAL"
-        Text _ -> "TEXT"
-        Blob _ -> "BLOB"
-        _ -> "?"
-      fits = case claim.holds of
-        Err _ -> True
-        Ok (holds, nullable) -> class-name holds == "ANY" || (if kind == "NULL" then nullable else class-name holds == kind)
-  in if fits then None else Some (string/concat-all [shown claim, " gave ", kind])
+broken (one, found) = if fits one.value found then None else Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
 
-shown: Known -> String
-shown one = case one.holds of
-  Ok (holds, nullable) -> string/concat-all [one.name, " ", class-name holds, if nullable then "?" else ""]
-  Err _ -> one.name <> " -"
+claim: Known -> String
+claim one = case claimed one.value of
+  Some (holds, nullable) -> string/concat-all [one.name, " ", class-name holds, if nullable then "?" else ""]
+  None -> one.name <> " -"
 
 databases: List (String, String)
 databases =
   [("empty", "")
   , ("sparse", "INSERT INTO person (id, name, height, extra) VALUES (1, 'Ada', 2, 5), (2, 'Bob', 1e18, x'00'); INSERT INTO pet (owner, name) VALUES (1, 'Rex'); INSERT INTO other VALUES ('5', 7); INSERT INTO keyed VALUES ('a', 1); INSERT INTO loose VALUES (1, 'x', NULL)")
-  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c')")]
+  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c'); INSERT INTO gaps SELECT a.value, b.value, c.value, a.value FROM json_each('[null, 0, 1, 5]') AS a, json_each('[null, 1, 5]') AS b, json_each('[null, \"5\", \"x\"]') AS c")
+  , ("extreme", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (-9223372036854775808, '', -9223372036854775808, -9e999, x'', ''), (0, '0', 0, -0.0, x'30', 0), (1, '5', 9223372036854775807, 9e999, NULL, x'05'), (9223372036854775807, '1e5', NULL, 9.3e18, x'41', 9223372036854775807); INSERT INTO pet (id, owner, name, weight) VALUES (0, 0, '-7', 0), (1, 9223372036854775807, '', 9e999), (5, 1, '5', 5e-324), (7, -9223372036854775808, 'x', NULL); INSERT INTO other VALUES ('0', 0), ('5', 9223372036854775807), ('', -1), ('1', 1), ('9223372036854775807', -9223372036854775808); INSERT INTO keyed VALUES ('', 0), ('5', 9223372036854775807); INSERT INTO loose VALUES (0, '0', 0), (1, '1', '1'), (5, '5', 9223372036854775807), (7, '7', 9e999), (8, '-8', NULL); INSERT INTO words VALUES (''), ('5'), (NULL); INSERT INTO gaps SELECT a.value, b.value, c.value, b.value FROM json_each('[null, -9223372036854775808, -1, 0, 9223372036854775807]') AS a, json_each('[null, 0, 5, 9223372036854775807]') AS b, json_each('[null, \"\"]') AS c")]
 
 tables: String
 tables = string/join
@@ -97,12 +122,23 @@ tables = string/join
   , "CREATE TABLE other (id TEXT NOT NULL, name INT NOT NULL) STRICT"
   , "CREATE TABLE keyed (code TEXT PRIMARY KEY, n INT NOT NULL) STRICT, WITHOUT ROWID"
   , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n)"
+  , "CREATE TABLE gaps (a INT, b INT, c TEXT, d REAL, e REAL AS (b / 2)) STRICT"
   , "CREATE VIRTUAL TABLE words USING fts5 (body)"
+  -- SQLite can read these instead of a table
+  , "CREATE INDEX heights ON person (height, age)"
+  , "CREATE INDEX ages ON person (age) WHERE age > 5"
+  , "CREATE INDEX weights ON pet (weight)"
+  , "CREATE INDEX halves ON pet (owner / 2, coalesce(weight, 1))"
+  , "CREATE INDEX casts ON pet (CAST(owner AS REAL), abs(weight))"
+  , "CREATE UNIQUE INDEX pairs ON other (id, name)"
+  , "CREATE INDEX numbers ON loose (n, name)"
   , "CREATE VIEW named AS SELECT id, name FROM person"
   , "CREATE VIEW both AS SELECT id, name FROM person UNION ALL SELECT id, name FROM other"
   , "CREATE VIEW indirect AS SELECT * FROM both"
   , "CREATE VIEW padded AS SELECT pet.name AS pet, person.name AS owner FROM person LEFT JOIN pet ON pet.owner = person.id"
   , "CREATE VIEW merged AS SELECT id FROM person FULL JOIN other USING (id)"
+  , "CREATE VIEW totals (n, oldest, load) AS SELECT count(*), max(age), (SELECT sum(weight) FROM pet) FROM person"
+  , "CREATE VIEW owners AS SELECT owner, count(*) AS pets, min(name) AS first, total(weight) AS load FROM pet WHERE owner > 0 GROUP BY owner"
   , "CREATE TRIGGER renames AFTER INSERT ON person BEGIN UPDATE person SET name = 'changed' WHERE id = new.id; END"
   , "CREATE TRIGGER instead_of INSTEAD OF INSERT ON named BEGIN SELECT 1; END"
   , ""] ";\n"
