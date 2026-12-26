@@ -1,10 +1,8 @@
 -- The words of an SQL statement.
 --
--- SQLite decides what a statement means. This only tells names from texts and comments, for
--- what SQLite doesn't say: how a statement joins its tables, and what a parameter is
--- compared with.
+-- This only tells names, numbers, texts and signs from each other, and leaves out comments.
+-- `checker/parse` puts them together as SQLite does.
 
-import algebra/semigroup
 import data/char as char
 import data/list as list
 import data/option as option
@@ -14,9 +12,7 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-export Kind (..), Token (..), Tree (..), tokens, trees, is-word, any-word, is-sign, is-literal,
-  named
-export flat, leaves, every, after, between-commas, and-then
+export Kind (..), Token (..), tokens, is-word, any-word, is-sign, is-literal, named, and-then
 
 data Kind
   | Word
@@ -37,11 +33,6 @@ data Kind
 
 -- | The offsets count characters.
 data Token = { kind: Kind, text: String, start: Nat, end: Nat }
-
--- | A statement with what's in brackets kept together.
-data Tree
-  | Leaf Token
-  | Group (List Tree)
 
 data State
   | Between
@@ -128,20 +119,6 @@ is-decimal digits = list/elem '.' digits || (not (is-hexadecimal digits) && (lis
 is-hexadecimal: List Char -> Bool
 is-hexadecimal digits = list/elem 'x' digits || list/elem 'X' digits
 
--- | Put what's in brackets together. SQLite has checked by then that they match.
-trees: List Token -> List Tree
-trees all = nest all [] []
-
-nest: List Token -> List Tree -> List (List Tree) -> List Tree
-nest left here outer = case left of
-  [] -> list/reverse (list/foldl (\inner around -> Group (list/reverse inner) : around) here outer)
-  one : rest ->
-    if is-sign "(" one then nest rest [] (here : outer)
-      else if is-sign ")" one then case outer of
-        around : further -> nest rest (Group (list/reverse here) : around) further
-        [] -> nest rest here []
-      else nest rest (Leaf one : here) outer
-
 -- | Whether a token is a keyword, given in capitals.
 is-word: String -> Token -> Bool
 is-word keyword one = one.kind == Word && scan/string-upcase-ascii one.text == keyword
@@ -161,47 +138,6 @@ named one = case one.kind of
   Word -> Some (scan/string-downcase-ascii one.text)
   Quoted -> Some (scan/string-downcase-ascii one.text)
   _ -> None
-
--- Looking through trees
-
--- | Every token in some trees, without the brackets.
-flat: List Tree -> List Token
-flat all = case all of
-  [] -> []
-  Leaf one : rest -> one : flat rest
-  Group inner : rest -> list/append (flat inner) (flat rest)
-
--- | The tokens that aren't in brackets.
-leaves: List Tree -> List Token
-leaves level = list/filter-map (\one -> case one of
-  Leaf token -> Some token
-  Group _ -> None) level
-
--- | What a function finds in the outermost brackets of a statement and all that are in them.
-every: forall a. (List Tree -> List a) -> List Tree -> List a
-every find level = find level <> inside find level
-
-inside: forall a. (List Tree -> List a) -> List Tree -> List a
-inside find level = case level of
-  [] -> []
-  Leaf _ : rest -> inside find rest
-  Group inner : rest -> find inner <> inside find inner <> inside find rest
-
--- | What follows a keyword.
-after: String -> List Token -> List Token
-after word all = case all of
-  [] -> []
-  one : rest -> if is-word word one then rest else after word rest
-
--- | The parts of a list.
-between-commas: List Tree -> List (List Tree)
-between-commas level = parts-of level []
-
-parts-of: List Tree -> List Tree -> List (List Tree)
-parts-of level backwards = case level of
-  [] -> [list/reverse backwards]
-  Leaf one : rest -> if is-sign "," one then list/reverse backwards : parts-of rest [] else parts-of rest (Leaf one : backwards)
-  Group inner : rest -> parts-of rest (Group inner : backwards)
 
 and-then: forall a b. (a -> Option b) -> Option a -> Option b
 and-then next found = case found of

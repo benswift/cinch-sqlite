@@ -1,13 +1,10 @@
 -- The words of a statement, for the checker.
 
-import algebra/semigroup
 import data/string as string
 import effect/test (Case, Check, assert-eq)
-import text/scan as scan
 
 import checker/tokens (
-  Blob, Decimal, Group, Leaf, Number, Parameter, Quoted, Sign, Text, Token, Tree, Word, tokens,
-  trees
+  Blob, Decimal, Number, Parameter, Quoted, Sign, Text, Token, Word, tokens
 )
 import support/check (run-cases)
 
@@ -27,13 +24,14 @@ main = run-cases
       , assert-eq "letters beyond ASCII" "w:prénom s:<> w:名前" (shown "prénom<>名前")
       , assert-eq "nothing" "" (shown "  -- nothing")])
   , Case "where words are" (\_ ->
-      [assert-eq "their offsets" [(1, 7), (8, 13), (14, 15), (16, 18)] (map (\one -> (one.start, one.end)) (tokens " SELECT 'né ' ; :é"))])
-  , Case "brackets" (\_ ->
-      [assert-eq "one inside another" "count (a , (b)) ()" (nested (trees (tokens "count(a, (b)) ()")))])
+      [assert-eq "their offsets" [(1, 7), (8, 13), (14, 15), (16, 18)] (map offsets (tokens " SELECT 'né ' ; :é"))])
   ]
 
 shown: String -> String
-shown sql = string/join (map (\one -> string/concat (case one.kind of
+shown sql = string/join (map with-kind (tokens sql)) " "
+
+with-kind: Token -> String
+with-kind one = string/concat (case one.kind of
   Word -> "w:"
   Quoted -> "q:"
   Number -> "n:"
@@ -41,11 +39,7 @@ shown sql = string/join (map (\one -> string/concat (case one.kind of
   Text -> "t:"
   Blob -> "b:"
   Parameter -> "p:"
-  Sign -> "s:") one.text) (tokens sql)) " "
+  Sign -> "s:") one.text
 
-nested: List Tree -> String
-nested all = case all of
-  [] -> ""
-  Leaf one : rest -> one.text <> " " <> nested rest
-  Group inner : [] -> "(" <> scan/string-strip (nested inner) <> ")"
-  Group inner : rest -> "(" <> scan/string-strip (nested inner) <> ") " <> nested rest
+offsets: Token -> (Nat, Nat)
+offsets one = (one.start, one.end)
