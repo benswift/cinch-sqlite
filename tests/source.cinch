@@ -1,0 +1,78 @@
+-- Files of named statements, for the checker.
+import algebra/semigroup
+import data/string as string
+import effect/test (Case, assert-eq)
+
+import checker/source (Asked, Given, Problem, Wanted, read, class-name)
+import support/check (run-cases)
+
+main: [IO] Int
+main = run-cases
+  [ Case "a file" (\_ ->
+      let (source, problems) = read (string/join
+            [ "-- People and their pets."
+            , "-- table: person, pet"
+            , ""
+            , "-- name: person-by-id"
+            , "-- Finds somebody."
+            , "-- takes: id INTEGER"
+            , "SELECT id, name -- not the rest"
+            , "FROM person"
+            , "WHERE id = :id;"
+            , ""
+            , "-- Changing them"
+            , ""
+            , "-- name: rename"
+            , "-- row: person"
+            , "--takes: name TEXT , nick text?"
+            , "-- gives: ANY"
+            , "  UPDATE person SET name = ':;' || :name"
+            , "-- name: last"
+            , "SELECT 1;;"
+            ] "\n")
+      in [ assert-eq "no problems" [] (map shown problems)
+         , assert-eq "the tables" ["person 2", "pet 2"] (map (\one -> one.table <> " " <> string/from-nat one.line) source.tables)
+         , assert-eq "the statements"
+             [ "person-by-id 4 7 [id INTEGER] [] SELECT id, name -- not the rest\nFROM person\nWHERE id = :id"
+             , "rename/person 13 17 [name TEXT, nick TEXT?] [ANY] UPDATE person SET name = ':;' || :name"
+             , "last 18 19 [] [] SELECT 1" ]
+             (map asked source.statements) ])
+  , Case "mistakes in one" (\_ ->
+      let (source, problems) = read (string/join
+            [ "SELECT 0;"
+            , "-- takes: id INTEGER"
+            , "-- name: one"
+            , "-- takes: id NUMBER"
+            , "-- gives: name UTF8"
+            , "-- name: two"
+            , "SELECT 1; SELECT 2;"
+            , "-- gives: INTEGER"
+            ] "\n")
+      in [ assert-eq "each is reported"
+             [ "1 a statement needs a name before it, as in \"-- name: person-by-id\""
+             , "2 \"takes:\" has to come between the name of a statement and its SQL"
+             , "4 \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL"
+             , "5 UTF8 is only for parameters: a column of text is TEXT"
+             , "3 one has no SQL"
+             , "8 \"gives:\" has to come between the name of a statement and its SQL"
+             , "6 two has more than one statement" ]
+             (map shown problems)
+         , assert-eq "what can be read is" ["two 6 7 [] [] SELECT 1"] (map asked source.statements) ])
+  ]
+
+shown: Problem -> String
+shown one = string/from-nat one.line <> " " <> one.why
+
+asked: Asked -> String
+asked one = string/concat-all
+  [ one.name, case one.row of
+      Some row -> "/" <> row
+      None -> ""
+  , " ", string/from-nat one.line, " ", string/from-nat one.first, " [", string/join (map given one.takes) ", ", "] [", string/join (map given one.gives) ", ", "] ", one.sql ]
+
+given: Given -> String
+given one = string/concat-all
+  [ case one.name of
+      Some name -> name <> " "
+      None -> ""
+  , class-name one.holds, if one.nullable then "?" else "" ]

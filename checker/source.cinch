@@ -1,0 +1,206 @@
+-- Files of named statements.
+--
+-- A statement begins with a comment that names it. More comments say what SQLite can't:
+--
+--   -- name: busiest
+--   -- takes: least INTEGER, since INTEGER?
+--   -- gives: messages INTEGER
+--   SELECT person.name, count(*) AS messages FROM …
+--
+-- A type is one of a STRICT table's, and a question mark allows NULL. `-- row: person` gives
+-- the record of a row another name than the statement's, so that several can share it, and
+-- `-- table: person` asks for the types of a table.
+import data/list as list
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/tokens (Token, tokens, is-symbol)
+
+export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Problem (..), read, newlines
+
+-- | What a parameter or a column can hold.
+data Class
+  | Whole
+  | Fraction
+  | Words
+  | Raw
+  | Anything
+  | RawWords
+  -- ^ text that the program has as bytes, for a parameter
+  deriving (Eq, Show)
+
+class-name: Class -> String
+class-name holds = case holds of
+  Whole -> "INTEGER"
+  Fraction -> "REAL"
+  Words -> "TEXT"
+  Raw -> "BLOB"
+  Anything -> "ANY"
+  RawWords -> "UTF8"
+
+class-named: String -> Option Class
+class-named name = case name of
+  "INTEGER" -> Some Whole
+  "INT" -> Some Whole
+  "REAL" -> Some Fraction
+  "TEXT" -> Some Words
+  "BLOB" -> Some Raw
+  "ANY" -> Some Anything
+  "UTF8" -> Some RawWords
+  _ -> None
+
+-- | What a comment says of a parameter or a column. A statement with one column needn't
+-- name it.
+data Given = { name: Option String, holds: Class, nullable: Bool }
+
+data Asked =
+  { name: String
+  , line: Nat
+  , row: Option String
+  , takes: List Given
+  , gives: List Given
+  , sql: String
+  , first: Nat
+  -- ^ the line on which its SQL begins
+  }
+
+-- | A table whose types a program wants.
+data Wanted = { table: String, line: Nat }
+
+data Source = { tables: List Wanted, statements: List Asked }
+
+data Problem = { line: Nat, why: String }
+
+-- | A statement so far. Its lines are backwards.
+data Draft =
+  { name: String
+  , line: Nat
+  , row: Option String
+  , takes: List Given
+  , gives: List Given
+  , body: List String
+  , first: Nat
+  }
+
+data Reading =
+  { draft: Option Draft
+  , tables: List Wanted
+  , statements: List Asked
+  , problems: List Problem
+  -- ^ all three backwards
+  }
+
+read: String -> (Source, List Problem)
+read text =
+  let
+    begun = Reading { draft = None, tables = [], statements = [], problems = [] }
+    ended = finished (from-line 1 (scan/string-split-on "\n" text) begun)
+  in (Source { tables = list/reverse ended.tables, statements = list/reverse ended.statements }, list/reverse ended.problems)
+
+from-line: Nat -> List String -> Reading -> Reading
+from-line number lines reading = case lines of
+  [] -> reading
+  line : rest -> from-line (number + 1) rest (with-line number line reading)
+
+with-line: Nat -> String -> Reading -> Reading
+with-line number line reading = case directive line of
+  Some ("name", name) ->
+    let before = finished reading
+    in { ..before, draft = Some (Draft { name, line = number, row = None, takes = [], gives = [], body = [], first = 0 }) }
+  Some ("table", names) ->
+    let before = finished reading
+    in { ..before, tables = list/append (list/reverse (map (\table -> Wanted { table, line = number }) (listed names))) before.tables }
+  Some (word, rest) -> about number word rest reading
+  None -> case reading.draft of
+    Some draft ->
+      if list/is-empty draft.body && is-silent line then reading
+        else { ..reading, draft = Some ({ ..draft, body = line : draft.body, first = if list/is-empty draft.body then number else draft.first }) }
+    None ->
+      if is-silent line then reading else problem number "a statement needs a name before it, as in \"-- name: person-by-id\"" reading
+
+-- | A comment that says something of the statement below it.
+about: Nat -> String -> String -> Reading -> Reading
+about number word rest reading = case reading.draft of
+  Some draft | list/is-empty draft.body ->
+    let (all, wrong) = given-in word rest
+    in case (word, wrong) of
+      ("row", _) -> { ..reading, draft = Some ({ ..draft, row = Some rest }) }
+      (_, why : _) -> problem number why reading
+      ("takes", []) -> { ..reading, draft = Some ({ ..draft, takes = list/append draft.takes all }) }
+      (_, []) -> { ..reading, draft = Some ({ ..draft, gives = list/append draft.gives all }) }
+  _ -> problem number (string/concat-all ["\"", word, ":\" has to come between the name of a statement and its SQL"]) reading
+
+problem: Nat -> String -> Reading -> Reading
+problem line why reading = { ..reading, problems = Problem { line, why } : reading.problems }
+
+-- | A comment such as `-- takes: id INTEGER`, as its word and what follows.
+directive: String -> Option (String, String)
+directive line =
+  let text = scan/string-strip line
+  in if not (string/has-prefix "--" text) then None else
+    list/find-map (\word ->
+      let
+        start = string/concat word ":"
+        said = scan/string-strip (scan/string-drop 2 text)
+      in if string/has-prefix start said then Some (word, scan/string-strip (string/slice said (string/length start) (string/length said))) else None)
+      ["name", "table", "row", "takes", "gives"]
+
+-- | Whether a line has no SQL.
+is-silent: String -> Bool
+is-silent line = let text = scan/string-strip line in text == "" || string/has-prefix "--" text
+
+listed: String -> List String
+listed text = list/filter (\one -> one /= "") (map scan/string-strip (scan/string-split-on "," text))
+
+given-in: String -> String -> (List Given, List String)
+given-in word text =
+  let read-all = map (given word) (listed text)
+  in (list/filter-map (\one -> case one of
+    Ok found -> Some found
+    Err _ -> None) read-all, list/filter-map (\one -> case one of
+    Ok _ -> None
+    Err why -> Some why) read-all)
+
+given: String -> String -> Result String Given
+given word text =
+  let
+    parts = scan/string-words text
+    last = option/from "" (list/last parts)
+    nullable = string/has-suffix "?" last
+    plain = if nullable then string/slice last 0 (nat-before (string/length last)) else last
+    name = case list/init parts of
+      Some (one : more) -> Some (scan/string-unwords (one : more))
+      _ -> None
+  in case class-named (scan/string-upcase-ascii plain) of
+    Some RawWords | word == "gives" -> Err "UTF8 is only for parameters: a column of text is TEXT"
+    Some holds -> Ok (Given { name, holds, nullable })
+    None -> Err (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL"])
+
+nat-before: Nat -> Nat
+nat-before size = if size > 0 then size - 1 else 0
+
+-- | Complete the statement that has begun, if there's one.
+finished: Reading -> Reading
+finished reading = case reading.draft of
+  None -> reading
+  Some draft ->
+    let
+      closed = { ..reading, draft = None }
+      text = string/join (list/reverse draft.body) "\n"
+      (before, others) = list/break (is-symbol ";") (tokens text)
+    in case (before, list/last before) of
+      (start : _, Some end) ->
+        let
+          asked = Asked
+            { name = draft.name, line = draft.line, row = draft.row, takes = draft.takes, gives = draft.gives
+            , sql = string/slice text start.start end.end
+            , first = draft.first + newlines (string/slice text 0 start.start)
+            }
+          added = { ..closed, statements = asked : closed.statements }
+        in if list/all (is-symbol ";") others then added
+          else problem draft.line (string/concat-all [draft.name, " has more than one statement"]) added
+      _ -> problem draft.line (string/concat-all [draft.name, " has no SQL"]) closed
+
+newlines: String -> Nat
+newlines text = list/foldl (\total c -> if c == '\n' then total + 1 else total) 0 (string/unpack text)

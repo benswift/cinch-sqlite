@@ -1,0 +1,40 @@
+-- The words of a statement, for the checker.
+import algebra/semigroup
+import data/string as string
+import effect/test (Case, Check, assert-eq)
+import text/scan as scan
+
+import checker/tokens (Token, Tree, Word, Quoted, Literal, Parameter, Symbol, Leaf, Group, tokens, trees)
+import support/check (run-cases)
+
+main: [IO] Int
+main = run-cases
+  [ Case "words" (\_ ->
+      [ assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, l:1.5e-3 s:+ l:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
+      , assert-eq "a text with a quote and a comment in it" "w:SELECT l:it's -- not one w:FROM w:t" (shown "SELECT 'it''s -- not one' FROM t")
+      , assert-eq "comments" "w:SELECT l:1 s:- l:2 s:/ l:3" (shown "SELECT /* 'one */ 1 -- 'two\n - 2 / 3 --")
+      , assert-eq "names in quotes" "q:a \"b q:c`d q:e f s:. w:g" (shown "\"a \"\"b\" `c``d` [e f].g")
+      , assert-eq "a blob, and a name that ends like one" "l:00ff s:, w:max l:a" (shown "x'00ff', max'a'")
+      , assert-eq "parameters" "p::first s:= p:@second s:|| p:$third" (shown ":first=@second||$third")
+      , assert-eq "letters beyond ASCII" "w:prénom s:<> w:名前" (shown "prénom<>名前")
+      , assert-eq "nothing" "" (shown "  -- nothing") ])
+  , Case "where words are" (\_ ->
+      [ assert-eq "their offsets" [(1, 7), (8, 13), (14, 15), (16, 18)] (map (\one -> (one.start, one.end)) (tokens " SELECT 'né ' ; :é")) ])
+  , Case "brackets" (\_ ->
+      [ assert-eq "one inside another" "count (a , (b)) ()" (nested (trees (tokens "count(a, (b)) ()"))) ])
+  ]
+
+shown: String -> String
+shown sql = string/join (map (\one -> string/concat (case one.kind of
+  Word -> "w:"
+  Quoted -> "q:"
+  Literal -> "l:"
+  Parameter -> "p:"
+  Symbol -> "s:") one.text) (tokens sql)) " "
+
+nested: List Tree -> String
+nested all = case all of
+  [] -> ""
+  Leaf one : rest -> one.text <> " " <> nested rest
+  Group inner : [] -> "(" <> scan/string-strip (nested inner) <> ")"
+  Group inner : rest -> "(" <> scan/string-strip (nested inner) <> ") " <> nested rest

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-SOURCES = [ROOT / "src", ROOT / "tests", ROOT / "examples"]
+SOURCES = [ROOT / "src", ROOT / "checker", ROOT / "tests", ROOT / "examples"]
 IMPORT = re.compile(r"import +(?P<module>[^\s(]+)(?: +as +(?P<alias>\S+))?(?: *\((?P<names>.*)\))?")
 LITERALS_AND_COMMENTS = re.compile(
     r"""'(?:\\u\{\w+\}|\\.|[^'\\])'|\"{3}.*?\"{3}|"(?:\\.|[^"\\])*"|--[^\n]*""", re.DOTALL
