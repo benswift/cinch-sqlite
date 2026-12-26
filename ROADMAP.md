@@ -11,12 +11,9 @@ done.
   snapshot, and the compiler makes types for the rows of a table from it.
 - **M4, checked statements in files.** A wrong table, column or type in a `.sql`
   file or in a call stops the build, without a database at hand.
-
-## Now
-
 - **postie on the library.** Its fixed statements are checked. It passes its
   tests on Linux and macOS, and makes a full index and searches as fast as
-  before. Done when that's reviewed.
+  before.
 
 ## Later
 
