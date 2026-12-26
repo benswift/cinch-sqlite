@@ -131,7 +131,7 @@ about scope expr = case expr of
   Vector all ->
     let parts = list/map (\one -> about scope one) all
     in About { ..strict (Possible { ..nothing, null = list/any (\one -> one.value.null) parts }) parts, parts }
-  Strange -> About { ..plain (unknown "the tool can't read all of it") [], steady = False, reads = [somewhere], owners = owners-of scope.levels [somewhere] }
+  Strange -> About { ..plain (unknown "the tool can't read all of it") [], steady = False, reads = [somewhere], owners = 0 : list/map (\one -> one.depth) scope.levels }
 
 -- | A source that can't be told.
 somewhere: (Nat, Nat)
@@ -386,9 +386,11 @@ together levels name is-whole arguments parts =
   in About { ..found, value = option/from (unknown (string/concat-all ["the tool doesn't know what ", name, " gives"])) (aggregate is-empty name (values-of arguments)), owners = list/nub (owners <> found.owners) }
 
 owners-of: List Level -> List (Nat, Nat) -> List Nat
-owners-of levels reads =
-  if list/is-empty reads then [list/length-nat levels]
-    else if list/elem somewhere reads then 0 : map (\one -> one.depth) levels
+owners-of levels reads = case levels of
+  _ | list/is-empty reads -> [list/length-nat levels]
+  -- With no query around this one, a column that can't be told is still from here
+  [only] -> [only.depth]
+  _ -> if list/elem somewhere reads then 0 : map (\one -> one.depth) levels
     else [list/foldl (\so-far (one, _) -> if one > so-far then one else so-far) 0 reads]
 
 -- | The innermost query for one of its aggregates, which only works on rows that are there.

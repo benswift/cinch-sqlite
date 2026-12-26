@@ -25,6 +25,8 @@ statements =
     , "SELECT max(age), name FROM person"
     , "SELECT count(*) FROM person WHERE id = 5"
     , "SELECT count(*) FROM person LIMIT 5"
+    , "SELECT max(name) FROM sqlite_schema WHERE type = 'table'"
+    , "SELECT * FROM (SELECT count(columns.cid) FROM pragma_table_info('person') AS columns)"
     , "SELECT * FROM (SELECT count(*) AS n FROM pet) LEFT JOIN person ON person.id = n"
     , "SELECT * FROM (SELECT count(*) FROM pet), (SELECT max(id) FROM person)"
     , "SELECT * FROM totals"
