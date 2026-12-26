@@ -3,7 +3,9 @@ import data/bytes as bytes
 import data/list as list
 import data/machine
 import data/option as option
+import data/path as path
 import data/string as string
+import effect/file (fs-symlink)
 import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite as sqlite
@@ -458,9 +460,33 @@ on-disk file = do
     Ok reader -> do
       second <- reading (borrow reader)
       sqlite/close reader
+      links <- through-links file
       checks <-? first
       others <-? second
-      Ok (assert-eq "a file that isn't there" "unable to open database file: No such file or directory" absent : list/append checks others)
+      Ok (assert-eq "a file that isn't there" "unable to open database file: No such file or directory" absent : list/concat-map (\some -> some) [checks, others, links])
+
+-- | Opening a file by way of symbolic links, one to the file and one to nothing.
+through-links: String -> [IO] List Check
+through-links file = do
+  one <- fs-symlink (path/from-string file) (path/from-string "link.db")
+  other <- fs-symlink (path/from-string "nowhere.db") (path/from-string "loose.db")
+  let made = is-ok one && is-ok other
+  followed <- opening (\_ -> sqlite/open-existing "link.db")
+  direct <- opening (\_ -> sqlite/open-with (sqlite/no-links sqlite/existing) file)
+  linked <- opening (\_ -> sqlite/open-with (sqlite/no-links sqlite/existing) "link.db")
+  loose <- opening (\_ -> sqlite/open-with (sqlite/no-links sqlite/creating) "loose.db")
+  nowhere <- opening (\_ -> sqlite/open-existing "nowhere.db")
+  [ assert "two links" made
+  , assert-eq "a link" "opened" followed
+  , assert-eq "a file, without links" "opened" direct
+  , assert-eq "a link, without links" "unable to open database file: there's a symbolic link in its path" linked
+  , assert-eq "a link to nothing, without links" "unable to open database file: there's a symbolic link in its path" loose
+  , assert "nothing was made there" (nowhere /= "opened") ]
+
+is-ok: forall e a. Result e a -> Bool
+is-ok outcome = case outcome of
+  Ok _ -> True
+  Err _ -> False
 
 opening: (Unit -> [IO] Result Error (Conn ReadWrite)) -> [IO] String
 opening open = do

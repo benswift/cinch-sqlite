@@ -69,6 +69,8 @@ something, in a database that has others.
 - **Writing with a connection for reading.** The compiler doesn't know what the
   text of a `dynamic` statement does. SQLite opens the database for reading
   only, so one that writes fails.
+- **Symbolic links,** if the program opens a file with `no-links`. One anywhere
+  in the path is an error then.
 - **Transactions.** If the body fails, its changes are undone. After some
   errors, such as a full disk, SQLite undoes a whole transaction by itself. From
   then on every statement in the body fails, so none of its changes can stay

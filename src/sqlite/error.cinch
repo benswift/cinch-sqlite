@@ -162,8 +162,10 @@ failure connection sql = do
   at <- ffi/error-offset connection
   number <- ffi/system-errno connection
   let code = bit-and-i32 extended 255
-  -- 10 is an error of the file system, and 14 a file that can't be opened
-  reason <- (if number /= 0 && (code == 10 || code == 14) then do
+  -- 10 is an error of the file system, and 14 a file that can't be opened. 1550 is a link
+  -- that a connection may not follow, which the system has no error for.
+  reason <- (if extended == 1550 then Some "there's a symbolic link in its path"
+    else if number /= 0 && (code == 10 || code == 14) then do
       why <- ffi/strerror number
       ffi/text-at why
     else None)

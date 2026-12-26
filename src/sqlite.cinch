@@ -6,7 +6,7 @@
 --   import sqlite (Conn, ReadWrite, Error, Integer, Text)
 import sqlite/backup as backup
 import sqlite/conn as conn
-import sqlite/conn (Conn, ReadOnly, ReadWrite)
+import sqlite/conn (Conn, Mode, ReadOnly, ReadWrite)
 import sqlite/error as error
 import sqlite/error (Error, Failure, Unfit, Mismatch, Reason, FromError, Failed, Unsuitable, Mismatched, NoRow, SeveralRows, Incompatible)
 import sqlite/error (Newer, Replaced, Unknown, Changed, Dangling)
@@ -24,6 +24,7 @@ import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
 
 export Conn, ReadOnly, ReadWrite
 export conn/open, conn/open-existing, conn/open-read-only, conn/open-in-memory, conn/close
+export Mode, conn/open-with, conn/creating, conn/existing, conn/read-only, conn/no-links
 export conn/busy-timeout, conn/pragma, conn/exec-script, conn/interrupt, conn/changes
 export conn/last-insert-rowid, conn/in-transaction, conn/version, conn/raw
 

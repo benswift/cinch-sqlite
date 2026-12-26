@@ -16,6 +16,7 @@ import sqlite/script (run-script)
 
 export Conn, ReadOnly, ReadWrite
 export open, open-existing, open-read-only, open-in-memory, close
+export Mode, open-with, creating, existing, read-only, no-links
 export busy-timeout, pragma, exec-script, interrupt, changes, last-insert-rowid, in-transaction
 export version, raw, statements, settle
 
@@ -34,26 +35,46 @@ data %1 Conn access
 -- Every connection waits up to five seconds for a lock and enforces foreign keys, which
 -- SQLite doesn't do by itself. A name that starts with `file:` is a URI.
 open: String -> [IO] Result Error (Conn ReadWrite)
-open path = open-with path 6
+open path = open-with creating path
 
 -- | The same, but it's an error if the file isn't there.
 open-existing: String -> [IO] Result Error (Conn ReadWrite)
-open-existing path = open-with path 2
+open-existing path = open-with existing path
 
 open-read-only: String -> [IO] Result Error (Conn ReadOnly)
-open-read-only path = open-with path 1
+open-read-only path = open-with read-only path
 
 -- | A new database that's gone when it's closed.
 open-in-memory: [IO] Result Error (Conn ReadWrite)
-open-in-memory = open-with ":memory:" 6
+open-in-memory = open-with creating ":memory:"
 
-open-with: forall access. String -> I32 -> [IO] Result Error (Conn access)
-open-with path access = if ffi/has-zero path then
+-- | How to open a file, as SQLite's flags. Only this module makes one, so its type is true.
+data Mode access
+  | MkMode I32
+
+-- | Read and write a file, and make it if it isn't there.
+creating: Mode ReadWrite
+creating = MkMode 6
+
+-- | Read and write a file that's there.
+existing: Mode ReadWrite
+existing = MkMode 2
+
+read-only: Mode ReadOnly
+read-only = MkMode 1
+
+-- | The same, but it's an error if any part of the path is a symbolic link.
+no-links: forall access. Mode access -> Mode access
+no-links (MkMode flags) = MkMode (bit-or-i32 flags 16777216)
+
+-- | Open a file in a mode, as in `open-with (no-links existing) path`.
+open-with: forall access. Mode access -> String -> [IO] Result Error (Conn access)
+open-with (MkMode flags) path = if ffi/has-zero path then
     Err (Failed (Failure { code = 14, extended = 14, message = "a file's name can't have a zero byte in it", sql = "", offset = None }))
   else do
     let slot = bytes/new 8
     -- 64 lets a name be a URI
-    code <- ffi/with-text path (\address _ -> with-alive slot (ffi/open-v2 address (bytes-data slot) (bit-or-i32 access 64) 0))
+    code <- ffi/with-text path (\address _ -> with-alive slot (ffi/open-v2 address (bytes-data slot) (bit-or-i32 flags 64) 0))
     let connection = ffi/address-in slot
     if code /= 0 then do
         failed <- failure connection ""
