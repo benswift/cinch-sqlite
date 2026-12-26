@@ -60,6 +60,12 @@ meta record-field: String -> reflect/TypeExpr -> TypeDeclAst
 meta record-field name type-of = quote-type
   data Slot = { $(intern name): $(type-of) }
 
+-- | A list. The one in `meta/ast` has names that only the seed finds in another module.
+meta list-of: List ExprAst -> ExprAst
+meta list-of parts = case parts of
+  Nil -> quote-value { Nil }
+  Cons part rest -> quote-value { Cons $(part) $(list-of rest) }
+
 -- Values going in
 
 -- | The function that makes a `Value` of what isn't NULL.
@@ -166,7 +172,7 @@ meta statement-type s takes gives =
 
 meta encoder: SqliteStatementFact -> List SqliteParameterFact -> ExprAst
 meta encoder s takes =
-  if s.params_type /= "" then on-fields (intern s.params_type) (length-nat takes) (quote-value { Positional $(ast/list (values takes 0)) })
+  if s.params_type /= "" then on-fields (intern s.params_type) (length-nat takes) (quote-value { Positional $(list-of (values takes 0)) })
     else case takes of
       Cons p _ -> ast/lam (ast/var "given") (quote-value { Positional [$(made p.holds p.is_nullable (ast/var "given"))] })
       Nil -> quote-value { \_ -> Positional [] }
@@ -261,7 +267,7 @@ meta key-maker: SqliteTableFact -> List SqliteColumnFact -> ExprAst
 meta key-maker t key = case key of
   Nil -> quote-value { \_ -> [] }
   Cons c Nil -> ast/lam (ast/var "given") (quote-value { [$(made c.holds c.is_nullable (ast/var "given"))] })
-  _ -> on-fields (intern (t.types_name <> "Key")) (length-nat key) (ast/list (key-values key 0))
+  _ -> on-fields (intern (t.types_name <> "Key")) (length-nat key) (list-of (key-values key 0))
 
 meta key-values: List SqliteColumnFact -> Nat -> List ExprAst
 meta key-values key at = case key of
@@ -287,7 +293,13 @@ meta column-reads columns at = case columns of
 
 -- | A name as SQL, whatever is in it.
 quoted: String -> String
-quoted name = concat-all ["\"", pack (list/concat-map (\c -> if c == '"' then ['"', '"'] else [c]) (unpack name)), "\""]
+quoted name = concat-all ["\"", pack (doubled (unpack name)), "\""]
+
+-- On Stage 3, `list/concat-map` gives an empty list at compile time.
+doubled: List Char -> List Char
+doubled chars = case chars of
+  Nil -> Nil
+  Cons c rest -> if c == '"' then Cons c (Cons c (doubled rest)) else Cons c (doubled rest)
 
 meta rule emit-tables = do
   t <- SqliteTableFact
@@ -310,8 +322,8 @@ meta rule emit-tables = do
       , matches = $(quoteString (join (map (\c -> quoted c.column_name <> " = ?") key) " AND "))
       , names = $(names)
       , from-key = $(key-maker t key)
-      , from-new = $(on-fields new (length-nat given) (quote-value { list/concat $(ast/list (settings False given 0)) }))
-      , from-change = $(on-fields change (length-nat given) (quote-value { list/concat $(ast/list (settings True given 0)) }))
+      , from-new = $(on-fields new (length-nat given) (quote-value { list/concat $(list-of (settings False given 0)) }))
+      , from-change = $(on-fields change (length-nat given) (quote-value { list/concat $(list-of (settings True given 0)) }))
       , decode = $(reading row (column-reads columns 0))
       }))
   insert compiler/ValueDecl (decl/in t.snapshot_module current-span (quote-value
