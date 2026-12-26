@@ -9,10 +9,12 @@ keep a row whose memory SQLite frees, and that it only writes with a connection
 that's open for writing. [docs/guarantees.md](docs/guarantees.md) lists what is
 checked, when, and what isn't.
 
-[postie](https://github.com/benswift/postie), a search engine for mail, and
+Three programs run on this library:
+[postie](https://github.com/benswift/postie), a search engine for mail,
 [hansard](https://github.com/benswift/hansard), a search for what you typed to
-coding agents, run on this library. There's no way yet to write SQL inside a
-Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
+coding agents, and [podunk](https://github.com/benswift/podunk), a server for
+the AT Protocol, which also uses the migrations. There's no way yet to write SQL
+inside a Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
 
 ## Example
 

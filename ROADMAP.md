@@ -16,13 +16,12 @@ done.
 - **postie on the library.** Its fixed statements are checked. It passes its
   tests on Linux and macOS, and makes a full index and searches as fast as
   before.
+- **podunk on the library.** The data of
+  [podunk](https://github.com/benswift/podunk) can't be made again. Its
+  migrations bring a database from each of its versions up to date.
 
 ## Later
 
-- **M3 in a program that needs it.** The data of
-  [podunk](https://github.com/benswift/podunk) can't be made again, so its
-  tables are the first test of the migrations. Done when it upgrades a database
-  of each of its versions with them.
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
 - **The compiler that's written in Cinch.** The test programs and the example
