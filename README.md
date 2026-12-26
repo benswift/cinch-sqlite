@@ -1,20 +1,189 @@
 # cinch-sqlite
 
-SQLite for [Cinch](https://cinch.systems/). A connection has to be closed, a row
-can't be kept, and a connection for reading doesn't take a statement that
-writes: the compiler checks all three.
+SQLite for [Cinch](https://cinch.systems/), with SQL that's checked when a
+program is built. You write ordinary SQL in files, a tool checks it with SQLite
+itself, and the compiler then knows the type of each parameter and column.
+
+The compiler also checks that a program closes every connection, that it doesn't
+keep a row whose memory SQLite frees, and that it only writes with a connection
+that's open for writing. [docs/guarantees.md](docs/guarantees.md) lists what is
+checked, when, and what isn't.
+
+[postie](https://github.com/benswift/postie), a search engine for mail, runs on
+this library. There are no migrations yet and no way to write SQL inside a Cinch
+file. [ROADMAP.md](ROADMAP.md) has the plans.
+
+## Example
+
+This is [examples/books](examples/books), which the tests run. `schema.sql` has
+the tables:
+
+```sql
+CREATE TABLE author (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  born INT
+) STRICT;
+
+CREATE TABLE book (
+  id INTEGER PRIMARY KEY,
+  author INT NOT NULL REFERENCES author,
+  title TEXT NOT NULL,
+  year INT NOT NULL,
+  is_read INT NOT NULL DEFAULT 0
+) STRICT;
+```
+
+`statements.sql` has the statements, each with a name. SQLite doesn't say what
+`max(year)` holds, or that `name` is never NULL in the last one, so a comment
+does:
+
+```sql
+-- table: author
+
+-- name: add-book
+INSERT INTO book (author, title, year) VALUES (:author, :title, :year);
+
+-- name: books-by
+SELECT book.id, title, year FROM book JOIN author ON author.id = book.author
+WHERE name = :author AND year >= :since ORDER BY year;
+
+-- name: mark-read
+UPDATE book SET is_read = 1 WHERE id = :id;
+
+-- name: shelf
+-- gives: name TEXT, latest INTEGER?
+SELECT name, count(book.id) AS books, max(year) AS latest
+FROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name;
+```
+
+This makes the tables in an empty database, checks the statements there and
+writes `books.json`:
+
+```sh
+cinch-sqlite books.json --schema schema.sql --statements statements.sql
+```
+
+A Cinch module that names `books.json` has a value for each statement, with
+types for what it takes and gives. `-- table: author` asks for the types of that
+table's rows too:
 
 ```cinch
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Integer)
+import sqlite (Conn, ReadWrite, Error, Text, Unset)
+import sqlite/reflect
 
-names-from: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error (List String)
-names-from db first =
-  sqlite/query db (sqlite/dynamic "SELECT name FROM person WHERE id >= ?" (\row -> sqlite/text row 0)) [Integer first]
+snapshot books = "books.json"
 ```
 
-This is work in progress. [ROADMAP.md](ROADMAP.md) says what's there and what
-comes next.
+```cinch
+-- | Make the tables, add some books and read what's there.
+fill: Ref (Conn ReadWrite) -> [IO] Result Error (List ShelfRow)
+fill db = sqlite/transaction db (\_ -> do
+  _ <-? sqlite/exec-script db schema
+  egan <-? sqlite/insert db author-table
+    (AuthorNew { id = Unset, name = "Greg Egan", born = Some 1961 })
+  _ <-? sqlite/insert db author-table
+    (AuthorNew { id = Unset, name = "Ursula K. Le Guin", born = Some 1929 })
+  _ <-? sqlite/exec-each db add-book
+    [ AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
+    , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 } ]
+  later <-? sqlite/query db books-by (BooksByParams { author = "Greg Egan", since = 1995 })
+  _ <-? sqlite/exec-each db mark-read (map (\book -> book.id) later)
+  sqlite/query db shelf ())
+```
+
+A `ShelfRow` has a `name` that's a `String`, `books` as an `I64` and `latest` as
+an `Option I64`. Leaving out the check for a missing year, or passing the year
+as text, is a type error. A mistake in the SQL is an error from the tool:
+
+```
+statements.sql:7: books-by: no such column: titel
+```
+
+[docs/sql-support.md](docs/sql-support.md) says what the tool can tell by
+itself, what the comments can say, and how names are made.
+
+## SQL that's put together at run time
+
+`dynamic` makes a statement of any text, with a function that reads a row. The
+compiler can't check that SQL, but each value is still checked when it's read:
+
+```cinch
+-- | The titles that have all of these words in them.
+titles-with: forall access. Ref (Conn access) -> List String -> [IO] Result Error (List String)
+titles-with db words =
+  let
+    conditions = map (\_ -> " AND title LIKE '%' || ? || '%'") words
+    sql = string/concat "SELECT title FROM book WHERE 1" (string/concat-all conditions)
+  in sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) (map Text words)
+```
+
+## Adding it to a project
+
+The library builds with Cinch's bootstrap compiler, the Rust program in Cinch's
+`seed` folder, at the revision in [tools/cinch-revision](tools/cinch-revision).
+It's tested on Linux (x86-64 and ARM) and on macOS.
+
+With a checkout of this repository beside your project, add this to your
+`package.toml`:
+
+```toml
+[dependencies]
+"benswift/sqlite" = { path = "../cinch-sqlite" }
+
+[[meta_plugins]]
+module = "sqlite/reflect"
+allow = ["decls", "diagnostics"]
+```
+
+The second part lets the library add declarations to modules that import
+`sqlite/reflect`. Then build with
+
+```sh
+cinch build main.cinch --no-specialise-arguments -o program
+```
+
+One of the compiler's passes can call a statement's functions wrongly, and that
+option turns the pass off.
+[Pull request 400](https://github.com/iand675/cinch/pull/400) fixes it. The
+program links the system's SQLite, which has to be 3.38 or later with its
+development files.
+
+A project without a `package.toml` can have links to the files in `src` beside
+its own, and pass the compiler an object file of SQLite's. postie does that,
+with [a script](https://github.com/benswift/postie/blob/main/tools/setup.sh)
+that fetches this repository at a fixed commit.
+
+### Building the tool
+
+In a checkout of this repository, with [mise](https://mise.jdx.dev/):
+
+```sh
+mise trust
+mise install
+mise run setup
+mise run build
+```
+
+`mise run setup` builds the compiler and SQLite under `.work`, which takes a few
+minutes and 1.5 GB. `mise run build` makes the tool, `.work/cinch-sqlite`.
+
+If you have the compiler already, this builds the tool with that and with an
+object file of SQLite's, compiled with `SQLITE_ENABLE_COLUMN_METADATA`:
+
+```sh
+SQLITE=$PWD/sqlite3.o sh ../cinch-sqlite/tools/module.sh build checker/main.cinch "$PWD/cinch-sqlite"
+```
+
+Commit the JSON file, so that a build needs neither the tool nor a database. In
+CI, run the tool with `--check`, which fails if the file is out of date.
+`cinch-sqlite --dump DATABASE` prints the schema of a database that you have.
+
+## Working on the library
+
+[docs/architecture.md](docs/architecture.md) explains how it works.
+`mise run lint` and `mise run test` check it.
 
 ## Licence
 

@@ -54,5 +54,5 @@ description = "Check what cinch-sqlite claims of random statements: test:random 
 run = "sh tools/random.sh"
 
 [tasks.lint]
-description = "Check the shell scripts and the imports"
-run = ["shellcheck tools/*.sh", "uv run tools/imports.py"]
+description = "Check the shell scripts, the imports and the code in the README"
+run = ["shellcheck tools/*.sh", "uv run tools/imports.py", "uv run tools/readme.py"]

@@ -1,13 +1,13 @@
 # What the types guarantee
 
-This page says what the compiler checks, what is checked when a program runs,
-and what nothing checks. It's about this library. Cinch itself is young, and a
-fault in the compiler can break any of it.
+This page says what is checked when a program is built, what is checked when it
+runs, and what nothing checks. It's about this library. Cinch itself is young,
+and a fault in the compiler can break any of it.
 
 ## What the compiler checks
 
-Each of these mistakes has a program in [tests/refuse](../tests/refuse) that must
-fail to compile, for the reason that its second line gives.
+Each of these mistakes has a program in [tests/refuse](../tests/refuse) that
+must fail to compile, for the reason that its second line gives.
 
 - A connection is closed exactly once on every path, including those on which
   something fails.
@@ -16,43 +16,74 @@ fail to compile, for the reason that its second line gives.
 - A cursor is read to its end or closed.
 - A row, and a view of a text or a blob in it, can't leave the function that
   reads the row. SQLite frees that memory at the next step.
-- A connection for reading takes no `Statement ReadWrite`, no script and no
+- A connection for reading takes no statement that writes, no script and no
   transaction for writing.
 - Two tasks can't use one connection, whether it's given away or lent.
 - A statement takes the type of input that it says, and gives the type of output
   that it says.
 - A `Result` can't be dropped by accident. `ignore` drops it on purpose.
 
+And for the statements and tables of a snapshot:
+
+- A call gives every parameter of a statement, with its type. A program can only
+  use the columns that the statement gives, and has to deal with those that can
+  be NULL.
+- A new row of a table has every column for which SQLite has no value of its
+  own, and can't have one that SQLite computes. Only a table with a primary key
+  has `find`, `update` and `delete`.
+- A module that imports `sqlite/reflect` has a snapshot, in the format that this
+  version reads.
+
+## What the tool checks
+
+`cinch-sqlite` lets SQLite compile each statement with the schema from your
+files. So a wrong table, column or function is an error there, and so is a row
+with too few values.
+
+It takes the type of a column from SQLite only where SQLite makes sure of it: in
+a STRICT table, for the number of a row, and for `count(…)` and `EXISTS`. It
+says that a column is never NULL only where
+[sql-support.md](sql-support.md#types-of-columns) says so. You have to write
+down the rest, and the tool doesn't check that.
+
 ## What is checked when a program runs
 
-- **Every value that's read.** An INTEGER isn't read as text or the other way
-  round, a NULL needs `nullable`, and a text has to be valid UTF-8. `real` takes
-  an INTEGER if it's a number that an `F64` holds exactly. SQLite would convert
-  each of these without a word.
+- **Every value that's read,** also those of checked statements. An INTEGER
+  isn't read as text or the other way round, a NULL needs `nullable`, and a text
+  has to be valid UTF-8. `real` takes an INTEGER if it's a number that an `F64`
+  holds exactly. SQLite would convert each of these without a word.
 - **The number of values and the names of parameters.** SQLite takes a missing
   one to be NULL.
-- **The columns of a statement that names them**, once, when it's compiled. So a
-  `SELECT *` fails if the table has changed, and doesn't put values in the wrong
-  fields.
+- **The columns of a statement that names them,** as checked statements do,
+  once, when it's compiled. So a `SELECT *` fails if the table has changed, and
+  doesn't put values in the wrong fields.
 - **The text of a statement.** It has to be exactly one statement, and can't
   have a zero byte in it.
 - **Writing with a connection for reading.** The compiler doesn't know what the
-  text of a `dynamic` statement does. SQLite opens the database for reading only,
-  so one that writes fails.
-- **Transactions.** If the body fails, its changes are undone. After some errors,
-  such as a full disk, SQLite undoes a whole transaction by itself. From then on
-  every statement in the body fails, so none of its changes can stay behind.
+  text of a `dynamic` statement does. SQLite opens the database for reading
+  only, so one that writes fails.
+- **Transactions.** If the body fails, its changes are undone. After some
+  errors, such as a full disk, SQLite undoes a whole transaction by itself. From
+  then on every statement in the body fails, so none of its changes can stay
+  behind.
 
 ## What nothing checks
 
-- `raw` gives the address of a connection, for calls that the library lacks. What
-  a program does with it is up to the program.
-- `dynamic` takes the program's word for what its SQL does. A wrong column or
-  table fails when it runs.
-- `Utf8` stores bytes as text without looking at them. Reading them back as
-  text fails if they aren't UTF-8.
+- That a snapshot is up to date. The compiler reads the JSON file and doesn't
+  look at the SQL files. Run `cinch-sqlite` with `--check` in CI.
+- That the database has the schema of the snapshot. If a table or a column is
+  missing, the statements that use it fail when they run. Rows of another type
+  fail when they're read.
+- What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
+  only when it's stored in a STRICT table.
+- What the SQL of a `dynamic` statement does. A wrong column or table fails when
+  it runs.
+- Whether the bytes of a `Utf8`, or of a parameter with the type `UTF8`, are
+  text. Reading them back as text fails if they aren't.
+- What a program does with the address that `raw` gives. It's for calls that the
+  library lacks.
 - `BEGIN`, `COMMIT` and `ROLLBACK` in a script or a dynamic statement. Use
   `transaction`, `read-transaction` and `savepoint`.
-- `pragma` can't tell a wrong name, because SQLite ignores those.
-- Cinch's effects don't tell reading a database from other input and output. All
-  of it is `[IO]`.
+- The name in a `pragma`. SQLite ignores one that it doesn't know.
+- Which functions use a database. Cinch's effects don't tell that from other
+  input and output, and all of it is `[IO]`.
