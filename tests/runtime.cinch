@@ -2,11 +2,12 @@
 import data/bytes as bytes
 import data/list as list
 import data/machine
+import data/option as option
 import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Null, Integer, Real, Text, Blob, Utf8, Next, End, Broken)
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Failed, Row, Statement, Value, Null, Integer, Real, Text, Blob, Utf8, Next, End, Broken)
 import support/check (run-cases, in-memory, failing, because)
 
 main: [IO] Int
@@ -208,12 +209,30 @@ recovery db = do
   names <-? sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/text row 0)) []
   unread <- sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/integer row 0)) []
   again <-? sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/text row 0)) []
+  unknown <- sqlite/exec-script db "SELECT 'é';\n SELECT nope"
+  broken <- sqlite/exec-script db "SELECT 1;\n\n  INSERT INTO person (name) VALUES ('Zoe'), ('Ada');SELECT nope"
+  cut <- sqlite/exec-script db "SELECT 1;\u{0}SELECT nope"
+  long <- sqlite/exec-script db (string/concat-all ["-- ", string/join (list/replicate 200 "long") " ", "\nSELECT 1;\nSELECT nope; -- here\nSELECT 2"])
   Ok [ failing "the same name twice" (\failed -> sqlite/is-unique failed && sqlite/is-constraint failed) twice
+     , assert-eq "where a script has an error" (Some 21) (offset-of unknown)
+     , assert-eq "where a statement of a script failed" (Some 13) (offset-of broken)
+     , because "a script with a zero in it" "the script has a zero byte in it" cut
+     , assert-eq "a line of a long script" "no such column: nope (SQLite's error 1)\n  in line 3: SELECT nope; -- here" (option/maybe "" sqlite/explain (error-of long))
      , failing "an empty name" (\failed -> sqlite/is-constraint failed && not (sqlite/is-unique failed)) empty
      , failing "one of several" (\failed -> sqlite/is-unique failed) halfway
      , assert-eq "those that were added" ["Ada", "Grace", "Kay"] names
      , because "a row that can't be read" "column name should hold INTEGER, and holds TEXT" unread
      , assert-eq "the same statement afterwards" names again ]
+
+offset-of: forall a. Result Error a -> Option Nat
+offset-of outcome = case error-of outcome of
+  Some (Failed known) -> known.offset
+  _ -> None
+
+error-of: forall a. Result Error a -> Option Error
+error-of outcome = case outcome of
+  Ok _ -> None
+  Err failed -> Some failed
 
 cursors: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 cursors db = do

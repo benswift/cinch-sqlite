@@ -13,7 +13,7 @@ import foreign/managed (with-alive)
 import sqlite/error (Error, Unsuitable, Unfit, failure)
 import sqlite/ffi as ffi
 
-export Compiled, address-of, is-new, create, destroy, acquire, release, prepare
+export Compiled, address-of, is-new, create, destroy, acquire, release, prepare, compile-raw
 export set-transaction, check-transaction
 
 -- | A statement in use: its address, its slot or 0 if it has none, and whether it was

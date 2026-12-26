@@ -8,7 +8,7 @@ import text/show (Show, show)
 import sqlite/ffi as ffi
 
 export Error (..), Failure (..), Unfit (..), Mismatch (..)
-export message, explain, failure, coded
+export message, explain, line-at, failure, coded
 export FromError, from-error
 export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
 
@@ -33,7 +33,8 @@ data Failure =
   , sql: String
   -- ^ empty if the call had no statement
   , offset: Option Nat
-  -- ^ the byte of `sql` that the error is about, if SQLite knows
+  -- ^ the byte of `sql` that the error is about, if SQLite says. In a script, it's at least
+  -- where the statement that failed begins.
   }
   deriving (Eq)
 
@@ -67,14 +68,39 @@ message failed = case failed of
 -- statement that a program assembled can have data in it.
 explain: Error -> String
 explain failed = case failed of
-  Failed known -> string/concat-all
-    [ known.message, " (SQLite's error ", string/from-i64 (i32-to-i64 known.extended), ")"
-    , if known.sql == "" then "" else string/concat "\n  in: " known.sql
-    , case known.offset of
-        Some at -> string/concat "\n  at byte " (show at)
-        None -> "" ]
-  Unsuitable known -> string/concat-all [known.reason, "\n  in: ", known.sql]
+  Failed known -> string/concat-all [known.message, " (SQLite's error ", string/from-i64 (i32-to-i64 known.extended), ")", place known.sql known.offset]
+  Unsuitable known -> string/concat-all [known.reason, place known.sql None]
   _ -> message failed
+
+-- | Which statement it was. Of a long script this only gives the line.
+place: String -> Option Nat -> String
+place sql offset = case offset of
+  Some at ->
+    let (number, line) = line-at sql at
+    in if string/byte-length-i64 sql > 1000 then string/concat-all ["\n  in line ", show number, ": ", line]
+      else string/concat-all ["\n  in: ", sql, "\n  at byte ", show at]
+  None -> if sql == "" then "" else string/concat "\n  in: " sql
+
+-- | The line of a text that a byte is in: its number, from 1, and what it says.
+line-at: String -> Nat -> (Nat, String)
+line-at text at =
+  let
+    size = string/byte-length-i64 text
+    wanted = option/from size (nat/checked-to-i64 at)
+    (number, start) = line-start text (if wanted < size then wanted else size) 0 1 0
+    known = \offset -> option/from 0 (nat/checked-from-i64 offset)
+  in (number, option/from "" (string/from-bytes-range (string/to-bytes text) (known start) (known (line-end text size start))))
+
+line-start: String -> I64 -> I64 -> Nat -> I64 -> (Nat, I64)
+line-start text at here number start =
+  if here < at then
+    (if string/get-u8-at text here == 10 then line-start text at (wrapping-add-i64 here 1) (number + 1) (wrapping-add-i64 here 1)
+      else line-start text at (wrapping-add-i64 here 1) number start)
+  else (number, start)
+
+line-end: String -> I64 -> I64 -> I64
+line-end text size here =
+  if here < size then (if string/get-u8-at text here == 10 then here else line-end text size (wrapping-add-i64 here 1)) else here
 
 -- | Another connection had the database locked, for longer than the busy timeout.
 is-busy: Error -> Bool

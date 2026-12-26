@@ -1,0 +1,66 @@
+-- Running a text with several statements.
+--
+-- `sqlite3_exec` does this too, but it says where an error is only within the statement that
+-- fails, and leaves out whatever follows a zero byte.
+import data/bytes as bytes
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+
+import sqlite/cache (check-transaction, compile-raw)
+import sqlite/error (Error, Failed, Failure, Unsuitable, Unfit, failure)
+import sqlite/ffi as ffi
+
+export run-script
+
+-- | Run each statement in turn, up to the first that fails. The error's offset is a byte of
+-- the whole text: the one that SQLite names, or where the statement begins.
+run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
+run-script connection table sql =
+  if ffi/has-zero sql then Err (Unsuitable (Unfit { sql, reason = "the script has a zero byte in it" })) else do
+    _ <-? check-transaction connection table sql
+    let size = string/byte-length-i64 sql
+    ffi/with-text sql (\address _ -> run-from connection sql address size 0 size)
+
+-- | Go on from a byte. Each statement has one at least, so `left` can't run out first.
+run-from: I64 -> String -> I64 -> I64 -> I64 -> I64 -> [IO] Result Error Unit
+run-from connection sql address size at left = if left > 0 && at < size then do
+    let
+      slot = bytes/new 8
+      rest-slot = bytes/new 8
+    code <- compile-raw connection (wrapping-add-i64 address at) (wrapping-add-i64 address size) slot rest-slot
+    let
+      statement = ffi/address-in slot
+      next-at = wrapping-sub-i64 (ffi/address-in rest-slot) address
+    ended <- (if code == 0 then finish statement 9223372036854775807 else code)
+    if ended == 0 || ended == 101 then do
+        _ <- ffi/finalize statement
+        run-from connection sql address size next-at (wrapping-sub-i64 left 1)
+      else do
+        failed <- failure connection sql
+        _ <- ffi/finalize statement
+        Err (in-script sql at failed)
+  else Ok ()
+
+-- | Step through the rows, and give the code that ends them. An empty statement has none.
+finish: I64 -> I64 -> [IO] I32
+finish statement left = if left > 0 && statement /= 0 then do
+    code <- ffi/step statement
+    if code == 100 then finish statement (wrapping-sub-i64 left 1) else code
+  else 0
+
+in-script: String -> I64 -> Error -> Error
+in-script sql at failed = case failed of
+  Failed known ->
+    let
+      start = option/from 0 (nat/checked-from-i64 (first-word sql at (string/byte-length-i64 sql)))
+      base = option/from 0 (nat/checked-from-i64 at)
+    in Failed (Failure { ..known, offset = Some (option/maybe start (\within -> base + within) known.offset) })
+  _ -> failed
+
+-- | The first byte from here on that isn't a space.
+first-word: String -> I64 -> I64 -> I64
+first-word sql at size =
+  if at < size then (if u8-to-i64 (string/get-u8-at sql at) <= 32 then first-word sql (wrapping-add-i64 at 1) size else at)
+  else at

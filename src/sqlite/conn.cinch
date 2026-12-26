@@ -12,6 +12,7 @@ import foreign/managed (with-alive)
 import sqlite/cache as cache
 import sqlite/error (Error, Failed, Failure, failure, coded)
 import sqlite/ffi as ffi
+import sqlite/script (run-script)
 
 export Conn, ReadOnly, ReadWrite
 export open, open-existing, open-read-only, open-in-memory, close
@@ -111,14 +112,6 @@ settle conn sql = run-script (raw conn) (statements conn) sql
 -- ignores a name that it doesn't know.
 pragma: forall access. Ref (Conn access) -> String -> [IO] Result Error Unit
 pragma conn setting = run-script (raw conn) (statements conn) (string/concat "PRAGMA " setting)
-
-run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
-run-script connection table sql = do
-  _ <-? cache/check-transaction connection table sql
-  code <- ffi/with-text sql (\address _ -> ffi/exec connection address 0 0 0)
-  if code == 0 then Ok () else do
-    failed <- failure connection sql
-    Err failed
 
 -- | Stop the statement that's running on this connection. Its next step fails.
 interrupt: forall access. Ref (Conn access) -> [IO] Unit

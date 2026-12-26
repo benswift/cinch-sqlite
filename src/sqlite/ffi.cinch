@@ -7,13 +7,13 @@ import data/nat as nat
 import data/string as string
 import foreign/managed (with-alive)
 
-export open-v2, close-v2, busy-timeout, exec, interrupt, get-autocommit
+export open-v2, close-v2, busy-timeout, interrupt, get-autocommit
 export errmsg, errstr, extended-errcode, error-offset, system-errno, strerror, libversion
 export changes, last-insert-rowid
 export prepare-v3, finalize, reset, clear-bindings, step, sql, stmt-readonly, db-handle
 export bind-parameter-count, bind-parameter-index, bind-parameter-name
 export bind-null, bind-int64, bind-double, bind-text64, bind-blob64, bind-zeroblob
-export column-count, column-name, column-decltype, column-table-name, column-origin-name
+export column-count, column-name
 export column-type, column-int64, column-double, column-text, column-blob, column-bytes
 export backup-init, backup-step, backup-finish
 export malloc64, free, load, store, load-byte, copy-from, text-at, with-text, has-zero, address-in
@@ -23,7 +23,6 @@ export malloc64, free, load, store, load-byte, copy-from, text-at, with-text, ha
 foreign import ccall "sqlite3_open_v2" open-v2: I64 -> I64 -> I32 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_close_v2" close-v2: I64 -> [IO] I32
 foreign import ccall "sqlite3_busy_timeout" busy-timeout: I64 -> I32 -> [IO] I32
-foreign import ccall "sqlite3_exec" exec: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_interrupt" interrupt: I64 -> [IO] Unit
 foreign import ccall "sqlite3_get_autocommit" get-autocommit: I64 -> [IO] I32
 foreign import ccall "sqlite3_changes64" changes: I64 -> [IO] I64
@@ -62,18 +61,12 @@ foreign import ccall "sqlite3_bind_zeroblob" bind-zeroblob: I64 -> I32 -> I32 ->
 
 foreign import ccall "sqlite3_column_count" column-count: I64 -> [IO] I32
 foreign import ccall "sqlite3_column_name" column-name: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_decltype" column-decltype: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_type" column-type: I64 -> I32 -> [IO] I32
 foreign import ccall "sqlite3_column_int64" column-int64: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_double" column-double: I64 -> I32 -> [IO] F64
 foreign import ccall "sqlite3_column_text" column-text: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_blob" column-blob: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_bytes" column-bytes: I64 -> I32 -> [IO] I32
-
--- Only SQLite built with SQLITE_ENABLE_COLUMN_METADATA has these two. A program that never
--- calls them links without it.
-foreign import ccall "sqlite3_column_table_name" column-table-name: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_origin_name" column-origin-name: I64 -> I32 -> [IO] I64
 
 -- Backup
 
