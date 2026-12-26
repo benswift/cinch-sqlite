@@ -1,5 +1,6 @@
 -- A statement that gives rows is not for exec.
 -- refuse: type mismatch: expected I64, got Unit
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

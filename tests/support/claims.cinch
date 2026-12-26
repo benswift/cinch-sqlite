@@ -1,6 +1,7 @@
 -- What the checker claims of a statement's columns, and whether it's true. A statement runs on
 -- an empty, a sparse and a full database, and no value may differ from what was claimed of its
 -- column.
+
 import algebra/semigroup
 import data/list as list
 import data/string as string

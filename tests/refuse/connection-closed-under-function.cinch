@@ -1,5 +1,6 @@
 -- A function that uses the connection keeps it borrowed, also inside something else.
 -- refuse: cannot consume `db` while it is still borrowed
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

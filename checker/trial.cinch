@@ -5,6 +5,7 @@
 -- migration fail, or lose something, a real database could do the same.
 --
 -- The author can know better. A comment such as `-- skip nulls: REASON` leaves out one kind.
+
 import algebra/semigroup
 import data/list as list
 import data/option as option

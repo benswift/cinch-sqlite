@@ -1,4 +1,5 @@
 -- What SQLite says of a schema.
+
 import data/list as list
 import data/nat as nat
 import data/option as option

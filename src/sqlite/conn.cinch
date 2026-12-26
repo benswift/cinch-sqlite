@@ -3,6 +3,7 @@
 -- A connection is linear, so the type checker makes every path close it once. Its type says
 -- whether it can write. A statement that writes doesn't fit one that can't, and SQLite
 -- enforces the same for the statements whose text the compiler doesn't know.
+
 import data/bytes as bytes
 import data/machine
 import data/option as option

@@ -1,4 +1,5 @@
 -- Files of named statements, for the checker.
+
 import algebra/semigroup
 import data/string as string
 import effect/test (Case, assert-eq)

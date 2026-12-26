@@ -3,6 +3,7 @@
 -- A program's migrations are SQL files. `cinch-sqlite` checks them, and the compiler makes the
 -- value `migrations` from them. A database has a record of those that it has run, in the table
 -- `_cinch_migrations`.
+
 import data/list as list
 import data/machine
 import data/option as option

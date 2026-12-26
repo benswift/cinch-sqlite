@@ -2,6 +2,7 @@
 --
 -- They run one after another on an empty database, and before that each runs on a copy with
 -- some rows. What they make has to be the schema that the program's other files describe.
+
 import algebra/semigroup
 import data/char as char
 import data/list as list

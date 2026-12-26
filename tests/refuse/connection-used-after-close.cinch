@@ -1,5 +1,6 @@
 -- Nothing can use it after that.
 -- refuse: cannot borrow `db` after it was consumed
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

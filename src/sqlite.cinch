@@ -2,8 +2,9 @@
 --
 -- Import it as `sqlite`, and the types and constructors that you name without that:
 --
+--   import sqlite (Conn, Error, Integer, ReadWrite, Text)
 --   import sqlite as sqlite
---   import sqlite (Conn, ReadWrite, Error, Integer, Text)
+
 import sqlite/backup as backup
 import sqlite/conn (Conn, Mode, ReadOnly, ReadWrite)
 import sqlite/conn as conn

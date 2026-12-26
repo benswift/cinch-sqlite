@@ -1,5 +1,6 @@
 -- Nor a transaction for writing.
 -- refuse: type mismatch: expected ReadOnly, got ReadWrite
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

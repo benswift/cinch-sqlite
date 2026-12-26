@@ -1,5 +1,6 @@
 -- An early exit must not skip the close.
 -- refuse: is used 0 to 1 time(s) (unused on some path)
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

@@ -3,6 +3,7 @@
 -- They are made as in Cinch's Postgres package. `pet_owner` is the field `pet-owner` and
 -- begins the type names `PetOwnerRow` and so on, and so is `petOwner`. A dash can't come
 -- before a digit, so `line_2` is `line2`.
+
 import algebra/semigroup
 import data/char as char
 import data/list as list

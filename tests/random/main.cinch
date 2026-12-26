@@ -1,5 +1,6 @@
 -- Statements from a file, one on each line. This prints those of which the checker claims
 -- something false, and how many SQLite could run.
+
 import algebra/semigroup
 import data/list as list
 import data/option as option

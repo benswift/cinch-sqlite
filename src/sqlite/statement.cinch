@@ -3,6 +3,7 @@
 -- A `Statement access p a` takes a `p` and gives rows of `a`. The compiler makes them from
 -- checked SQL files (`sqlite/reflect`). `dynamic` and `command` make them from any text, for
 -- SQL that a program has to assemble. The same functions run both.
+
 import data/bytes as bytes
 import data/list as list
 import data/machine

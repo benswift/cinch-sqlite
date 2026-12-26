@@ -1,6 +1,7 @@
 -- The file that the compiler reads: a JSON object with a list for each table of facts in
 -- `sqlite/catalog`. Each fact is on a line of its own, so that a change to a statement is a
 -- change to its lines.
+
 import algebra/semigroup
 import data/json (JBool, JNum, JObj, JObjEnd, JStr, Json)
 import data/list as list

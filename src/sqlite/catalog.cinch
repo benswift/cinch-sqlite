@@ -3,6 +3,7 @@
 -- `cinch-sqlite` writes these facts to a JSON file, and `snapshot name = "file.json"` reads
 -- them. `sqlite/reflect` makes declarations from them. A program can have rules of its own
 -- that read them too.
+
 import data/reflect (ModulePath)
 
 export SqliteSnapshotFact (..), SqliteMigrationFact (..), SqliteShapeFact (..)

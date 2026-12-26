@@ -1,4 +1,5 @@
 -- Notes in a file that lasts longer than this version of the program.
+
 import data/option as option
 import data/string as string
 

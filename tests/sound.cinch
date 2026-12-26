@@ -1,4 +1,5 @@
 -- What the checker claims of the columns of some statements. A dash is what the file has to say.
+
 import effect/test (Case, Check, assert, assert-eq)
 
 import support/check (run-cases)

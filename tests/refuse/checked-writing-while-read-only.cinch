@@ -1,5 +1,6 @@
 -- SQLite says which statements write, so the type of a checked one can't be wrong.
 -- refuse: type mismatch: expected ReadWrite, got ReadOnly
+
 import sqlite (Conn, Error, ReadOnly)
 import sqlite as sqlite
 import sqlite/reflect

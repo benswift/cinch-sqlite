@@ -1,5 +1,6 @@
 -- SQLite computes a generated column, so a new row can't set it.
 -- refuse: unknown record field initial
+
 import sqlite (Conn, Error, ReadWrite, Unset)
 import sqlite as sqlite
 import sqlite/reflect

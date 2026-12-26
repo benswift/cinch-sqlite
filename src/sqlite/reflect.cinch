@@ -17,6 +17,7 @@
 --   [[meta_plugins]]
 --   module = "sqlite/reflect"
 --   allow = ["decls", "diagnostics"]
+
 import algebra/semigroup ((<>))
 import data/bool
 import data/int

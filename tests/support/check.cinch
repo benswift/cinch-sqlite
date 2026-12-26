@@ -1,4 +1,5 @@
 -- What the tests share: running their cases, and showing what they compare.
+
 import algebra/semigroup
 import data/list as list
 import data/string as string

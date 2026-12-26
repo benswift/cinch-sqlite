@@ -1,5 +1,6 @@
 -- The compiler passes over a snapshot that isn't there. A rule reports it.
 -- refuse: there's no SQLite snapshot for the module entry
+
 import sqlite/reflect
 
 snapshot checked = "nowhere.json"

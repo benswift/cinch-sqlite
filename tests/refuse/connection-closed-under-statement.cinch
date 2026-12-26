@@ -1,5 +1,6 @@
 -- So does a statement that reads its rows with the connection.
 -- refuse: cannot consume `db` while it is still borrowed
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

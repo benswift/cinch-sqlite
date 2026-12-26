@@ -1,5 +1,6 @@
 -- Migrations write, so they need a connection that can.
 -- refuse: type mismatch: expected ReadOnly, got ReadWrite
+
 import sqlite (Conn, Error, Migrations, ReadOnly, ReadWrite)
 import sqlite as sqlite
 

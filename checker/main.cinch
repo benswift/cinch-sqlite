@@ -1,5 +1,6 @@
 -- cinch-sqlite: check a schema and the statements that use it, and write what the compiler
 -- needs to know of them.
+
 import algebra/semigroup
 import data/bytes as bytes
 import data/list as list

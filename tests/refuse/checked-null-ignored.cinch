@@ -1,5 +1,6 @@
 -- A column that can be NULL is an Option.
 -- refuse: type mismatch: expected Option String, got String
+
 import data/string as string
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite

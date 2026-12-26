@@ -6,6 +6,7 @@
 -- finds nothing. So this believes NOT NULL only of a column that is named by itself, in a
 -- statement that takes its rows from tables and has neither an outer join nor such an
 -- aggregate. The file has to say the rest.
+
 import algebra/semigroup
 import data/list as list
 import data/option as option

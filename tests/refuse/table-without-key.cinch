@@ -1,5 +1,6 @@
 -- A table without a primary key has nothing to find a row by.
 -- refuse: integer literal cannot have type NoKey
+
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import sqlite/reflect

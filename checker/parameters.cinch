@@ -3,6 +3,7 @@
 -- SQLite doesn't say. A parameter that is compared with a column, or stored in one, has the
 -- type of that column. This only looks at a parameter that stands beside a column by itself,
 -- and at names that can't mean two things. For any other, the file has to say it.
+
 import algebra/semigroup
 import data/list as list
 import data/option as option

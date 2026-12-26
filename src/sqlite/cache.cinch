@@ -5,6 +5,7 @@
 -- divided into sets of four slots, and a new statement takes the place of the one in its set
 -- that was used longest ago. It's memory of SQLite's, because a linear value can only lend
 -- out machine words.
+
 import data/bytes as bytes
 import data/machine
 import data/string as string

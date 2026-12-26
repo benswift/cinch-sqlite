@@ -1,5 +1,6 @@
 -- A statement takes the type that it says.
 -- refuse: type mismatch: expected String, got I64
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

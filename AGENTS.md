@@ -13,9 +13,8 @@ built. Read [README.md](README.md) for how it's used,
   and `.work/cinch/seed/tests/cinch`, and follow
   `.work/cinch/design/coding-style.md`. Cinch is too new to write from memory.
 - Format with `cinch fmt FILE...` of the compiler that's written in Cinch. The one
-  that `setup` builds has no formatter. Begin a file with its comment and then the
-  imports in alphabetical order, because `fmt` moves a comment with the import
-  below it.
+  that `setup` builds has no formatter. Put a blank line after a file's first
+  comment, because `fmt` moves a comment with the import below it.
 - The library has no C code. A Cinch package can't carry any, so each program
   that uses one would have to compile it.
 - Never infer a type that's narrower than SQLite guarantees. If the checker

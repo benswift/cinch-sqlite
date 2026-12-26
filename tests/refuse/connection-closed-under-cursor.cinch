@@ -1,5 +1,6 @@
 -- A cursor borrows its connection, which has to stay open.
 -- refuse: cannot consume `db` while it is still borrowed
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

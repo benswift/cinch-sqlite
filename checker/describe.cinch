@@ -1,4 +1,5 @@
 -- What SQLite says of a statement: whether it writes, its parameters and its columns.
+
 import data/machine
 import data/option as option
 

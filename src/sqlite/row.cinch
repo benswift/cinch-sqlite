@@ -3,6 +3,7 @@
 -- A row is only lent to the function that reads it, because the next step of the statement
 -- replaces it. Each reader checks the storage class first. SQLite would convert the value
 -- without a word, and a database can come from elsewhere.
+
 import data/machine
 import data/nat as nat
 import data/result (map)

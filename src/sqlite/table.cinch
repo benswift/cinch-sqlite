@@ -2,6 +2,7 @@
 --
 -- The compiler makes a `Table` for each STRICT table that a file of statements asks for with
 -- `-- table:`. This is for the plain work on one row. For anything else, write a statement.
+
 import data/list as list
 import data/option as option
 import data/string as string

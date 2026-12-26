@@ -1,5 +1,6 @@
 -- A failure cannot be ignored by accident.
 -- refuse: discarding a `Result`-typed expression
+
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
 

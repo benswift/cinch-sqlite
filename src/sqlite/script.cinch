@@ -2,6 +2,7 @@
 --
 -- `sqlite3_exec` does this too, but it says where an error is only within the statement that
 -- fails, and leaves out whatever follows a zero byte.
+
 import data/bytes as bytes
 import data/machine
 import data/nat as nat

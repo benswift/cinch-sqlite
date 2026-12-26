@@ -1,4 +1,5 @@
 -- What the checker can tell about parameters.
+
 import algebra/semigroup
 import data/string as string
 import effect/test (Case, Check, assert-eq)

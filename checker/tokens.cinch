@@ -3,6 +3,7 @@
 -- SQLite decides what a statement means. This only tells names from texts and comments, for
 -- what SQLite doesn't say: how a statement joins its tables, and what a parameter is
 -- compared with.
+
 import algebra/semigroup
 import data/char as char
 import data/list as list
