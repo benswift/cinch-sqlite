@@ -59,7 +59,7 @@ bindings: forall access. Ref (Conn access) -> Schema -> Source -> [IO] (Bindings
 bindings db schema source = do
   bound <- each (statement-binding db schema) source.statements
   let
-    unwanted = list/filter-map (table-problem schema) source.tables
+    unwanted = list/filter-map (table-problem schema source.tables) source.tables
     tables = map (table-binding source.tables) schema.tables
     statements = list/concat-map (\one -> case one of
       Ok found -> [found]
@@ -81,12 +81,20 @@ each act all = case all of
 
 -- Tables
 
-table-problem: Schema -> Wanted -> Option Problem
-table-problem schema wanted = case schema/table-named schema wanted.table of
-  None -> Some (Problem { place = wanted.place, why = "there's no table \"" <> wanted.table <> "\"" })
-  Some table ->
-    if table.shape == Ordinary && table.strict then None
-      else Some (Problem { place = wanted.place, why = string/concat-all ["\"", table.name, "\" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold"] })
+table-problem: Schema -> List Wanted -> Wanted -> Option Problem
+table-problem schema all wanted =
+  let problem parts = Some (Problem { place = wanted.place, why = string/concat-all parts })
+  in case schema/table-named schema wanted.table of
+    None -> problem ["there's no table \"", wanted.table, "\""]
+    Some table ->
+      let
+        others = list/filter-map (\one -> schema/table-named schema one.table) all
+        twins = list/filter (\one -> one.name /= table.name && type-name one.name == type-name table.name) others
+      in if table.shape /= Ordinary || not table.strict then
+          problem ["\"", table.name, "\" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold"]
+        else case twins of
+          [] -> None
+          twin : _ -> problem ["\"", table.name, "\" and \"", twin.name, "\" would have types of the same name"]
 
 table-binding: List Wanted -> Table -> Table-binding
 table-binding wanted table =
@@ -113,6 +121,7 @@ statement-binding db schema asked =
     words = tokens asked.sql
     wrong why = Problem { place = asked.place, why = string/concat-all [asked.name, ": ", why] }
   in if not (is-value-name asked.name) then Err [wrong "a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves"]
+    else if not (option/maybe True is-value-name asked.row) then Err [wrong "\"-- row:\" takes a name like those of statements and tables"]
     else if not (list/any (any-word ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE"]) (list/take 1 words)) then Err [wrong "only statements that read or change rows can be checked"]
     else do
       described <- describe db asked.sql

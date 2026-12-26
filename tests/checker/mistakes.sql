@@ -1,5 +1,5 @@
 -- Each of these is wrong. mistakes.txt has what the tool says of them.
--- table: people, loose, grown, person
+-- table: people, loose, grown, person, my_pet, MyPet
 
 -- name: unknown-column
 SELECT id,
@@ -94,6 +94,10 @@ PRAGMA user_version;
 
 -- name: person-row
 -- row: person
+SELECT id, name FROM person;
+
+-- name: odd-row
+-- row: 2 people
 SELECT id, name FROM person;
 
 -- name: once

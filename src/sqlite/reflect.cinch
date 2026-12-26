@@ -6,7 +6,7 @@
 --   snapshot people = "people.json"
 --
 -- `cinch-sqlite` writes the file, and has worked out all names and types by then. A
--- statement `person-by-id` becomes a function's worth of `Statement`, with the records
+-- statement `person-by-id` is a `Statement` of that name, with the records
 -- `PersonByIdParams` and `PersonByIdRow` if it takes or gives several values. A table that
 -- the file asks for has `PersonRow`, `PersonNew`, `PersonChange`, for a key of several
 -- columns `PersonKey`, and the values `person-table` and `person-unchanged`. `schema` is the

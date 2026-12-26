@@ -100,7 +100,7 @@ complete db table = do
     declared <-? sqlite/text row 1
     required <-? flag row 2
     key <-? sqlite/integer row 3
-    default <-? sqlite/nullable (\each at -> sqlite/text each at) row 4
+    default <-? sqlite/nullable sqlite/text row 4
     hidden <-? sqlite/integer row 5
     size <-? sqlite/integer row 6
     let numbers-rows = key == 1 && size == 1 && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
@@ -131,11 +131,11 @@ indexes-of db table = do
     unique <-? flag row 1
     origin <-? sqlite/text row 2
     partial <-? flag row 3
-    sql <-? sqlite/nullable (\each at -> sqlite/text each at) row 4
+    sql <-? sqlite/nullable sqlite/text row 4
     Ok (Index { name, unique, origin, partial, sql, parts = [] }))) [Text table]
   each-ok (\one -> do
     parts <-? sqlite/query db (sqlite/dynamic "SELECT name, \"desc\", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno" (\row -> do
-      column <-? sqlite/nullable (\each at -> sqlite/text each at) row 0
+      column <-? sqlite/nullable sqlite/text row 0
       descending <-? flag row 1
       collation <-? sqlite/text row 2
       Ok (Part { column, descending, collation }))) [Text one.name]
@@ -149,7 +149,7 @@ references-of db table = do
     on-update <-? sqlite/text row 2
     on-delete <-? sqlite/text row 3
     column <-? sqlite/text row 4
-    parent-column <-? sqlite/nullable (\each at -> sqlite/text each at) row 5
+    parent-column <-? sqlite/nullable sqlite/text row 5
     Ok (id, Reference { parent, on-update, on-delete, links = [Link { column, parent-column }] }))) [Text table]
   Ok (list/reverse (map (\(_, one) -> one) (list/foldl with-link [] found)))
 

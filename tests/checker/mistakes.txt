@@ -1,6 +1,8 @@
 tests/checker/mistakes.sql:2: there's no table "people"
 tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
 tests/checker/mistakes.sql:2: "grown" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
+tests/checker/mistakes.sql:2: "my_pet" and "MyPet" would have types of the same name
+tests/checker/mistakes.sql:2: "MyPet" and "my_pet" would have types of the same name
 tests/checker/mistakes.sql:6: unknown-column: no such column: nane
 tests/checker/mistakes.sql:10: unknown-table: no such table: people
 tests/checker/mistakes.sql:13: ambiguous: ambiguous column name: name
@@ -31,6 +33,7 @@ tests/checker/mistakes.sql:87: two-statements has more than one statement
 tests/checker/mistakes.sql:90: a-setting: only statements that read or change rows can be checked
 tests/checker/mistakes.sql:93: nothing has no SQL
 tests/checker/mistakes.sql:95: person-row: its rows aren't like the other rows that are called PersonRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:102: once: something else has this name
-tests/checker/mistakes.sql:105: person-table: something else has this name
+tests/checker/mistakes.sql:99: odd-row: "-- row:" takes a name like those of statements and tables
+tests/checker/mistakes.sql:106: once: something else has this name
+tests/checker/mistakes.sql:109: person-table: something else has this name
 exit 1
