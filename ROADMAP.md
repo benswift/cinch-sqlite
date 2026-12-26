@@ -15,8 +15,8 @@ done.
 ## Now
 
 - **postie on the library.** Its fixed statements are checked. It passes its
-  tests on Linux, and makes a full index and searches as fast as before. Done
-  when that's reviewed and has passed on macOS.
+  tests on Linux and macOS, and makes a full index and searches as fast as
+  before. Done when that's reviewed.
 
 ## Later
 

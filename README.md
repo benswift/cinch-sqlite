@@ -9,9 +9,10 @@ keep a row whose memory SQLite frees, and that it only writes with a connection
 that's open for writing. [docs/guarantees.md](docs/guarantees.md) lists what is
 checked, when, and what isn't.
 
-[postie](https://github.com/benswift/postie), a search engine for mail, runs on
-this library. There are no migrations yet and no way to write SQL inside a Cinch
-file. [ROADMAP.md](ROADMAP.md) has the plans.
+[postie](https://github.com/benswift/postie), a search engine for mail, and
+[hansard](https://github.com/benswift/hansard), a search for what you typed to
+coding agents, run on this library. There are no migrations yet and no way to
+write SQL inside a Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
 
 ## Example
 
