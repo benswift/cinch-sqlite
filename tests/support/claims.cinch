@@ -1,0 +1,103 @@
+-- What the checker claims of a statement's columns, and whether it's true. A statement runs on
+-- an empty, a sparse and a full database, and no value may differ from what was claimed of its
+-- column.
+import algebra/semigroup
+import data/list as list
+import data/string as string
+
+import checker/describe (describe)
+import checker/results (Known, known)
+import checker/schema as schema
+import checker/source (Class, class-name)
+import checker/tokens (trees, tokens)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Row, Value, Null, Integer, Real, Text, Blob)
+
+export each, tried
+
+each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
+each act all = case all of
+  [] -> []
+  one : rest -> do
+    here <- act one
+    others <- each act rest
+    here : others
+
+-- | What's claimed of a statement's columns, and which values show that a claim is false, for
+-- each of the databases. If SQLite can't run it, its error is in place of the claims.
+tried: String -> [IO] List (String, Result String (String, List String))
+tried sql = each (\(label, fill) -> do
+  outcome <- on-database sql fill
+  (label, outcome)) databases
+
+on-database: String -> String -> [IO] Result String (String, List String)
+on-database sql fill = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> Err (sqlite/explain failed)
+    Ok db -> do
+      outcome <- compared (borrow db) sql fill
+      sqlite/close db
+      case outcome of
+        Err failed -> Err (sqlite/explain failed)
+        Ok (claims, wrong) -> Ok (string/join (map shown claims) ", ", wrong)
+
+compared: Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Known, List String)
+compared db sql fill = do
+  _ <-? sqlite/exec-script db tables
+  _ <-? sqlite/exec-script db fill
+  known-schema <-? schema/read db
+  described <-? describe db sql
+  let claims = known known-schema (trees (tokens sql)) described
+  rows <-? sqlite/query db (sqlite/dynamic sql (\row -> values row (list/length claims) 0)) []
+  Ok (claims, list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
+
+values: Ref Row -> Int -> I32 -> [IO] Result Error (List Value)
+values row left column = if left <= 0 then Ok [] else do
+  here <-? sqlite/value row column
+  others <-? values row (left - 1) (wrapping-add-i32 column 1)
+  Ok (here : others)
+
+-- | What's wrong with a claim, if a value shows it.
+broken: (Known, Value) -> Option String
+broken (claim, found) =
+  let kind = case found of
+        Null -> "NULL"
+        Integer _ -> "INTEGER"
+        Real _ -> "REAL"
+        Text _ -> "TEXT"
+        Blob _ -> "BLOB"
+        _ -> "?"
+      fits = case claim.holds of
+        Err _ -> True
+        Ok (holds, nullable) -> class-name holds == "ANY" || (if kind == "NULL" then nullable else class-name holds == kind)
+  in if fits then None else Some (string/concat-all [shown claim, " gave ", kind])
+
+shown: Known -> String
+shown one = case one.holds of
+  Ok (holds, nullable) -> string/concat-all [one.name, " ", class-name holds, if nullable then "?" else ""]
+  Err _ -> one.name <> " -"
+
+databases: List (String, String)
+databases =
+  [ ("empty", "")
+  , ("sparse", "INSERT INTO person (id, name, height, extra) VALUES (1, 'Ada', 2, 5), (2, 'Bob', 1e18, x'00'); INSERT INTO pet (owner, name) VALUES (1, 'Rex'); INSERT INTO other VALUES ('5', 7); INSERT INTO keyed VALUES ('a', 1); INSERT INTO loose VALUES (1, 'x', NULL)")
+  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c')") ]
+
+tables: String
+tables = string/join
+  [ "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, height REAL NOT NULL, photo BLOB, extra ANY NOT NULL, initial TEXT AS (substr(name, 1, 1)), size REAL AS (length(name)) STORED NOT NULL) STRICT"
+  , "CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INT NOT NULL, name TEXT NOT NULL, weight REAL) STRICT"
+  -- The same names with other types
+  , "CREATE TABLE other (id TEXT NOT NULL, name INT NOT NULL) STRICT"
+  , "CREATE TABLE keyed (code TEXT PRIMARY KEY, n INT NOT NULL) STRICT, WITHOUT ROWID"
+  , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n)"
+  , "CREATE VIRTUAL TABLE words USING fts5 (body)"
+  , "CREATE VIEW named AS SELECT id, name FROM person"
+  , "CREATE VIEW both AS SELECT id, name FROM person UNION ALL SELECT id, name FROM other"
+  , "CREATE VIEW indirect AS SELECT * FROM both"
+  , "CREATE VIEW padded AS SELECT pet.name AS pet, person.name AS owner FROM person LEFT JOIN pet ON pet.owner = person.id"
+  , "CREATE VIEW merged AS SELECT id FROM person FULL JOIN other USING (id)"
+  , "CREATE TRIGGER renames AFTER INSERT ON person BEGIN UPDATE person SET name = 'changed' WHERE id = new.id; END"
+  , "CREATE TRIGGER instead_of INSTEAD OF INSERT ON named BEGIN SELECT 1; END"
+  , "" ] ";\n"

@@ -35,7 +35,6 @@ data Outcome = { name: String, holds: Class, nullable: Bool }
 data Shape =
   { from-tables: Bool
   -- ^ whether its rows come straight from tables, and not from a view or a subquery
-  , merges: Bool
   , pads: Bool
   , mixes: Bool
   }
@@ -52,9 +51,8 @@ known schema statement described =
     parts = words : map (\view -> tokens view.sql) views
     shape = Shape
       { from-tables = is-change || not (list/any (any-word ["WITH"]) (leaves giving) || list/any (any-word ["SELECT", "VALUES"]) (flat from) || not (list/is-empty (views-named schema (flat from))))
-      , merges = merges (flat from)
       , pads = pads (flat from) || is-lone-aggregate schema giving
-      , mixes = list/any (\part -> mixes part || merges part) parts
+      , mixes = list/any mixes parts
       }
     expressions = aligned (list/length-nat described.columns) (items is-change giving)
   in map (\(column, expression) -> one-column schema shape column expression) (list/zip described.columns expressions)
@@ -75,7 +73,7 @@ one-column schema shape column expression = case column.source of
         is-plain = shape.from-tables && option/maybe False is-direct expression
       in Known
         { name = column.name, origin = Some (string/concat-all [table.name, ".", name])
-        , holds = if (if is-plain then shape.merges else shape.mixes) then Err "its rows come from more than one place" else case class of
+        , holds = if shape.mixes && not is-plain then Err "its rows come from more than one place" else case class of
             Some holds -> Ok (holds, not (is-plain && required && not shape.pads))
             None -> Err (table.name <> (if table.shape == View then " is a view" else " isn't STRICT"))
         }
@@ -89,10 +87,6 @@ after-word word level = case level of
 -- | Whether rows can come from more than one place, of which SQLite names only one.
 mixes: List Token -> Bool
 mixes words = list/any (any-word ["UNION", "INTERSECT", "EXCEPT", "VALUES"]) words
-
--- | Whether a column can be either table's, in a join that keeps the rows of both sides.
-merges: List Token -> Bool
-merges words = list/any (any-word ["RIGHT", "FULL"]) words && list/any (any-word ["NATURAL", "USING"]) words
 
 -- | Whether a join can make rows of NULL.
 pads: List Token -> Bool
@@ -131,7 +125,7 @@ after-filter rest = case rest of
 after-window: List Tree -> Option (List Tree)
 after-window rest = case rest of
   Leaf one : Group _ : more | is-word "OVER" one -> Some more
-  Leaf one : Leaf window : more | is-word "OVER" one && option/is-some (named window) && not (begins-clause None window) -> Some more
+  Leaf one : Leaf window : more | is-word "OVER" one && option/is-some (named window) && not (begins-clause None (Leaf window : more)) -> Some more
   _ -> None
 
 -- | The views that a statement names, with those that they name in turn.
@@ -161,7 +155,7 @@ items is-change giving =
 
 up-to-clause: Option Token -> List Tree -> List Tree
 up-to-clause before level = case level of
-  Leaf one : rest -> if begins-clause before one then [] else Leaf one : up-to-clause (Some one) rest
+  Leaf one : rest -> if begins-clause before level then [] else Leaf one : up-to-clause (Some one) rest
   inner : rest -> inner : up-to-clause None rest
   [] -> []
 
@@ -171,15 +165,18 @@ from-clause level = from-clause-after None level
 
 from-clause-after: Option Token -> List Tree -> List Tree
 from-clause-after before level = case level of
-  Leaf one : rest -> if is-word "FROM" one && begins-clause before one then up-to-clause None rest else from-clause-after (Some one) rest
+  Leaf one : rest -> if is-word "FROM" one && begins-clause before level then up-to-clause None rest else from-clause-after (Some one) rest
   _ : rest -> from-clause-after None rest
   [] -> []
 
--- | Whether a word begins another part of a statement. The FROM in `a IS DISTINCT FROM b`
--- doesn't.
-begins-clause: Option Token -> Token -> Bool
-begins-clause before one =
-  any-word ["FROM", "WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT"] one && not (option/maybe False (is-word "DISTINCT") before)
+-- | Whether another part of a statement begins here. The FROM in `a IS DISTINCT FROM b` is
+-- part of an expression, and `window` can be a name.
+begins-clause: Option Token -> List Tree -> Bool
+begins-clause before level = case level of
+  Leaf one : Leaf name : Leaf word : _ | is-word "WINDOW" one -> option/is-some (named name) && is-word "AS" word
+  Leaf one : _ | is-word "FROM" one -> not (option/maybe False (is-word "DISTINCT") before)
+  Leaf one : _ -> any-word ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT"] one
+  _ -> False
 
 -- | An expression for each of so many columns. A `*` stands for several, and what can't be
 -- told apart gets nothing.

@@ -43,6 +43,8 @@ jobs:
         run: mise run lint
       - name: Test
         run: mise run test
+      - name: Test random statements
+        run: mise run test:random 10000 1
       - name: Test with memory checks
         run: mise run test:memory
       - name: Test optimised builds

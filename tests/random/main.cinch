@@ -1,0 +1,60 @@
+-- Statements from a file, one on each line. This prints those of which the checker claims
+-- something false, and how many SQLite could run.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/path (Path)
+import data/string as string
+import effect/fs as fs
+import effect/process as process
+import text/scan as scan
+
+import support/claims (each, tried)
+
+data Outcome
+  | AsClaimed
+  | Otherwise
+  | Failed
+  deriving (Eq)
+
+main: [IO] Int
+main = do
+  given <- process/args
+  case given of
+    Ok [file] -> do
+      raw <- fs/read (Path file)
+      case raw of
+        Ok found -> try-all (list/filter (\one -> one /= "") (scan/string-split-on "\n" (option/from "" (string/from-bytes found))))
+        Err _ -> do
+          print (file <> " can't be read")
+          2
+    _ -> do
+      print "usage: main FILE"
+      2
+
+try-all: List String -> [IO] Int
+try-all statements = do
+  outcomes <- each outcome-of statements
+  let number = \expected -> string/from-int (list/length (list/filter (\one -> one == expected) outcomes))
+  print (string/concat-all [number AsClaimed, " statements gave what was claimed, ", number Otherwise, " didn't, and SQLite couldn't run ", number Failed])
+  if list/elem Otherwise outcomes then 1 else 0
+
+outcome-of: String -> [IO] Outcome
+outcome-of sql = do
+  tries <- tried sql
+  let wrong = list/concat-map (\(database, one) -> case one of
+        Ok (_, values) -> map (\value -> string/concat-all [database, ": ", value]) values
+        Err _ -> []) tries
+  if not (list/is-empty wrong) then do
+      print (string/join (sql : wrong) "\n  ")
+      Otherwise
+    else if list/any (\(_, one) -> is-error one) tries then Failed
+    else AsClaimed
+
+is-error: forall a. Result String a -> Bool
+is-error one = case one of
+  Err _ -> True
+  Ok _ -> False
+
+print: String -> [IO] Unit
+print text = ioWrite (string/to-bytes (text <> "\n"))
