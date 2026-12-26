@@ -41,7 +41,8 @@ data Migrations =
 -- They run in one transaction, so if one fails the database stays as it was. A new database
 -- runs all of them. One with tables but without a record is taken to be where a migration
 -- left it, if its tables are exactly those. Foreign keys aren't enforced meanwhile, which lets
--- a migration replace a table that others refer to. They're checked at the end.
+-- a migration replace a table that others refer to. At the end, it's an error if more
+-- references lead nowhere than before.
 --
 -- After an `Ok` the database has the tables, columns, keys, references, indexes and triggers
 -- that the program was built with. It can have other tables, and more indexes and triggers.
@@ -129,8 +130,10 @@ run-all conn wanted enforced = do
   -- Another program can have been here since the last look
   position <-? locate conn wanted
   _ <-? (if position.is-recorded then Ok () else begin conn position.behind)
+  -- SQLite can't tell if a table refers to columns that aren't a key. A migration may mend that.
+  before <- (if enforced then dangling conn else Ok [])
   _ <-? in-turn (\step -> run conn step) position.ahead
-  _ <-? (if enforced then refer conn else Ok ())
+  _ <-? (if enforced then refer conn (option/from [] (as-option before)) else Ok ())
   _ <-? conforms conn wanted
   Ok (names position.ahead)
 
@@ -165,11 +168,26 @@ in-step name failed =
     Unsuitable known -> Unsuitable (Unfit { ..known, reason = said known.reason })
     _ -> failed
 
--- | Whether every reference leads somewhere.
-refer: Ref (Conn ReadWrite) -> [IO] Result Error Unit
-refer conn = do
-  broken <-? query conn (dynamic "SELECT count(*) || ' of the rows in ' || \"table\" || ' refer to missing rows of ' || parent FROM pragma_foreign_key_check GROUP BY \"table\", parent" (\each -> row/text each 0)) []
+-- | The tables with references that lead nowhere, and how many rows have them.
+dangling: Ref (Conn ReadWrite) -> [IO] Result Error (List (String, I64))
+dangling conn = query conn (dynamic "SELECT ' of the rows in ' || \"table\" || ' refer to missing rows of ' || parent, count(*) FROM pragma_foreign_key_check GROUP BY \"table\", parent" (\each -> do
+  tables <-? row/text each 0
+  count <-? row/integer each 1
+  Ok (tables, count))) []
+
+-- | Whether no more references lead nowhere than before.
+refer: Ref (Conn ReadWrite) -> List (String, I64) -> [IO] Result Error Unit
+refer conn before = do
+  now <-? dangling conn
+  let broken = list/filter-map (\(tables, count) ->
+        let old = option/from 0 (list/find-map (\(known, many) -> if known == tables then Some many else None) before)
+        in if count > old then Some (string/concat (string/from-i64 (wrapping-sub-i64 count old)) tables) else None) now
   if list/is-empty broken then Ok () else Err (Incompatible (Dangling broken))
+
+as-option: forall a. Result Error a -> Option a
+as-option outcome = case outcome of
+  Ok found -> Some found
+  Err _ -> None
 
 -- What a schema is
 

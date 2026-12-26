@@ -1,8 +1,11 @@
 -- Migrations: from nothing, from each earlier schema, and what keeps them from running.
+import data/list as list
+import data/option as option
 import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite as sqlite
 import sqlite (Conn, ReadOnly, ReadWrite, Error, Migration, Migrations, Incompatible, Newer, Replaced, Unknown, Changed, Dangling, Integer, Text)
+import sqlite/migration (shape, fingerprint)
 import sqlite/reflect
 import support/check (run-cases, in-memory, failing, because, assert-list)
 
@@ -16,6 +19,7 @@ main = do
   strange <- in-memory "a database that no migration leaves" from-nowhere
   broken <- in-memory "a migration that fails" halfway
   dangling <- in-memory "references that lead nowhere" orphans
+  mended <- in-memory "references to columns that aren't a key" keyless
   ahead <- in-memory "a database that a newer program has used" from-the-future
   altered <- in-memory "a migration that has changed since" rewritten
   drifted <- in-memory "a schema that something else has changed" elsewhere
@@ -23,7 +27,7 @@ main = do
   settings <- in-memory "foreign keys" keys
   ending <- in-memory "a migration that ends the transaction" early-end
   file <- on-disk
-  run-cases [new, old, found, strange, broken, dangling, ahead, altered, drifted, nested, settings, ending, file]
+  run-cases [new, old, found, strange, broken, dangling, mended, ahead, altered, drifted, nested, settings, ending, file]
 
 all-names: List String
 all-names = ["0001-first", "0002-emails", "0003-years", "0004-nicks"]
@@ -129,15 +133,44 @@ orphans: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 orphans db = do
   _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
   _ <-? sqlite/pragma db "foreign_keys = OFF"
-  _ <-? sqlite/exec-script db "INSERT INTO person VALUES (1, 'Ada', NULL); INSERT INTO pet VALUES (1, 1, 'Rex'), (2, 7, 'Tom'), (3, 8, 'Eve')"
+  _ <-? sqlite/exec-script db "INSERT INTO person VALUES (1, 'Ada', NULL), (2, 'Alan', NULL); INSERT INTO pet VALUES (1, 1, 'Rex'), (2, 2, 'Tom'), (3, 8, 'Eve')"
   _ <-? sqlite/pragma db "foreign_keys = ON"
-  outcome <- sqlite/migrate db migrations
+  outcome <- sqlite/migrate db (and-then "DELETE FROM person")
   known <-? recorded db
-  _ <-? sqlite/pragma db "foreign_keys = OFF"
+  more <- sqlite/migrate db (and-then "DELETE FROM person WHERE id = 1")
+  -- Eve's owner was missing before, which isn't the fault of a migration
   after <-? sqlite/migrate db migrations
+  _ <-? sqlite/pragma db "foreign_keys = OFF"
+  without <-? sqlite/migrate db (Migrations { ..migrations, steps = list/append migrations.steps [emptying migrations "DELETE FROM person"] })
   Ok [ because "which ones" "the migrations would break references: 2 of the rows in pet refer to missing rows of person" outcome
      , assert-list "nothing has run" ["1 0001-first"] known
-     , assert-list "a program that doesn't enforce them" ["0002-emails", "0003-years", "0004-nicks"] after ]
+     , because "only those that it breaks" "the migrations would break references: 1 of the rows in pet refer to missing rows of person" more
+     , assert-list "one that was broken before" ["0002-emails", "0003-years", "0004-nicks"] after
+     , assert-list "a program that doesn't enforce them" ["0005-empty"] without ]
+
+-- | The first migration, and then one with this SQL.
+and-then: String -> Migrations
+and-then sql =
+  let first = sqlite/up-to 1 migrations
+  in Migrations { steps = list/append first.steps [emptying first sql], shape = None }
+
+-- | A migration that leaves the tables as they are.
+emptying: Migrations -> String -> Migration
+emptying before sql = Migration { name = "0005-empty", checksum = "empty", fingerprint = option/maybe "" (\one -> one.fingerprint) (list/last before.steps), sql }
+
+-- | SQLite can't check such references, and a migration can add the key.
+keyless: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+keyless db = do
+  let mend = "CREATE UNIQUE INDEX person_name ON person (name)"
+  _ <-? sqlite/exec-script db "CREATE TABLE person (name TEXT); CREATE TABLE pet (owner TEXT REFERENCES person (name))"
+  before <-? shape db
+  _ <-? sqlite/exec-script db mend
+  after <-? shape db
+  _ <-? sqlite/exec-script db "DROP INDEX person_name"
+  run <-? sqlite/migrate db (Migrations
+    { steps = [Migration { name = "0001-first", checksum = "1", fingerprint = fingerprint before, sql = "" }, Migration { name = "0002-key", checksum = "2", fingerprint = fingerprint after, sql = mend }]
+    , shape = Some after })
+  Ok [assert-list "it runs" ["0002-key"] run]
 
 from-the-future: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 from-the-future db = do

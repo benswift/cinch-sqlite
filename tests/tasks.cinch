@@ -4,7 +4,7 @@ import data/string as string
 import sqlite/reflect
 
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Integer, Set, Unset)
+import sqlite (Conn, ReadWrite, Error, Migrations, Integer, Set, Unset)
 
 snapshot checked = "checked.json"
 
@@ -17,6 +17,7 @@ sum-to most = do
 
 filled: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error I64
 filled db most = do
+  _ <-? sqlite/migrate db (Migrations { steps = [], shape = None })
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT"
   _ <-? sqlite/exec db (sqlite/command "WITH RECURSIVE up (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM up WHERE i < ?) INSERT INTO n SELECT i FROM up") [Integer most]
   _ <-? named db
