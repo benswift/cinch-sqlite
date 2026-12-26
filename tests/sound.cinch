@@ -1,0 +1,205 @@
+-- Whether what the checker claims of results is true. Each statement runs on an empty, a
+-- sparse and a full database, and no value may differ from what was claimed of its column.
+import algebra/semigroup
+import data/list as list
+import data/string as string
+import effect/process as process
+import effect/test (Case, Check, assert-eq)
+
+import checker/describe (describe)
+import checker/results (Known, known)
+import checker/schema as schema
+import checker/source (Class, Whole, Fraction, Words, Raw, class-name)
+import checker/tokens (trees, tokens)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Row, Value, Null, Integer, Real, Text, Blob)
+import support/check (run-cases)
+
+main: [IO] Int
+main = do
+  given <- process/args
+  let loudly = case given of
+        Ok (_ : _) -> True
+        _ -> False
+  cases <- each (\sql -> do
+    checks <- each (\(label, fill) -> do
+      outcome <- on-database sql fill (loudly && label == "full")
+      assert-eq label [] outcome) databases
+    Case sql (\_ -> checks)) statements
+  run-cases cases
+
+each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
+each act all = case all of
+  [] -> []
+  one : rest -> do
+    here <- act one
+    others <- each act rest
+    here : others
+
+on-database: String -> String -> Bool -> [IO] List String
+on-database sql fill loudly = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> [sqlite/explain failed]
+    Ok db -> do
+      outcome <- compared (borrow db) sql fill
+      sqlite/close db
+      case outcome of
+        Err failed -> [sqlite/explain failed]
+        Ok (claims, wrong) -> do
+          if loudly then ioWrite (string/to-bytes (string/concat-all ["  ", string/join (map shown claims) ", ", "\n"])) else ()
+          wrong
+
+compared: Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Known, List String)
+compared db sql fill = do
+  _ <-? sqlite/exec-script db tables
+  _ <-? sqlite/exec-script db fill
+  known-schema <-? schema/read db
+  described <-? describe db sql
+  let claims = known known-schema (trees (tokens sql)) described
+  rows <-? sqlite/query db (sqlite/dynamic sql (\row -> values row (list/length claims) 0)) []
+  Ok (claims, list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
+
+values: Ref Row -> Int -> I32 -> [IO] Result Error (List Value)
+values row left column = if left <= 0 then Ok [] else do
+  here <-? sqlite/value row column
+  others <-? values row (left - 1) (wrapping-add-i32 column 1)
+  Ok (here : others)
+
+-- | What's wrong with a claim, if a value shows it.
+broken: (Known, Value) -> Option String
+broken (claim, found) =
+  let kind = case found of
+        Null -> "NULL"
+        Integer _ -> "INTEGER"
+        Real _ -> "REAL"
+        Text _ -> "TEXT"
+        Blob _ -> "BLOB"
+        _ -> "?"
+      fits = case claim.holds of
+        Err _ -> True
+        Ok holds -> class-name holds == "ANY" || (if kind == "NULL" then claim.nullable else class-name holds == kind)
+  in if fits then None else Some (string/concat-all [shown claim, " gave ", kind])
+
+shown: Known -> String
+shown one = string/concat-all
+  [ one.name, " ", case one.holds of
+      Ok holds -> class-name holds <> (if one.nullable then "?" else "")
+      Err why -> "- (" <> why <> ")" ]
+
+databases: List (String, String)
+databases =
+  [ ("empty", "")
+  , ("sparse", "INSERT INTO person (id, name, height, extra) VALUES (1, 'Ada', 2, 5), (2, 'Bob', 1e18, x'00'); INSERT INTO pet (owner, name) VALUES (1, 'Rex'); INSERT INTO other VALUES ('5', 7); INSERT INTO keyed VALUES ('a', 1); INSERT INTO loose VALUES (1, 'x', NULL)")
+  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c')") ]
+
+tables: String
+tables = string/join
+  [ "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, height REAL NOT NULL, photo BLOB, extra ANY NOT NULL, initial TEXT AS (substr(name, 1, 1)), size REAL AS (length(name)) STORED NOT NULL) STRICT"
+  , "CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INT NOT NULL, name TEXT NOT NULL, weight REAL) STRICT"
+  -- The same names with other types
+  , "CREATE TABLE other (id TEXT NOT NULL, name INT NOT NULL) STRICT"
+  , "CREATE TABLE keyed (code TEXT PRIMARY KEY, n INT NOT NULL) STRICT, WITHOUT ROWID"
+  , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n)"
+  , "CREATE VIRTUAL TABLE words USING fts5 (body)"
+  , "CREATE VIEW named AS SELECT id, name FROM person"
+  , "CREATE VIEW both AS SELECT id, name FROM person UNION ALL SELECT id, name FROM other"
+  , "CREATE VIEW indirect AS SELECT * FROM both"
+  , "CREATE VIEW padded AS SELECT pet.name AS pet, person.name AS owner FROM person LEFT JOIN pet ON pet.owner = person.id"
+  , "CREATE VIEW merged AS SELECT id FROM person FULL JOIN other USING (id)"
+  , "CREATE TRIGGER renames AFTER INSERT ON person BEGIN UPDATE person SET name = 'changed' WHERE id = new.id; END"
+  , "CREATE TRIGGER instead_of INSTEAD OF INSERT ON named BEGIN SELECT 1; END"
+  , "" ] ";\n"
+
+statements: List String
+statements =
+  [ "SELECT * FROM person"
+  , "SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
+  , "SELECT * FROM keyed"
+  , "SELECT *, rowid FROM loose"
+  , "SELECT rowid, body, rank FROM words"
+  , "SELECT rowid, rank FROM words WHERE words MATCH 'a' ORDER BY rank"
+  , "SELECT DISTINCT name, height FROM person ORDER BY height DESC LIMIT 2"
+  -- Joins
+  , "SELECT person.name, pet.name, pet.weight FROM person JOIN pet ON pet.owner = person.id"
+  , "SELECT person.name, pet.name, pet.id FROM person LEFT JOIN pet ON pet.owner = person.id"
+  , "SELECT person.name, pet.name, person.id FROM person RIGHT JOIN pet ON pet.owner = person.id"
+  , "SELECT person.name, pet.name FROM person FULL OUTER JOIN pet ON pet.owner = person.id"
+  , "SELECT * FROM person NATURAL JOIN other"
+  , "SELECT person.*, pet.* FROM person JOIN pet ON pet.owner = person.id"
+  , "SELECT pet.*, 1, person.*, person.id FROM person JOIN pet ON pet.owner = person.id"
+  , "SELECT person.*, pet.* FROM person LEFT JOIN pet ON pet.owner = person.id"
+  , "SELECT id FROM person JOIN other USING (id)"
+  , "SELECT id FROM other JOIN person USING (id)"
+  , "SELECT id, person.id, other.id FROM person RIGHT JOIN other USING (id)"
+  , "SELECT id FROM person FULL JOIN other USING (id)"
+  , "SELECT id FROM person NATURAL FULL JOIN other"
+  , "SELECT id, name FROM person NATURAL RIGHT JOIN other"
+  , "SELECT id FROM person LEFT JOIN other USING (id)"
+  , "SELECT * FROM merged"
+  -- Several places
+  , "SELECT id FROM person UNION SELECT id FROM other"
+  , "SELECT id, name FROM person INTERSECT SELECT id, name FROM other"
+  , "SELECT id, name FROM person EXCEPT SELECT id, name FROM other"
+  , "SELECT id FROM (SELECT id FROM person UNION ALL SELECT id FROM other)"
+  , "SELECT * FROM both"
+  , "SELECT name FROM indirect"
+  , "SELECT (SELECT name FROM both LIMIT 1 OFFSET 1)"
+  , "SELECT * FROM (VALUES (1), ('a'), (NULL))"
+  , "VALUES (1, 'a'), (NULL, 2)"
+  , "WITH RECURSIVE up (id) AS (SELECT id FROM person UNION ALL SELECT id || 'x' FROM up WHERE length(id) < 4) SELECT id FROM up"
+  , "WITH some AS (SELECT name FROM person) SELECT name FROM some"
+  , "WITH some AS (SELECT id FROM person), more AS (SELECT id FROM other) SELECT some.id, more.id FROM some, more"
+  -- Views and subqueries
+  , "SELECT * FROM named"
+  , "SELECT * FROM padded"
+  , "SELECT owner FROM padded WHERE pet IS NULL"
+  , "SELECT (SELECT name FROM person WHERE id = 99)"
+  , "SELECT name, (SELECT pet.name FROM pet WHERE pet.owner = person.id) FROM person"
+  , "SELECT name FROM (SELECT name FROM person ORDER BY id LIMIT 1)"
+  , "SELECT outside.name FROM (SELECT name, max(age) FROM person) AS outside"
+  , "SELECT person.name FROM pet LEFT JOIN (SELECT 1) JOIN person ON person.id = pet.owner"
+  , "SELECT name FROM person WHERE EXISTS (SELECT 1 FROM pet WHERE pet.owner = person.id)"
+  , "SELECT name FROM person WHERE id IN (SELECT id FROM person UNION SELECT 3) ORDER BY (SELECT 1 FROM pet LEFT JOIN other)"
+  , "SELECT name FROM person WHERE id < (SELECT max(id) FROM pet)"
+  , "SELECT name FROM person, (SELECT 1 FROM pet)"
+  , "SELECT name AS who, person.name called, main.person.id FROM main.person"
+  , "SELECT named.name FROM person JOIN named USING (id)"
+  -- Aggregates
+  , "SELECT count(*) FROM person"
+  , "SELECT count(*), name FROM person"
+  , "SELECT name, count(*) AS n FROM person GROUP BY name"
+  , "SELECT name, max(height) FROM person"
+  , "SELECT name, max(id, 3) FROM person"
+  , "SELECT name, \"count\"(id) FROM person"
+  , "SELECT name, (1 + sum(id)) FROM person"
+  , "SELECT name, count(*) FILTER (WHERE id > 1) FROM person"
+  , "SELECT name, count(*) OVER (), row_number() OVER (ORDER BY id) FROM person"
+  , "SELECT name, count(*) FILTER (WHERE id > 1) OVER w FROM person WINDOW w AS (ORDER BY id)"
+  , "SELECT name FROM person ORDER BY (SELECT count(*) FROM pet)"
+  , "SELECT name, (SELECT count(person.id)) FROM person"
+  , "SELECT name, group_concat(name) FROM person WHERE id > 100"
+  , "SELECT name FROM person GROUP BY name HAVING count(*) > 0"
+  , "SELECT name, total(id) FROM person WHERE id > 100"
+  -- Expressions
+  , "SELECT *, count(*) AS n FROM person GROUP BY id"
+  , "SELECT person.*, count(*), id IS DISTINCT FROM 4, NULL FROM person GROUP BY id"
+  , "SELECT count(*) IS NULL, count(*) ISNULL, count(id) + NULL, count(*) x, count(*) AS y, count(*) COLLATE NOCASE FROM person"
+  , "SELECT EXISTS (SELECT 1 FROM person), NOT EXISTS (SELECT 1 FROM person) AS none, EXISTS (SELECT 1) AND NULL, NOT EXISTS (SELECT 1) || 'x'"
+  , "SELECT CAST(name AS INTEGER), CASE WHEN id > 1 THEN name END, coalesce(age, name), age + 1, age / 0 FROM person"
+  -- Changes
+  , "INSERT INTO person (name, height, extra) VALUES ('New', 3, 4 || 'x') ON CONFLICT DO NOTHING RETURNING *"
+  , "INSERT INTO person (name, height, extra) VALUES ('New', 3, 4) RETURNING *"
+  , "INSERT INTO person (id, name, height, extra) VALUES (NULL, 5, '3', x'05'), (77, 6.5, 4, 4) RETURNING id, rowid, name, height, extra, size, initial, id IS NULL"
+  , "INSERT INTO pet SELECT id + 100, id, name, id FROM person UNION SELECT 500, 1, 'x', 2 RETURNING *"
+  , "INSERT INTO named VALUES ('text', NULL) RETURNING *"
+  , "INSERT INTO named (id) VALUES (3) RETURNING id, name"
+  , "INSERT INTO loose (name) VALUES (5) RETURNING *"
+  , "INSERT INTO keyed VALUES ('z', '12') RETURNING *"
+  , "REPLACE INTO keyed VALUES ('a', 12.0) RETURNING code, n"
+  , "INSERT INTO person (id, name, height, extra) VALUES (1, 'Again', 3, 4) ON CONFLICT (id) DO UPDATE SET height = 7, age = '12' RETURNING id, height, age, size"
+  , "UPDATE person SET height = 3, age = NULL RETURNING name, height, age, size, (SELECT pet.name FROM pet WHERE owner = person.id), (SELECT name FROM other)"
+  , "UPDATE person SET height = other.name FROM other WHERE person.id = other.id RETURNING person.id, height"
+  , "UPDATE pet SET name = person.name FROM person LEFT JOIN other WHERE person.id = pet.owner RETURNING pet.name, weight"
+  , "DELETE FROM person RETURNING *"
+  , "WITH some AS (SELECT 1 AS id UNION SELECT 2) DELETE FROM pet WHERE id IN (SELECT id FROM some) RETURNING id, name, weight" ]

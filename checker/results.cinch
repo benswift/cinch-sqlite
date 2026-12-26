@@ -1,0 +1,288 @@
+-- What the columns of a statement's rows hold.
+--
+-- SQLite says which table's column a result is, if it's only that, and a STRICT table says
+-- what the column holds. That a column is NOT NULL doesn't settle that no result is NULL.
+-- An outer join makes such rows, an aggregate over no rows does, and so does a subquery that
+-- finds nothing. So this believes NOT NULL only of a column that is named by itself, in a
+-- statement that takes its rows from tables and has neither an outer join nor such an
+-- aggregate. The file has to say the rest.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/describe (Description, Origin)
+import checker/schema as schema
+import checker/schema (Schema, Table, Column, View)
+import checker/source (Class, Whole, Fraction, Anything, class-name, Given)
+import checker/tokens (Token, Tree, Leaf, Group, tokens, flat, leaves, every, between-commas, is-word, any-word, is-symbol, named)
+
+export Known (..), Outcome (..), known, decided
+
+-- | What is known of a column before the file has its say.
+data Known =
+  { name: String
+  , holds: Result String Class
+  -- ^ or why that isn't known
+  , nullable: Bool
+  , origin: Option String
+  -- ^ the table's column that it is, if it's only that
+  }
+
+data Outcome = { name: String, holds: Class, nullable: Bool }
+
+-- | What matters of a statement as a whole.
+data Shape =
+  { from-tables: Bool
+  -- ^ whether its rows come straight from tables, and not from a view or a subquery
+  , merges: Bool
+  , pads: Bool
+  , mixes: Bool
+  }
+
+known: Schema -> List Tree -> Description -> List Known
+known schema statement described =
+  let
+    is-change = changes statement
+    -- What RETURNING gives is in the changed row, wherever its values came from
+    giving = if is-change then after-word "RETURNING" statement else statement
+    from = if is-change then [] else from-clause giving
+    words = flat giving
+    views = views-from (list/length-nat schema.tables) schema [] (views-named schema words)
+    parts = words : map (\view -> tokens view.sql) views
+    shape = Shape
+      { from-tables = is-change || not (list/any (any-word ["WITH"]) (leaves giving) || list/any (any-word ["SELECT", "VALUES"]) (flat from) || not (list/is-empty (views-named schema (flat from))))
+      , merges = merges (flat from)
+      , pads = pads (flat from) || is-lone-aggregate schema giving
+      , mixes = list/any (\part -> mixes part || merges part) parts
+      }
+    expressions = aligned (list/length-nat described.columns) (items is-change giving)
+  in map (\(column, expression) -> one-column schema shape column expression) (list/zip described.columns expressions)
+
+one-column: Schema -> Shape -> Origin -> Option (List Tree) -> Known
+one-column schema shape column expression = case column.source of
+  None ->
+    if option/maybe False (\one -> is-count one || is-exists one) expression then Known { name = column.name, holds = Ok Whole, nullable = False, origin = None }
+      else Known { name = column.name, holds = Err "it's computed", nullable = True, origin = None }
+  Some (table-name, name) -> case schema/table-named schema table-name of
+    None -> Known { name = column.name, holds = Err (table-name <> " isn't in the schema"), nullable = True, origin = None }
+    Some table ->
+      let
+        found = schema/column-named table name
+        -- Any other name that SQLite accepts is the row's number
+        class = option/maybe (Some Whole) (\one -> one.holds) found
+        required = option/maybe True (\one -> not one.nullable) found
+        is-plain = shape.from-tables && option/maybe False is-column expression
+      in Known
+        { name = column.name, origin = Some (string/concat-all [table.name, ".", name])
+        , nullable = not (is-plain && required && not shape.pads)
+        , holds = if (if is-plain then shape.merges else shape.mixes) then Err "its rows come from more than one place" else case class of
+            Some holds -> Ok holds
+            None -> Err (table.name <> (if table.shape == View then " is a view" else " isn't STRICT"))
+        }
+
+changes: List Tree -> Bool
+changes statement = list/any (any-word ["INSERT", "REPLACE", "UPDATE", "DELETE"]) (list/take 1 (leaves (after-with statement)))
+
+-- | A statement without the WITH before it.
+after-with: List Tree -> List Tree
+after-with statement = case statement of
+  Leaf one : rest | is-word "WITH" one -> from-verb rest
+  _ -> statement
+
+from-verb: List Tree -> List Tree
+from-verb level = case level of
+  Leaf one : rest -> if any-word ["SELECT", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE"] one then level else from-verb rest
+  _ : rest -> from-verb rest
+  [] -> []
+
+after-word: String -> List Tree -> List Tree
+after-word word level = case level of
+  Leaf one : rest -> if is-word word one then rest else after-word word rest
+  _ : rest -> after-word word rest
+  [] -> []
+
+-- | Whether rows can come from more than one place, of which SQLite names only one.
+mixes: List Token -> Bool
+mixes words = list/any (any-word ["UNION", "INTERSECT", "EXCEPT", "VALUES"]) words
+
+-- | Whether a column can be either table's, in a join that keeps the rows of both sides.
+merges: List Token -> Bool
+merges words = list/any (any-word ["RIGHT", "FULL"]) words && list/any (any-word ["NATURAL", "USING"]) words
+
+-- | Whether a join can make rows of NULL.
+pads: List Token -> Bool
+pads words = list/any (any-word ["LEFT", "RIGHT", "FULL", "OUTER"]) words
+
+-- | Whether there's an aggregate over all of the rows. Without any, it still gives one row,
+-- in which the other columns are NULL. One in a subquery can belong to the outer statement.
+is-lone-aggregate: Schema -> List Tree -> Bool
+is-lone-aggregate schema giving = not (is-grouped (leaves giving)) && list/any (\found -> found) (every (aggregates schema) giving)
+
+is-grouped: List Token -> Bool
+is-grouped words = case words of
+  one : rest -> (is-word "GROUP" one && list/any (is-word "BY") (list/take 1 rest)) || is-grouped rest
+  [] -> False
+
+aggregates: Schema -> List Tree -> List Bool
+aggregates schema level = case level of
+  Leaf one : Group inner : rest -> (is-aggregate schema one inner && not (is-over rest)) : aggregates schema rest
+  _ : rest -> aggregates schema rest
+  [] -> []
+
+-- | `max(a, b)` and `min(a, b)` only look at one row.
+is-aggregate: Schema -> Token -> List Tree -> Bool
+is-aggregate schema one inner = case named one of
+  Some name -> list/elem name schema.aggregates && not (list/elem name ["max", "min"] && list/any (is-symbol ",") (leaves inner))
+  None -> False
+
+-- | Whether a function is a window function, from what follows it.
+is-over: List Tree -> Bool
+is-over rest = case rest of
+  Leaf one : more -> is-word "OVER" one || (is-word "FILTER" one && (case more of
+    Group _ : Leaf two : _ -> is-word "OVER" two
+    _ -> False))
+  _ -> False
+
+-- | The views that a statement names, with those that they name in turn.
+views-from: Nat -> Schema -> List Table -> List Table -> List Table
+views-from left schema so-far fresh =
+  if left == 0 || list/is-empty fresh then so-far <> fresh else
+    let
+      together = so-far <> fresh
+      next = list/concat-map (\view -> views-named schema (tokens view.sql)) fresh
+      unseen = list/filter (\view -> not (list/any (\one -> one.name == view.name) together)) next
+    in views-from (left - 1) schema together unseen
+
+views-named: Schema -> List Token -> List Table
+views-named schema words = list/filter (\table -> table.shape == View && list/any (\one -> named one == Some (scan/string-downcase-ascii table.name)) words) schema.tables
+
+-- Expressions
+
+-- | What a statement gives, one expression for each part of its list. There's none if several
+-- lists give the rows.
+items: Bool -> List Tree -> List (List Tree)
+items is-change giving =
+  if is-change then between-commas giving
+    else if list/any (any-word ["UNION", "INTERSECT", "EXCEPT"]) (leaves giving) then []
+    else between-commas (up-to-clause None (case after-word "SELECT" giving of
+      Leaf one : rest | any-word ["DISTINCT", "ALL"] one -> rest
+      others -> others))
+
+up-to-clause: Option Token -> List Tree -> List Tree
+up-to-clause before level = case level of
+  Leaf one : rest -> if begins-clause before one then [] else Leaf one : up-to-clause (Some one) rest
+  inner : rest -> inner : up-to-clause None rest
+  [] -> []
+
+-- | What comes after the first FROM of a statement, up to the next clause.
+from-clause: List Tree -> List Tree
+from-clause level = from-clause-after None level
+
+from-clause-after: Option Token -> List Tree -> List Tree
+from-clause-after before level = case level of
+  Leaf one : rest -> if is-word "FROM" one && begins-clause before one then up-to-clause None rest else from-clause-after (Some one) rest
+  _ : rest -> from-clause-after None rest
+  [] -> []
+
+-- | `a IS DISTINCT FROM b` and `WITHIN GROUP (…)` are parts of an expression.
+begins-clause: Option Token -> Token -> Bool
+begins-clause before one =
+  any-word ["FROM", "WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT"] one && not (option/maybe False (any-word ["DISTINCT", "WITHIN"]) before)
+
+-- | An expression for each of so many columns. A `*` stands for several, and what can't be
+-- told apart gets nothing.
+aligned: Nat -> List (List Tree) -> List (Option (List Tree))
+aligned count expressions =
+  let
+    (front, others) = list/break is-star expressions
+    (backwards, middle) = list/break is-star (list/reverse others)
+    size = list/length-nat front + list/length-nat backwards
+    same = if list/all is-column middle then list/head middle else None
+    one = \each -> Some each
+  in if size <= count then map one front <> list/replicate (count - size) same <> map one (list/reverse backwards) else list/replicate count None
+
+is-star: List Tree -> Bool
+is-star expression = case list/last expression of
+  Some (Leaf one) -> is-symbol "*" one
+  _ -> False
+
+-- | Whether an expression only names a column, or is a `*`.
+is-column: List Tree -> Bool
+is-column expression = case expression of
+  Leaf one : Leaf stop : rest | is-symbol "." stop && option/is-some (named one) -> is-column rest
+  [Leaf one] | is-symbol "*" one -> True
+  Leaf one : rest | option/is-some (named one) -> is-end rest
+  _ -> False
+
+-- | `count(…)`, which is never NULL, and nothing more.
+is-count: List Tree -> Bool
+is-count expression = case expression of
+  Leaf one : Group _ : rest | named one == Some "count" -> is-end (case rest of
+    Leaf filter : Group _ : more | is-word "FILTER" filter -> after-over more
+    _ -> after-over rest)
+  _ -> False
+
+after-over: List Tree -> List Tree
+after-over rest = case rest of
+  Leaf one : _ : more | is-word "OVER" one -> more
+  _ -> rest
+
+is-exists: List Tree -> Bool
+is-exists expression = case expression of
+  Leaf one : rest ->
+    if is-word "NOT" one then is-exists rest else is-word "EXISTS" one && (case rest of
+      Group _ : more -> is-end more
+      _ -> False)
+  _ -> False
+
+-- | Whether only a name for the column is left.
+is-end: List Tree -> Bool
+is-end rest = case rest of
+  [] -> True
+  [Leaf name] -> option/is-some (named name)
+  [Leaf word, Leaf _] -> is-word "AS" word
+  _ -> False
+
+-- Deciding
+
+-- | What the columns hold, from what is known and what the file says, and what's wrong.
+decided: List Known -> List Given -> (List Outcome, List String)
+decided columns given =
+  let
+    outcomes = map (settled given) columns
+    strangers = list/filter-map (\one -> case one.name of
+      Some name -> case list/length (list/filter (\column -> is-same column.name name) columns) of
+        0 -> Some (string/concat-all ["there's no column \"", name, "\" for \"gives:\""])
+        _ -> None
+      None -> if list/length columns == 1 then None else Some "\"gives:\" has to name the column, unless there's only one") given
+  in (list/filter-map from-ok outcomes, strangers <> list/filter-map from-err outcomes)
+
+settled: List Given -> Known -> Result String Outcome
+settled given column =
+  case (list/filter (\one -> option/maybe True (is-same column.name) one.name) given, column.holds) of
+    ([], Ok holds) -> Ok (Outcome { name = column.name, holds, nullable = column.nullable })
+    ([], Err why) -> Err (string/concat-all ["column \"", column.name, "\" could hold anything, because ", why, ". Say what it does, as in \"-- gives: ", example column.name, "INTEGER\""])
+    ([one], Err _) -> Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })
+    ([one], Ok holds) ->
+      if holds == one.holds || holds == Anything || one.holds == Anything || (holds == Whole && one.holds == Fraction) then Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })
+        else Err (string/concat-all ["column \"", column.name, "\" can't be ", class-name one.holds, ": ", option/from "it" column.origin, " holds ", class-name holds])
+    _ -> Err (string/concat-all ["column \"", column.name, "\" is described twice"])
+
+-- | A column's name for an example, if SQLite didn't make it from an expression.
+example: String -> String
+example name = if list/length (tokens name) == 1 then name <> " " else ""
+
+is-same: String -> String -> Bool
+is-same one other = scan/string-downcase-ascii one == scan/string-downcase-ascii other
+
+from-ok: forall a. Result String a -> Option a
+from-ok one = case one of
+  Ok found -> Some found
+  Err _ -> None
+
+from-err: forall a. Result String a -> Option String
+from-err one = case one of
+  Ok _ -> None
+  Err why -> Some why

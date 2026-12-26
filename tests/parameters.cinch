@@ -1,0 +1,135 @@
+-- What the checker can tell about parameters.
+import algebra/semigroup
+import data/string as string
+import effect/test (Case, Check, assert-eq)
+
+import checker/parameters (Use, uses, settled)
+import checker/schema as schema
+import checker/schema (Schema)
+import checker/source (Given, Whole, Fraction, Words, Anything, RawWords, class-name)
+import checker/tokens (trees, tokens)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+import support/check (run-cases, in-memory)
+
+main: [IO] Int
+main = do
+  compared <- in-memory "compared" compared
+  names <- in-memory "names" names
+  stored <- in-memory "stored" stored
+  others <- in-memory "elsewhere" others
+  decided <- in-memory "deciding" decided
+  run-cases [compared, names, stored, others, decided]
+
+with-schema: Ref (Conn ReadWrite) -> [IO] Result Error Schema
+with-schema db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, height REAL, photo BLOB, extra ANY, initial TEXT AS (substr(name, 1, 1))) STRICT; CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INT NOT NULL REFERENCES person, name TEXT, age TEXT) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT); CREATE VIEW grown AS SELECT * FROM person WHERE age > 17; CREATE VIRTUAL TABLE words USING fts5 (name)"
+  schema/read db
+
+check: Schema -> String -> List String -> Check
+check known sql expected = assert-eq sql expected (map shown (uses known (trees (tokens sql))))
+
+shown: Use -> String
+shown one = string/concat-all [one.parameter, " ", class-name one.holds, if one.nullable then "?" else "", if one.stored then " stored" else "", " ", one.beside]
+
+compared: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+compared db = do
+  known <-? with-schema db
+  Ok (map (\(sql, expected) -> check known sql expected)
+    [ ("SELECT 1 FROM person WHERE id = :id", [":id INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE :id=id", [":id INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE age >= :low AND :high > age", [":low INTEGER person.age", ":high INTEGER person.age"])
+    , ("SELECT 1 FROM person WHERE height BETWEEN :low AND :high AND name <> :name", [":low REAL person.height", ":high REAL person.height", ":name TEXT person.name"])
+    , ("SELECT 1 FROM person WHERE height NOT BETWEEN :low AND :high", [":low REAL person.height", ":high REAL person.height"])
+    , ("SELECT 1 FROM person WHERE age IS :age OR age IS NOT :other", [":age INTEGER? person.age", ":other INTEGER? person.age"])
+    , ("SELECT 1 FROM person WHERE age IN (:a, 3, :b) AND name NOT IN (:c)", [":a INTEGER person.age", ":b INTEGER person.age", ":c TEXT person.name"])
+    , ("SELECT 1 FROM person WHERE name LIKE :like LIMIT :most OFFSET :from", [":like TEXT LIKE", ":most INTEGER LIMIT", ":from INTEGER OFFSET"])
+    , ("SELECT 1 FROM words WHERE words MATCH :words", [":words TEXT MATCH"])
+    , ("SELECT 1 FROM person WHERE (id = :id)", [":id INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE id = (:id)", [])
+    , ("SELECT 1 FROM person WHERE id + 1 = :next", [])
+    , ("SELECT 1 FROM person WHERE id = :before + 1", [])
+    , ("SELECT 1 FROM person WHERE -age = :age", [])
+    , ("SELECT 1 FROM person WHERE lower(name) = :name", [])
+    , ("SELECT 1 FROM person WHERE name = :a || :b", [])
+    , ("SELECT 1 FROM person WHERE name = :name COLLATE NOCASE", [":name TEXT person.name"])
+    , ("SELECT 1 FROM person WHERE extra = :extra", [":extra ANY person.extra"])
+    ])
+
+names: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+names db = do
+  known <-? with-schema db
+  Ok (map (\(sql, expected) -> check known sql expected)
+    [ ("SELECT 1 FROM person p JOIN pet AS q ON q.owner = p.id WHERE p.age = :age AND q.age = :other", [":age INTEGER person.age", ":other TEXT pet.age"])
+    , ("SELECT 1 FROM person, pet WHERE owner = :owner AND name = :name", [":owner INTEGER pet.owner", ":name TEXT person.name"])
+    , ("SELECT 1 FROM person, pet WHERE age = :age", [])
+    , ("SELECT 1 FROM person WHERE person.id = :a AND main.person.id = :b AND \"person\".\"ID\" = :c", [":a INTEGER person.id", ":b INTEGER person.id", ":c INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE rowid = :id AND person.oid = :other", [":id INTEGER person.rowid", ":other INTEGER person.oid"])
+    , ("SELECT 1 FROM loose WHERE id = :id AND name = :name", [":id INTEGER loose.id"])
+    , ("SELECT 1 FROM grown WHERE age = :age", [])
+    , ("SELECT 1 FROM words WHERE rowid = :id AND name = :name", [":id INTEGER words.rowid"])
+    , ("SELECT 1 FROM person, words WHERE name = :name", [])
+    , ("SELECT 1 FROM person, (SELECT 'x' AS age) WHERE age = :age", [])
+    , ("SELECT 1 FROM person, (SELECT 'x' age) WHERE age = :age", [])
+    , ("SELECT 1 FROM (SELECT name AS age FROM person) person WHERE person.age = :age", [])
+    , ("SELECT 1 FROM (SELECT name AS age FROM person) AS p WHERE p.age = :age", [])
+    , ("WITH person AS (SELECT 'x' AS id) SELECT 1 FROM person WHERE id = :id", [])
+    , ("SELECT name FROM person WHERE id = :id ORDER BY name", [":id INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE id IN (SELECT owner FROM pet WHERE pet.name = :name)", [":name TEXT pet.name"])
+    ])
+
+stored: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+stored db = do
+  known <-? with-schema db
+  Ok (map (\(sql, expected) -> check known sql expected)
+    [ ("INSERT INTO person (name, age, extra) VALUES (:name, :age, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":extra ANY? stored person.extra"])
+    , ("INSERT INTO pet VALUES (:id, :owner, 'x', :age), (NULL, :two, :name, upper(:c))", [":id INTEGER stored pet.id", ":owner INTEGER stored pet.owner", ":age TEXT? stored pet.age", ":two INTEGER stored pet.owner", ":name TEXT? stored pet.name"])
+    , ("INSERT INTO person VALUES (1, :name, :age, :height, :photo, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":height REAL? stored person.height", ":photo BLOB? stored person.photo", ":extra ANY? stored person.extra"])
+    , ("REPLACE INTO loose (id, name) VALUES (:id, :name)", [":id INTEGER stored loose.id"])
+    , ("INSERT INTO person (name) VALUES (:name) ON CONFLICT (id) DO UPDATE SET age = :age, name = excluded.name WHERE person.age > :old AND excluded.age < :new"
+      , [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":old INTEGER person.age", ":new INTEGER person.age"])
+    , ("INSERT INTO person (name) SELECT name FROM pet WHERE owner = :owner", [":owner INTEGER pet.owner"])
+    , ("UPDATE person SET name = :name, age = :age WHERE id = :id AND age = :old", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":id INTEGER person.id", ":old INTEGER person.age"])
+    , ("UPDATE OR IGNORE person SET age = age + :more WHERE id = :id", [":id INTEGER person.id"])
+    , ("UPDATE pet SET name = p.name FROM person p WHERE p.id = owner AND p.age = :age", [":age INTEGER person.age"])
+    , ("UPDATE person SET age = CASE WHEN age = :a THEN :b ELSE 0 END", [":a INTEGER person.age"])
+    , ("UPDATE person SET (name, age) = (:name, :age)", [])
+    , ("DELETE FROM person WHERE name = :name RETURNING id", [":name TEXT person.name"])
+    ])
+
+others: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+others db = do
+  known <-? with-schema db
+  Ok (map (\(sql, expected) -> check known sql expected)
+    [ ("SELECT :x", [])
+    , ("SELECT coalesce(:x, age) FROM person", [])
+    , ("SELECT age = :x FROM person", [":x INTEGER person.age"])
+    , ("SELECT 1 FROM person WHERE id = :id AND :id <> 3", [":id INTEGER person.id"])
+    , ("SELECT 1 FROM person WHERE age = :x AND name = :x", [":x INTEGER person.age", ":x TEXT person.name"])
+    , ("SELECT 1 FROM person ORDER BY age = :x DESC, name", [":x INTEGER person.age"])
+    , ("SELECT CASE age WHEN :x THEN 1 END FROM person", [])
+    ])
+
+decided: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+decided db = do
+  known <-? with-schema db
+  let
+    decide = \sql given -> case settled ":x" (uses known (trees (tokens sql))) given of
+      Ok (holds, nullable) -> string/concat (class-name holds) (if nullable then "?" else "")
+      Err why -> why
+    said = \holds nullable -> Some (Given { name = Some "x", holds, nullable })
+    by-age = "SELECT 1 FROM person WHERE age = :x"
+    store-name = "UPDATE person SET name = :x"
+    store-age = "UPDATE person SET age = :x"
+  Ok [ assert-eq "nothing to go by" ":x could hold anything here. Say what it does, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
+     , assert-eq "nothing to go by, but said" "TEXT?" (decide "SELECT :x" (said Words True))
+     , assert-eq "two kinds" ":x is used with person.age, which holds INTEGER, and with person.name, which holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" None)
+     , assert-eq "two kinds, but said" ":x can't be INTEGER: person.name holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Whole False))
+     , assert-eq "two kinds, for anything" "ANY" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Anything False))
+     , assert-eq "can be NULL" "INTEGER?" (decide store-age None)
+     , assert-eq "can't be NULL everywhere" "INTEGER" (decide "UPDATE person SET age = :x WHERE id = :x" None)
+     , assert-eq "NULL where it's compared" "INTEGER?" (decide by-age (said Whole True))
+     , assert-eq "NULL where it can't be stored" ":x can't be NULL: person.name never is" (decide store-name (said Words True))
+     , assert-eq "bytes as text" "UTF8" (decide store-name (said RawWords False))
+     , assert-eq "a fraction to compare with" "REAL" (decide by-age (said Fraction False))
+     , assert-eq "a fraction to store" ":x can't be REAL: person.age holds INTEGER" (decide store-age (said Fraction False)) ]

@@ -1,0 +1,338 @@
+-- What the parameters of a statement hold.
+--
+-- SQLite doesn't say. A parameter that is compared with a column, or stored in one, has the
+-- type of that column. This only looks at a parameter that stands beside a column by itself,
+-- and at names that can't mean two things. For any other, the file has to say it.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/schema as schema
+import checker/schema (Schema, Table, Column)
+import checker/source (Class, Whole, Fraction, Words, Anything, RawWords, class-name, Given)
+import checker/tokens (Token, Tree, Leaf, Group, Parameter, Symbol, flat, leaves, every, after, between-commas, and-then, is-word, any-word, is-symbol, named)
+
+export Use (..), uses, settled, bare
+
+-- | A place where a parameter meets a column, or something else of a known type.
+data Use =
+  { parameter: String
+  , holds: Class
+  , nullable: Bool
+  , stored: Bool
+  -- ^ whether it's stored there, and not only compared
+  , takes-null: Bool
+  , beside: String
+  }
+
+-- | What the names in a statement can mean.
+data Scope =
+  { schema: Schema
+  , tables: List Table
+  , aliases: List (String, Table)
+  , subqueries: List String
+  -- ^ names of things in brackets
+  , made-up: List String
+  -- ^ those and the names that it gives to its results
+  , target: Option Table
+  -- ^ the table that it changes
+  }
+
+uses: Schema -> List Tree -> List Use
+uses schema statement =
+  -- The names of a WITH could hide a table's
+  if list/any (is-word "WITH") (flat statement) then [] else
+    let
+      scope = Scope
+        { schema, target = target-of schema statement
+        , tables = list/filter-map (table-of schema) (flat statement)
+        , aliases = every (aliases-in schema) statement
+        , subqueries = every after-brackets statement
+        , made-up = every names-given statement
+        }
+    in option/maybe [] (\table -> inserted table statement) scope.target <> every (compared scope) statement
+
+table-of: Schema -> Token -> Option Table
+table-of schema one = case named one of
+  Some name -> schema/table-named schema name
+  None -> None
+
+target-of: Schema -> List Tree -> Option Table
+target-of schema statement =
+  let changed word = list/find-map (table-of schema) (after word (leaves statement))
+  in case list/head (leaves statement) of
+    Some first | is-word "INSERT" first || is-word "REPLACE" first -> changed "INTO"
+    Some first | is-word "UPDATE" first -> changed "UPDATE"
+    Some first | is-word "DELETE" first -> changed "FROM"
+    _ -> None
+
+-- | Other names for tables, as in `person p` and `person AS p`.
+aliases-in: Schema -> List Tree -> List (String, Table)
+aliases-in schema level = case level of
+  Leaf one : rest ->
+    let found = case (table-of schema one, alias rest) of
+          (Some table, Some name) -> [(name, table)]
+          _ -> []
+    in found <> aliases-in schema rest
+  Group _ : rest -> aliases-in schema rest
+  [] -> []
+
+alias: List Tree -> Option String
+alias level = case level of
+  Leaf word : Leaf name : _ | is-word "AS" word -> named name
+  Leaf name : _ -> named name
+  _ -> None
+
+after-brackets: List Tree -> List String
+after-brackets level = case level of
+  Group _ : rest -> option/to-list (alias rest) <> after-brackets rest
+  _ : rest -> after-brackets rest
+  [] -> []
+
+-- | Names that a statement makes up, as in `a + b AS c` and `(SELECT …) c`. A name that
+-- follows anything but a sign or one of these keywords is such a name.
+names-given: List Tree -> List String
+names-given level = case level of
+  Leaf one : rest ->
+    if one.kind == Symbol || any-word before-names one then names-given rest else option/to-list (alias rest) <> names-given rest
+  Group _ : rest -> option/to-list (alias rest) <> names-given rest
+  [] -> []
+
+before-names: List String
+before-names =
+  [ "SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "USING", "HAVING", "BY", "RETURNING", "LIMIT", "OFFSET"
+  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "ESCAPE", "COLLATE", "CASE", "WHEN", "THEN", "ELSE" ]
+
+-- Columns
+
+-- | What a column holds, and its whole name, if all of the tables that it could belong to
+-- agree.
+resolved: Scope -> Option String -> String -> Option (Class, String)
+resolved scope qualifier name =
+  let
+    could-be = case qualifier of
+      Some "excluded" -> option/to-list scope.target
+      Some known ->
+        if list/elem known scope.subqueries then []
+          else option/to-list (schema/table-named scope.schema known) <> list/filter-map (\(other, table) -> if other == known then Some table else None) scope.aliases
+      None -> if list/elem name scope.made-up then [] else list/filter (has-column name) scope.tables
+    classes = map (class-in name) could-be
+  in case (could-be, classes) of
+    (table : _, Some first : others) | list/all (\one -> one == Some first) others -> Some (first, string/concat-all [table.name, ".", name])
+    _ -> None
+
+class-in: String -> Table -> Option Class
+class-in name table = case schema/column-named table name of
+  Some column -> column.holds
+  None -> if table.rowid && is-row-number name then Some Whole else None
+
+has-column: String -> Table -> Bool
+has-column name table = option/is-some (schema/column-named table name) || (table.rowid && is-row-number name)
+
+is-row-number: String -> Bool
+is-row-number name = list/elem name ["rowid", "_rowid_", "oid"]
+
+-- | A name such as `id`, `p.id` or `main.person.id` at the start of some trees, with what
+-- follows it.
+column-first: List Tree -> Option ((Option String, String), List Tree)
+column-first level = case names-first level of
+  ([name], rest) -> Some ((None, name), rest)
+  ([table, name], rest) -> Some ((Some table, name), rest)
+  ([_, table, name], rest) -> Some ((Some table, name), rest)
+  _ -> None
+
+-- | The same at the end of some trees that are backwards.
+column-last: List Tree -> Option ((Option String, String), List Tree)
+column-last level = case names-first level of
+  ([name], rest) -> Some ((None, name), rest)
+  ([name, table], rest) -> Some ((Some table, name), rest)
+  ([name, table, _], rest) -> Some ((Some table, name), rest)
+  _ -> None
+
+-- | Names with full stops between them.
+names-first: List Tree -> (List String, List Tree)
+names-first level = case level of
+  Leaf one : rest -> case named one of
+    None -> ([], level)
+    Some name -> case rest of
+      Leaf stop : more | is-symbol "." stop ->
+        let (others, left) = names-first more
+        in (name : others, left)
+      _ -> ([name], rest)
+  _ -> ([], level)
+
+-- Comparing
+
+compared: Scope -> List Tree -> List Use
+compared scope level = along scope [] level
+
+-- | Go along some trees. Those before the present one are backwards.
+along: Scope -> List Tree -> List Tree -> List Use
+along scope before level = case level of
+  [] -> []
+  Leaf one : rest ->
+    if one.kind == Parameter then option/to-list (met scope one.text before rest) <> along scope (Leaf one : before) rest
+      else along scope (Leaf one : before) rest
+  Group inner : rest -> in-list scope before inner <> along scope (Group inner : before) rest
+
+-- | What a parameter meets, from what's before and after it.
+met: Scope -> String -> List Tree -> List Tree -> Option Use
+met scope parameter before rest =
+  if not (ends rest) then backwards scope parameter before rest else case before of
+    Leaf one : further ->
+      if any-symbol comparisons one then column scope parameter False (column-last further)
+        else if is-word "IS" one then column scope parameter True (column-last further)
+        else if is-word "NOT" one && starts-with "IS" further then column scope parameter True (column-last (list/drop 1 further))
+        else if is-word "LIMIT" one || is-word "OFFSET" one then Some (Use { parameter, holds = Whole, nullable = False, stored = False, takes-null = True, beside = scan/string-upcase-ascii one.text })
+        else if any-word ["LIKE", "GLOB", "MATCH", "REGEXP"] one then Some (Use { parameter, holds = Words, nullable = False, stored = False, takes-null = True, beside = scan/string-upcase-ascii one.text })
+        else if is-word "BETWEEN" one then between scope parameter further
+        else if is-word "AND" one then case further of
+          Leaf _ : Leaf two : first | is-word "BETWEEN" two -> between scope parameter first
+          _ -> None
+        else backwards scope parameter before rest
+    _ -> backwards scope parameter before rest
+
+-- | `column BETWEEN`, with or without a NOT, backwards.
+between: Scope -> String -> List Tree -> Option Use
+between scope parameter before =
+  column scope parameter False (column-last (if starts-with "NOT" before then list/drop 1 before else before))
+
+-- | A parameter with a column after it, as in `:id = person.id`.
+backwards: Scope -> String -> List Tree -> List Tree -> Option Use
+backwards scope parameter before rest = case rest of
+  Leaf one : further | begins before && any-symbol comparisons one -> case column-first further of
+    Some (found, after-it) | ends after-it -> column scope parameter False (Some (found, before))
+    _ -> None
+  _ -> None
+
+-- | A column with what's before it. It has to be all of what the parameter is compared with.
+column: Scope -> String -> Bool -> Option ((Option String, String), List Tree) -> Option Use
+column scope parameter nullable found = case found of
+  Some ((qualifier, name), before) ->
+    if not (begins before) then None
+      else if option/is-none qualifier && in-set before then and-then (stored-in parameter) (and-then (\table -> named-in table name) scope.target)
+      else case resolved scope qualifier name of
+        Some (holds, beside) -> Some (Use { parameter, holds, nullable, stored = False, takes-null = True, beside })
+        None -> None
+  None -> None
+
+named-in: Table -> String -> Option (Table, Column)
+named-in table name = map (\found -> (table, found)) (schema/column-named table name)
+
+stored-in: String -> (Table, Column) -> Option Use
+stored-in parameter (table, found) = case found.holds of
+  Some holds -> Some (Use
+    { parameter, holds, nullable = found.nullable, stored = True
+    -- SQLite puts another value there: the next number, or for an OR REPLACE the default
+    , takes-null = found.nullable || found.numbers-rows || option/is-some found.default
+    , beside = string/concat-all [table.name, ".", found.name] })
+  None -> None
+
+-- | Whether the clause that these trees end in is a SET, where `=` stores a value.
+in-set: List Tree -> Bool
+in-set before = case before of
+  Leaf one : rest ->
+    if is-word "SET" one then True
+      else if any-word ["WHERE", "FROM", "SELECT", "BY", "VALUES", "RETURNING", "HAVING", "ON", "WHEN", "THEN", "ELSE", "AND", "OR", "NOT"] one then False
+      else in-set rest
+  Group _ : rest -> in-set rest
+  [] -> False
+
+-- | `column IN (:a, :b)`
+in-list: Scope -> List Tree -> List Tree -> List Use
+in-list scope before inner = case before of
+  Leaf one : further | is-word "IN" one ->
+    let
+      found = column-last (if starts-with "NOT" further then list/drop 1 further else further)
+      single each = case each of
+        [Leaf token] | token.kind == Parameter -> column scope token.text False found
+        _ -> None
+    in list/filter-map single (between-commas inner)
+  _ -> []
+
+comparisons: List String
+comparisons = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
+
+any-symbol: List String -> Token -> Bool
+any-symbol texts one = list/any (\text -> is-symbol text one) texts
+
+starts-with: String -> List Tree -> Bool
+starts-with word level = case level of
+  Leaf one : _ -> is-word word one
+  _ -> False
+
+-- | Whether nothing before a comparison belongs to its first part. The trees are backwards.
+begins: List Tree -> Bool
+begins before = case before of
+  [] -> True
+  Leaf one : _ -> is-symbol "," one || any-word ["WHERE", "AND", "OR", "NOT", "ON", "HAVING", "CASE", "WHEN", "THEN", "ELSE", "SET", "SELECT", "DISTINCT", "BY", "RETURNING"] one
+  Group _ : _ -> False
+
+-- | Whether nothing after a comparison belongs to its second part.
+ends: List Tree -> Bool
+ends rest = case rest of
+  [] -> True
+  Leaf one : _ -> is-symbol "," one || any-word
+    [ "AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
+    , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE" ] one
+  Group _ : _ -> False
+
+-- Storing
+
+-- | The parameters that an INSERT stores in columns.
+inserted: Table -> List Tree -> List Use
+inserted table statement = case statement of
+  Leaf one : rest | is-word "VALUES" one -> list/concat-map (stored-row (list/filter-map (settable table) table.columns)) (rows rest)
+  Group names : Leaf one : rest | is-word "VALUES" one ->
+    list/concat-map (stored-row (map (\each -> case each of
+      [Leaf token] -> and-then (\name -> named-in table name) (named token)
+      _ -> None) (between-commas names))) (rows rest)
+  Leaf one : _ | is-word "SELECT" one -> []
+  _ : rest -> inserted table rest
+  [] -> []
+
+settable: Table -> Column -> Option (Option (Table, Column))
+settable table found = if found.generated || found.hidden then None else Some (Some (table, found))
+
+rows: List Tree -> List (List Tree)
+rows level = case level of
+  Group row : rest -> row : rows rest
+  Leaf one : rest | is-symbol "," one -> rows rest
+  _ -> []
+
+stored-row: List (Option (Table, Column)) -> List Tree -> List Use
+stored-row columns row = list/filter-map (\(place, value) -> case value of
+  [Leaf token] | token.kind == Parameter -> and-then (stored-in token.text) place
+  _ -> None) (list/zip columns (between-commas row))
+
+-- Deciding
+
+-- | What a parameter holds and whether it can be NULL, from the places where it's used and
+-- what the file says of it.
+settled: String -> List Use -> Option Given -> Result String (Class, Bool)
+settled name places given = case (given, places) of
+  (Some said, _) -> case list/find-map (against name said) places of
+    Some why -> Err why
+    None -> Ok (said.holds, said.nullable)
+  (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it does, as in \"-- takes: ", bare name, " INTEGER\""])
+  (None, first : rest) -> case list/find (\one -> one.holds /= first.holds) rest of
+    Some other -> Err (string/concat-all [name, " is used with ", first.beside, ", which holds ", class-name first.holds, ", and with ", other.beside, ", which holds ", class-name other.holds])
+    None -> Ok (first.holds, list/all (\one -> one.nullable) places)
+
+-- | Why what the file says of a parameter doesn't fit a place where it's used.
+against: String -> Given -> Use -> Option String
+against name said place =
+  if not (suits said.holds place) then Some (string/concat-all [name, " can't be ", class-name said.holds, ": ", place.beside, " holds ", class-name place.holds])
+    else if said.nullable && not place.takes-null then Some (string/concat-all [name, " can't be NULL: ", place.beside, " never is"])
+    else None
+
+suits: Class -> Use -> Bool
+suits said place =
+  said == place.holds || said == Anything || place.holds == Anything || (said == RawWords && place.holds == Words)
+    || (said == Whole && place.holds == Fraction) || (said == Fraction && place.holds == Whole && not place.stored)
+
+-- | A parameter's name without its sign.
+bare: String -> String
+bare name = string/slice name 1 (string/length name)
