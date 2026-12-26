@@ -1,0 +1,13 @@
+-- A checked statement takes the type that its parameter is compared with.
+-- refuse: type mismatch: expected String, got I64
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+
+snapshot checked = "checked.json"
+
+words: Ref (Conn ReadWrite) -> [IO] Result Error (Option String)
+words db = sqlite/query-opt db words-of "1"
+
+main: [IO] Int
+main = 0

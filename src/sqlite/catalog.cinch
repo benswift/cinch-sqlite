@@ -1,0 +1,62 @@
+-- What the compiler knows of a schema and its statements.
+--
+-- `cinch-sqlite` writes these facts to a JSON file, and `snapshot name = "file.json"` reads
+-- them. `sqlite/reflect` makes declarations from them. A program can have rules of its own
+-- that read them too.
+import data/reflect (ModulePath)
+
+export SqliteSnapshotFact (..), SqliteTableFact (..), SqliteColumnFact (..)
+export SqliteIndexFact (..), SqliteIndexColumnFact (..), SqliteForeignKeyFact (..)
+export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
+
+-- | One for each snapshot, with the SQL of the whole schema. The format changes when a new
+-- version of the library can't read what an older `cinch-sqlite` wrote.
+#[key(snapshot_module)]
+meta table SqliteSnapshotFact = { snapshot_module: ModulePath, format: Int, sqlite_version: String, schema_sql: String }
+
+-- | `kind` is `table`, `view` or `virtual`. `types_name` is what the names of its types begin
+-- with, and empty if the program didn't ask for them.
+#[key(snapshot_module, table_name)]
+meta table SqliteTableFact =
+  { snapshot_module: ModulePath, table_name: String, kind: String, is_strict: Bool, has_rowid: Bool, types_name: String, value_name: String, sql: String }
+
+-- | `holds` is the type of the values that aren't NULL, and empty if SQLite doesn't enforce
+-- one. `key_position` counts from 1 in the primary key, and is 0 outside it. A column with
+-- `numbers_rows` is another name for the rowid.
+#[key(snapshot_module, table_name, ordinal)]
+meta table SqliteColumnFact =
+  { snapshot_module: ModulePath, table_name: String, ordinal: Int, column_name: String, field_name: String, declared_type: String, holds: String
+  , is_nullable: Bool, key_position: Int, numbers_rows: Bool, has_default: Bool, default_sql: String, is_generated: Bool, is_hidden: Bool }
+
+-- | `origin` is `primary key`, `unique` or `index`. Only the last has SQL of its own.
+#[key(snapshot_module, index_name)]
+meta table SqliteIndexFact =
+  { snapshot_module: ModulePath, index_name: String, table_name: String, is_unique: Bool, is_partial: Bool, origin: String, sql: String }
+
+-- | An expression has an empty name.
+#[key(snapshot_module, index_name, ordinal)]
+meta table SqliteIndexColumnFact =
+  { snapshot_module: ModulePath, index_name: String, ordinal: Int, column_name: String, is_descending: Bool, collation: String }
+
+-- | One for each column of a foreign key. `parent_column` is empty if the key doesn't name it,
+-- and then it's the primary key of the other table.
+#[key(snapshot_module, table_name, key_number, ordinal)]
+meta table SqliteForeignKeyFact =
+  { snapshot_module: ModulePath, table_name: String, key_number: Int, ordinal: Int, column_name: String, parent_table: String, parent_column: String
+  , on_update: String, on_delete: String }
+
+-- | `params_type` and `row_type` are the records of what it takes and gives, and empty if
+-- there are none. `makes_row` is false if a table or an earlier statement has the same row.
+#[key(snapshot_module, statement_name)]
+meta table SqliteStatementFact =
+  { snapshot_module: ModulePath, statement_name: String, reads_only: Bool, params_type: String, row_type: String, makes_row: Bool, sql: String }
+
+-- | `sql_name` has the sign before the name, as in `:id`.
+#[key(snapshot_module, statement_name, ordinal)]
+meta table SqliteParameterFact =
+  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, is_nullable: Bool }
+
+-- | `sql_name` is empty if the column is an expression without a name.
+#[key(snapshot_module, statement_name, ordinal)]
+meta table SqliteResultFact =
+  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, is_nullable: Bool }

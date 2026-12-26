@@ -1,0 +1,89 @@
+-- Rows of a table, by its primary key.
+--
+-- The compiler makes a `Table` for each STRICT table that a file of statements asks for with
+-- `-- table:`. This is for the plain work on one row. For anything else, write a statement.
+import data/list as list
+import data/option as option
+import data/string as string
+
+import sqlite/conn (Conn, ReadWrite, changes)
+import sqlite/error (Error)
+import sqlite/row (Row)
+import sqlite/statement (Statement, Positional, exec, query-opt, query-unique)
+import sqlite/value (Value)
+
+export Setting (..), Table (..), NoKey, insert, find, update, delete, put, put-set
+
+-- | A column that is given a value, or left to its default or as it is.
+data Setting a
+  | Unset
+  | Set a
+
+-- | The key of a table without one. There is no such value, so nothing can be looked up.
+data NoKey
+
+-- | A table whose rows are `row`. A new one is made from a `new`, and changed with a
+-- `change`.
+data Table row new change key =
+  { name: String
+  -- ^ in quotes, like the other names here
+  , columns: String
+  -- ^ with commas between them
+  , matches: String
+  -- ^ the condition that a row has a key
+  , names: List String
+  -- ^ those of the columns, as SQLite gives them back
+  , from-key: key -> List Value
+  , from-new: new -> List (String, Value)
+  , from-change: change -> List (String, Value)
+  , decode: forall (s: Region). Ref s Row -> [IO] Result Error row
+  }
+
+-- | Add a row, and give it back with the values that SQLite chose. What an AFTER trigger
+-- changes isn't in it.
+insert: forall row new change key. Ref (Conn ReadWrite) -> Table row new change key -> new -> [IO] Result Error row
+insert conn table given =
+  let
+    set = table.from-new given
+    values = if list/is-empty set then " DEFAULT VALUES" else string/concat-all
+      [" (", string/join (list/map (\(name, _) -> name) set) ", ", ") VALUES (", string/join (list/map (\_ -> "?") set) ", ", ")"]
+    sql = string/concat-all ["INSERT INTO ", table.name, values, " RETURNING ", table.columns]
+  in query-unique conn (Statement { sql, columns = table.names, encode = \_ -> Positional (list/map (\(_, value) -> value) set), decode = table.decode }) ()
+
+-- | The row with a key, if there is one.
+find: forall access row new change key. Ref (Conn access) -> Table row new change key -> key -> [IO] Result Error (Option row)
+find conn table key =
+  let sql = string/concat-all ["SELECT ", table.columns, " FROM ", table.name, " WHERE ", table.matches]
+  in query-opt conn (Statement { sql, columns = table.names, encode = \_ -> Positional (table.from-key key), decode = table.decode }) ()
+
+-- | Change the columns that are set in the row with a key, and say whether there is one.
+update: forall row new change key. Ref (Conn ReadWrite) -> Table row new change key -> key -> change -> [IO] Result Error Bool
+update conn table key change = case table.from-change change of
+  [] -> do
+    found <-? find conn table key
+    Ok (option/is-some found)
+  set -> do
+    let
+      sql = string/concat-all ["UPDATE ", table.name, " SET ", string/join (list/map (\(name, _) -> string/concat name " = ?") set) ", ", " WHERE ", table.matches]
+      values = list/append (list/map (\(_, value) -> value) set) (table.from-key key)
+    changing conn sql values
+
+-- | Delete the row with a key, and say whether there was one.
+delete: forall row new change key. Ref (Conn ReadWrite) -> Table row new change key -> key -> [IO] Result Error Bool
+delete conn table key = changing conn (string/concat-all ["DELETE FROM ", table.name, " WHERE ", table.matches]) (table.from-key key)
+
+changing: Ref (Conn ReadWrite) -> String -> List Value -> [IO] Result Error Bool
+changing conn sql values = do
+  _ <-? exec conn (Statement { sql, columns = [], encode = \_ -> Positional values, decode = \_ -> Ok () }) ()
+  count <- changes conn
+  Ok (count > 0)
+
+-- For the declarations that the compiler makes
+
+put: String -> Value -> List (String, Value)
+put name value = [(name, value)]
+
+put-set: forall a. String -> (a -> Value) -> Setting a -> List (String, Value)
+put-set name as-value setting = case setting of
+  Set one -> [(name, as-value one)]
+  Unset -> []

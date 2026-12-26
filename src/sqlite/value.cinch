@@ -5,7 +5,7 @@ import data/option as option
 import data/string as string
 import text/show (Show, show)
 
-export Value (..), class-name
+export Value (..), or-null, class-name
 
 -- | A value in one of SQLite's five storage classes.
 data Value
@@ -37,6 +37,12 @@ instance Show Value
     Text words -> show words
     Blob raw -> string/concat-all ["a blob of ", show (bytes/len raw), " bytes"]
     Utf8 raw -> string/concat-all ["a text of ", show (bytes/len raw), " bytes"]
+
+-- | A value that can be missing, as in `or-null Text person.nick`.
+or-null: forall a. (a -> Value) -> Option a -> Value
+or-null as-value one = case one of
+  Some known -> as-value known
+  None -> Null
 
 -- | The name of a storage class, from the number that SQLite gives it.
 class-name: I32 -> String

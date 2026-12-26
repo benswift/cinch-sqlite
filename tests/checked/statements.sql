@@ -1,0 +1,69 @@
+-- table: thing, person, friendship
+-- table: note, language
+
+-- name: add-thing
+INSERT INTO thing (whole, fraction, words, raw, anything, maybe_whole, maybe_fraction, maybe_words, maybe_raw, maybe_anything)
+VALUES (:whole, :fraction, :words, :raw, :anything, :maybe_whole, :maybe_fraction, :maybe_words, :maybe_raw, :maybe_anything)
+RETURNING id;
+
+-- The table's own record, because it gives the same columns.
+-- name: things
+-- row: thing
+SELECT * FROM thing ORDER BY id;
+
+-- name: add-words
+-- takes: words UTF8
+INSERT INTO thing (whole, fraction, words, raw, anything) VALUES (0, 0, :words, x'', 0);
+
+-- name: words-of
+SELECT words FROM thing WHERE id = ?;
+
+-- name: maybe-words-of
+SELECT maybe_words FROM thing WHERE id = :id;
+
+-- name: having-anything
+SELECT count(*) FROM thing WHERE anything = :anything;
+
+-- One parameter, wherever it's used
+-- name: called
+-- row: called
+SELECT id, name FROM person WHERE name = :name OR nick = :name ORDER BY id;
+
+-- name: youngest
+-- row: called
+SELECT id, name FROM person ORDER BY born DESC, id LIMIT :most;
+
+-- name: with-nick
+SELECT id FROM person WHERE nick IS :nick ORDER BY id;
+
+-- name: has-friends
+SELECT EXISTS (SELECT 1 FROM friendship WHERE person = :person);
+
+-- name: friend-names
+-- gives: names TEXT?
+SELECT person.name, (SELECT group_concat(other.name, ', ' ORDER BY other.name) FROM friendship JOIN person AS other ON other.id = friend WHERE friendship.person = person.id) AS names
+FROM person ORDER BY person.id;
+
+-- name: rename
+UPDATE person SET name = :name, nick = :nick WHERE id = :id;
+
+-- name: forget-everybody
+DELETE FROM person;
+
+-- name: loosely
+-- takes: what ANY
+-- gives: what ANY
+INSERT INTO loose (what) VALUES (:what) RETURNING id, what;
+
+-- name: average-age
+-- takes: now INTEGER
+-- gives: REAL?
+SELECT avg(:now - born) FROM person;
+
+-- name: add-page
+-- takes: title TEXT, body TEXT
+INSERT INTO page (title, body) VALUES (:title, :body);
+
+-- name: pages-about
+-- gives: title TEXT, found TEXT
+SELECT rowid, title, snippet(page, 1, '[', ']', '…', 5) AS found FROM page WHERE page MATCH :words ORDER BY rank;

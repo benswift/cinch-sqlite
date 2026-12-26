@@ -1,0 +1,16 @@
+-- A column that can be NULL is an Option.
+-- refuse: type mismatch: expected Option String, got String
+import data/string as string
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+
+snapshot checked = "checked.json"
+
+words: Ref (Conn ReadWrite) -> [IO] Result Error String
+words db = do
+  found <-? sqlite/query-one db maybe-words-of 1
+  Ok (string/concat found "!")
+
+main: [IO] Int
+main = 0

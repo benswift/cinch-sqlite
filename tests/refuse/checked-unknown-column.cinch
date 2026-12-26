@@ -1,0 +1,15 @@
+-- A row has the columns of its statement and no others.
+-- refuse: unknown record field age on CalledRow
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+
+snapshot checked = "checked.json"
+
+age: Ref (Conn ReadWrite) -> [IO] Result Error I64
+age db = do
+  found <-? sqlite/query-one db called "Ada"
+  Ok found.age
+
+main: [IO] Int
+main = 0

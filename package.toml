@@ -12,7 +12,10 @@ modules = [
   { name = "sqlite/script", path = "src/sqlite/script.cinch" },
   { name = "sqlite/conn", path = "src/sqlite/conn.cinch" },
   { name = "sqlite/statement", path = "src/sqlite/statement.cinch" },
+  { name = "sqlite/table", path = "src/sqlite/table.cinch" },
   { name = "sqlite/transaction", path = "src/sqlite/transaction.cinch" },
   { name = "sqlite/backup", path = "src/sqlite/backup.cinch" },
+  { name = "sqlite/catalog", path = "src/sqlite/catalog.cinch" },
+  { name = "sqlite/reflect", path = "src/sqlite/reflect.cinch" },
   { name = "sqlite", path = "src/sqlite.cinch", facade = true },
 ]

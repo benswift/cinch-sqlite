@@ -1,0 +1,13 @@
+-- SQLite computes a generated column, so a new row can't set it.
+-- refuse: unknown record field initial
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Unset)
+
+snapshot checked = "checked.json"
+
+add: Ref (Conn ReadWrite) -> [IO] Result Error PersonRow
+add db = sqlite/insert db person-table (PersonNew { id = Unset, name = "Ada", nick = None, born = Unset, where-col = Unset, line2 = None, an-odd-name = None, initial = "B" })
+
+main: [IO] Int
+main = 0

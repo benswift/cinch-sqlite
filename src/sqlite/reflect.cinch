@@ -1,0 +1,340 @@
+-- Types and functions from a snapshot of a schema and its statements.
+--
+-- A module gets them with two lines:
+--
+--   import sqlite/reflect
+--   snapshot people = "people.json"
+--
+-- `cinch-sqlite` writes the file, and has worked out all names and types by then. A
+-- statement `person-by-id` becomes a function's worth of `Statement`, with the records
+-- `PersonByIdParams` and `PersonByIdRow` if it takes or gives several values. A table that
+-- the file asks for has `PersonRow`, `PersonNew`, `PersonChange`, for a key of several
+-- columns `PersonKey`, and the values `person-table` and `person-unchanged`. `schema` is the
+-- SQL that makes the database.
+--
+-- A package that uses these rules from another package grants them in its manifest:
+--
+--   [[meta_plugins]]
+--   module = "sqlite/reflect"
+--   allow = ["decls", "diagnostics"]
+import algebra/semigroup ((<>))
+import data/bool
+import data/int
+import data/list
+import data/list as list
+import data/machine
+import data/option hiding (map, to-list)
+import data/reflect (ModulePath)
+import data/reflect as reflect
+import data/string hiding (concat, from-i64, length, sb-is-empty)
+import meta/ast as ast
+import meta/compiler (decl, diag)
+import relation/eq ((/=), (==))
+import relation/ord ((>), (>=))
+
+import sqlite/catalog (SqliteSnapshotFact, SqliteTableFact, SqliteColumnFact, SqliteStatementFact, SqliteParameterFact, SqliteResultFact)
+import sqlite/conn (ReadWrite)
+import sqlite/error (Error)
+import sqlite/row as row
+import sqlite/row (Row)
+import sqlite/statement (Statement, Values, Positional)
+import sqlite/table (Table, Setting, Unset, Set, NoKey, put, put-set)
+import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8, or-null)
+
+-- Types
+
+meta plain-type: String -> reflect/TypeExpr
+meta plain-type holds = case holds of
+  "INTEGER" -> quote-type { I64 }
+  "REAL" -> quote-type { F64 }
+  "TEXT" -> quote-type { String }
+  "BLOB" -> quote-type { Bytes }
+  "UTF8" -> quote-type { Bytes }
+  _ -> quote-type { Value }
+
+-- | A `Value` can be NULL by itself.
+meta host-type: String -> Bool -> reflect/TypeExpr
+meta host-type holds nullable = if nullable && holds /= "ANY" then quote-type { Option $(plain-type holds) } else plain-type holds
+
+meta record-field: String -> reflect/TypeExpr -> TypeDeclAst
+meta record-field name type-of = quote-type
+  data Slot = { $(intern name): $(type-of) }
+
+-- Values going in
+
+-- | The function that makes a `Value` of what isn't NULL.
+meta plain-maker: String -> ExprAst
+meta plain-maker holds = case holds of
+  "INTEGER" -> quote-value { Integer }
+  "REAL" -> quote-value { Real }
+  "TEXT" -> quote-value { Text }
+  "BLOB" -> quote-value { Blob }
+  "UTF8" -> quote-value { Utf8 }
+  _ -> quote-value { (\one -> one) }
+
+meta maker: String -> Bool -> ExprAst
+meta maker holds nullable = if nullable && holds /= "ANY" then quote-value { or-null $(plain-maker holds) } else plain-maker holds
+
+meta made: String -> Bool -> ExprAst -> ExprAst
+meta made holds nullable one =
+  if holds == "ANY" then one else if nullable then quote-value { or-null $(plain-maker holds) $(one) } else quote-value { $(plain-maker holds) $(one) }
+
+-- | A function of a record, given what to do with its fields `v0`, `v1` and so on.
+meta on-fields: Symbol -> Nat -> ExprAst -> ExprAst
+meta on-fields record count body =
+  ast/lam (ast/var "given") (case-of (ast/var "given") [ast/alt (ast/pat-ctor record (ast/vars "v" count)) body])
+
+meta case-of: ExprAst -> List AltAst -> ExprAst
+meta case-of scrutinee alts = quote-value
+  case $(scrutinee) of
+    $(# alts alts)
+
+-- Rows coming out
+
+meta plain-reader: String -> ExprAst
+meta plain-reader holds = case holds of
+  "INTEGER" -> quote-value { row/integer }
+  "REAL" -> quote-value { row/real }
+  "TEXT" -> quote-value { row/text }
+  "BLOB" -> quote-value { row/blob }
+  _ -> quote-value { row/value }
+
+meta read-at: String -> Bool -> Nat -> ExprAst
+meta read-at holds nullable at =
+  if nullable && holds /= "ANY" then quote-value { row/nullable $(plain-reader holds) $(ast/var "row") $(index at) }
+    else quote-value { $(plain-reader holds) $(ast/var "row") $(index at) }
+
+-- | A number as an `I32`. `quoteInt` always makes an `Int`.
+meta index: Nat -> ExprAst
+meta index at = case at of
+  0 -> quote-value { 0 }
+  1 -> quote-value { 1 }
+  2 -> quote-value { 2 }
+  3 -> quote-value { 3 }
+  4 -> quote-value { 4 }
+  5 -> quote-value { 5 }
+  6 -> quote-value { 6 }
+  7 -> quote-value { 7 }
+  _ -> if at >= 8 then quote-value { wrapping-add-i32 8 $(index (at - 8)) } else quote-value { 0 }
+
+-- | Read each column in turn, and stop at the first that isn't what it should be.
+meta reading: Symbol -> List ExprAst -> ExprAst
+meta reading record reads = ast/lam (ast/var "row") (reading-from reads 0 (ast/apply (ast/con record) (ast/vars "v" (length-nat reads))))
+
+meta reading-from: List ExprAst -> Nat -> ExprAst -> ExprAst
+meta reading-from reads at built = case reads of
+  Nil -> quote-value { Ok $(built) }
+  Cons read rest -> case-of read
+    [ ast/alt (quote-value { Ok $(ast/var ("v" <> from-nat at)) }) (reading-from rest (at + 1) built)
+    , ast/alt (quote-value { Err $(ast/var "failed") }) (quote-value { Err $(ast/var "failed") }) ]
+
+-- Statements
+
+meta rule emit-statement-params = do
+  s <- SqliteStatementFact
+  guard (s.params_type /= "")
+  takes <- sort-by (.ordinal) (SqliteParameterFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
+  let fields = map (\p -> record-field p.field_name (host-type p.holds p.is_nullable)) takes
+  insert compiler/TypeDecl (decl/in s.snapshot_module current-span (quote-type
+    data $(intern s.params_type) = {
+      $(# fields fields)
+    }))
+
+meta rule emit-statement-rows = do
+  s <- SqliteStatementFact
+  guard s.makes_row
+  gives <- sort-by (.ordinal) (SqliteResultFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
+  let fields = map (\r -> record-field r.field_name (host-type r.holds r.is_nullable)) gives
+  insert compiler/TypeDecl (decl/in s.snapshot_module current-span (quote-type
+    data $(intern s.row_type) = {
+      $(# fields fields)
+    }))
+
+meta takes-type: SqliteStatementFact -> List SqliteParameterFact -> reflect/TypeExpr
+meta takes-type s takes = if s.params_type /= "" then quote-type { $(intern s.params_type) } else case takes of
+  Cons p _ -> host-type p.holds p.is_nullable
+  Nil -> quote-type { Unit }
+
+meta gives-type: SqliteStatementFact -> List SqliteResultFact -> reflect/TypeExpr
+meta gives-type s gives = if s.row_type /= "" then quote-type { $(intern s.row_type) } else case gives of
+  Cons r _ -> host-type r.holds r.is_nullable
+  Nil -> quote-type { Unit }
+
+meta statement-type: SqliteStatementFact -> reflect/TypeExpr -> reflect/TypeExpr -> reflect/TypeExpr
+meta statement-type s takes gives =
+  if s.reads_only then quote-type { forall access. Statement access $(takes) $(gives) } else quote-type { Statement ReadWrite $(takes) $(gives) }
+
+meta encoder: SqliteStatementFact -> List SqliteParameterFact -> ExprAst
+meta encoder s takes =
+  if s.params_type /= "" then on-fields (intern s.params_type) (length-nat takes) (quote-value { Positional $(ast/list (values takes 0)) })
+    else case takes of
+      Cons p _ -> ast/lam (ast/var "given") (quote-value { Positional [$(made p.holds p.is_nullable (ast/var "given"))] })
+      Nil -> quote-value { \_ -> Positional [] }
+
+meta values: List SqliteParameterFact -> Nat -> List ExprAst
+meta values takes at = case takes of
+  Nil -> Nil
+  Cons p rest -> Cons (made p.holds p.is_nullable (ast/var ("v" <> from-nat at))) (values rest (at + 1))
+
+meta decoder: SqliteStatementFact -> List SqliteResultFact -> ExprAst
+meta decoder s gives =
+  if s.row_type /= "" then reading (intern s.row_type) (result-reads gives 0) else case gives of
+    Cons r _ -> ast/lam (ast/var "row") (read-at r.holds r.is_nullable 0)
+    Nil -> quote-value { \_ -> Ok () }
+
+meta result-reads: List SqliteResultFact -> Nat -> List ExprAst
+meta result-reads gives at = case gives of
+  Nil -> Nil
+  Cons r rest -> Cons (read-at r.holds r.is_nullable at) (result-reads rest (at + 1))
+
+meta rule emit-statements = do
+  s <- SqliteStatementFact
+  takes <- sort-by (.ordinal) (SqliteParameterFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
+  gives <- sort-by (.ordinal) (SqliteResultFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
+  let name = intern s.statement_name
+  let names = map (\r -> quoteString r.sql_name) gives
+  insert compiler/ValueDecl (decl/in s.snapshot_module current-span (quote-value
+    $(name): $(statement-type s (takes-type s takes) (gives-type s gives))
+    $(name) = Statement
+      { sql = $(quoteString s.sql)
+      , columns = $(names)
+      , encode = $(encoder s takes)
+      , decode = $(decoder s gives)
+      }))
+
+-- Tables
+
+meta rule emit-table-types = do
+  t <- SqliteTableFact
+  guard (t.types_name /= "")
+  columns <- sort-by (.ordinal) (SqliteColumnFact { snapshot_module = t.snapshot_module, table_name = t.table_name })
+  let rows = map (\c -> record-field c.field_name (column-type c)) columns
+  let news = map (\c -> record-field c.field_name (if can-omit c then quote-type { Setting $(column-type c) } else column-type c)) (list/filter is-given columns)
+  let changes = map (\c -> record-field c.field_name (quote-type { Setting $(column-type c) })) (list/filter is-given columns)
+  insert compiler/TypeDecl (decl/in t.snapshot_module current-span (quote-type
+    data $(intern (t.types_name <> "Row")) = {
+      $(# fields rows)
+    }))
+  insert compiler/TypeDecl (decl/in t.snapshot_module current-span (quote-type
+    data $(intern (t.types_name <> "New")) = {
+      $(# fields news)
+    }))
+  insert compiler/TypeDecl (decl/in t.snapshot_module current-span (quote-type
+    data $(intern (t.types_name <> "Change")) = {
+      $(# fields changes)
+    }))
+
+meta rule emit-table-keys = do
+  t <- SqliteTableFact
+  guard (t.types_name /= "")
+  columns <- sort-by (.key_position) (SqliteColumnFact { snapshot_module = t.snapshot_module, table_name = t.table_name })
+  let key = list/filter is-key columns
+  guard (length-nat key > 1)
+  let fields = map (\c -> record-field c.field_name (column-type c)) key
+  insert compiler/TypeDecl (decl/in t.snapshot_module current-span (quote-type
+    data $(intern (t.types_name <> "Key")) = {
+      $(# fields fields)
+    }))
+
+meta column-type: SqliteColumnFact -> reflect/TypeExpr
+meta column-type c = host-type c.holds c.is_nullable
+
+meta is-key: SqliteColumnFact -> Bool
+meta is-key c = c.key_position > 0
+
+-- | Whether a program gives the column a value.
+meta is-given: SqliteColumnFact -> Bool
+meta is-given c = not (c.is_generated || c.is_hidden)
+
+-- | Whether SQLite finds a value for a column that a new row leaves out. One that can be
+-- NULL has to be left out on purpose.
+meta can-omit: SqliteColumnFact -> Bool
+meta can-omit c = c.has_default || c.numbers_rows
+
+meta key-type: SqliteTableFact -> List SqliteColumnFact -> reflect/TypeExpr
+meta key-type t key = case key of
+  Nil -> quote-type { NoKey }
+  Cons c Nil -> column-type c
+  _ -> quote-type { $(intern (t.types_name <> "Key")) }
+
+meta key-maker: SqliteTableFact -> List SqliteColumnFact -> ExprAst
+meta key-maker t key = case key of
+  Nil -> quote-value { \_ -> [] }
+  Cons c Nil -> ast/lam (ast/var "given") (quote-value { [$(made c.holds c.is_nullable (ast/var "given"))] })
+  _ -> on-fields (intern (t.types_name <> "Key")) (length-nat key) (ast/list (key-values key 0))
+
+meta key-values: List SqliteColumnFact -> Nat -> List ExprAst
+meta key-values key at = case key of
+  Nil -> Nil
+  Cons c rest -> Cons (made c.holds c.is_nullable (ast/var ("v" <> from-nat at))) (key-values rest (at + 1))
+
+-- | The columns of a new or changed row that are set, with their values.
+meta settings: Bool -> List SqliteColumnFact -> Nat -> List ExprAst
+meta settings is-change columns at = case columns of
+  Nil -> Nil
+  Cons c rest ->
+    let
+      name = quoteString (quoted c.column_name)
+      value = ast/var ("v" <> from-nat at)
+      here = if is-change || can-omit c then quote-value { put-set $(name) $(maker c.holds c.is_nullable) $(value) }
+        else quote-value { put $(name) $(made c.holds c.is_nullable value) }
+    in Cons here (settings is-change rest (at + 1))
+
+meta column-reads: List SqliteColumnFact -> Nat -> List ExprAst
+meta column-reads columns at = case columns of
+  Nil -> Nil
+  Cons c rest -> Cons (read-at c.holds c.is_nullable at) (column-reads rest (at + 1))
+
+-- | A name as SQL, whatever is in it.
+quoted: String -> String
+quoted name = concat-all ["\"", pack (list/concat-map (\c -> if c == '"' then ['"', '"'] else [c]) (unpack name)), "\""]
+
+meta rule emit-tables = do
+  t <- SqliteTableFact
+  guard (t.types_name /= "")
+  columns <- sort-by (.ordinal) (SqliteColumnFact { snapshot_module = t.snapshot_module, table_name = t.table_name })
+  by-key <- sort-by (.key_position) (SqliteColumnFact { snapshot_module = t.snapshot_module, table_name = t.table_name })
+  let key = list/filter is-key by-key
+  let given = list/filter is-given columns
+  let row = intern (t.types_name <> "Row")
+  let new = intern (t.types_name <> "New")
+  let change = intern (t.types_name <> "Change")
+  let table = intern (t.value_name <> "-table")
+  let unchanged = intern (t.value_name <> "-unchanged")
+  let names = map (\c -> quoteString c.column_name) columns
+  insert compiler/ValueDecl (decl/in t.snapshot_module current-span (quote-value
+    $(table): Table $(row) $(new) $(change) $(key-type t key)
+    $(table) = Table
+      { name = $(quoteString (quoted t.table_name))
+      , columns = $(quoteString (join (map (\c -> quoted c.column_name) columns) ", "))
+      , matches = $(quoteString (join (map (\c -> quoted c.column_name <> " = ?") key) " AND "))
+      , names = $(names)
+      , from-key = $(key-maker t key)
+      , from-new = $(on-fields new (length-nat given) (quote-value { list/concat $(ast/list (settings False given 0)) }))
+      , from-change = $(on-fields change (length-nat given) (quote-value { list/concat $(ast/list (settings True given 0)) }))
+      , decode = $(reading row (column-reads columns 0))
+      }))
+  insert compiler/ValueDecl (decl/in t.snapshot_module current-span (quote-value
+    $(unchanged): $(change)
+    $(unchanged) = $(ast/apply (ast/con change) (map (\_ -> quote-value { Unset }) given))))
+
+-- The schema
+
+meta rule emit-schema = do
+  s <- SqliteSnapshotFact
+  insert compiler/ValueDecl (decl/in s.snapshot_module current-span (quote-value
+    $(intern "schema"): String
+    $(intern "schema") = $(quoteString s.schema_sql)))
+
+-- | The compiler passes over a file that isn't there or isn't JSON.
+meta rule report-missing-snapshot = do
+  i <- meta/imports { to_module = module-path "sqlite/reflect" }
+  guard (none? (SqliteSnapshotFact { snapshot_module = i.from_module }))
+  insert compiler/Diagnostic (
+    diag/error "E-SQLITE-NO-SNAPSHOT" current-span ("there's no SQLite snapshot for the module " <> reflect/module-path-name i.from_module <> ", which imports sqlite/reflect. Write one with cinch-sqlite, beside the module, and name it in the module, as in: snapshot people = \"people.json\""))
+
+meta rule report-other-format = do
+  s <- SqliteSnapshotFact
+  guard (s.format /= 1)
+  insert compiler/Diagnostic (
+    diag/error "E-SQLITE-FORMAT" current-span ("another version of cinch-sqlite wrote the snapshot of the module " <> reflect/module-path-name s.snapshot_module <> ". Write it again"))

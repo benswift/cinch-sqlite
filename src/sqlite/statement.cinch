@@ -31,7 +31,8 @@ data Values
 data Statement access p a =
   { sql: String
   , columns: List String
-  -- ^ the names that its columns must have, or nothing to accept any
+  -- ^ the names that its columns must have, or nothing to accept any. An empty name accepts
+  -- any for its column.
   , encode: p -> Values
   , decode: forall (s: Region). Ref s Row -> [IO] Result Error a
   }
@@ -199,7 +200,7 @@ same-columns compiled sql expected at = case expected of
     address <- ffi/column-name compiled at
     found <- ffi/text-at address
     case found of
-      Some known | known == name -> same-columns compiled sql rest (wrapping-add-i32 at 1)
+      Some known | known == name || name == "" -> same-columns compiled sql rest (wrapping-add-i32 at 1)
       Some known -> unfit sql (string/concat-all ["its column ", number at, " is \"", known, "\", and the program expects \"", name, "\""])
       None -> unfit sql (string/concat-all ["it has no column \"", name, "\""])
 

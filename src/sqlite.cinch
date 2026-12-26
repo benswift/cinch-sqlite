@@ -13,7 +13,10 @@ import sqlite/row as row
 import sqlite/row (Row, View)
 import sqlite/statement as statement
 import sqlite/statement (Statement, Values, Cursor, Step, Positional, Named, Next, End, Broken)
+import sqlite/table as table
+import sqlite/table (Setting, Unset, Set, Table, NoKey)
 import sqlite/transaction as transaction
+import sqlite/value as value
 import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
 
 export Conn, ReadOnly, ReadWrite
@@ -25,7 +28,7 @@ export Error (..), Failure (..), Unfit (..), Mismatch (..), FromError, error/fro
 export error/message, error/explain
 export error/is-busy, error/is-constraint, error/is-interrupted, error/is-read-only, error/is-unique
 
-export Value (..)
+export Value (..), value/or-null
 export Statement (..), Values (..)
 export statement/dynamic, statement/dynamic-named, statement/command, statement/command-named
 export statement/query, statement/query-opt, statement/query-one, statement/query-unique
@@ -34,6 +37,8 @@ export Cursor, Step (..), statement/open-cursor, statement/next, statement/close
 
 export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable
 export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
+
+export Table (..), Setting (..), NoKey, table/insert, table/find, table/update, table/delete
 
 export transaction/transaction, transaction/read-transaction, transaction/savepoint
 export backup/backup

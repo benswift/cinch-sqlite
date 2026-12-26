@@ -1,0 +1,13 @@
+-- A new row needs a value for each column that has no default.
+-- refuse: record construction is missing field name
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Unset)
+
+snapshot checked = "checked.json"
+
+add: Ref (Conn ReadWrite) -> [IO] Result Error PersonRow
+add db = sqlite/insert db person-table (PersonNew { id = Unset, nick = None, born = Unset, where-col = Unset, line2 = None, an-odd-name = None })
+
+main: [IO] Int
+main = 0

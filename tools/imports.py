@@ -30,7 +30,7 @@ def unused(source: str) -> list[str]:
             continue
         if made["names"]:
             names = [name.strip() for name in made["names"].split(",")]
-            found += [name for name in names if name[0].islower() and name not in words]
+            found += [name for name in names if name[0].islower() and not {name, f"{name}/"} & words]
         elif made["alias"] and f"{made['alias']}/" not in words:
             found.append(made["module"])
     return found

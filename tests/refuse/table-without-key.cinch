@@ -1,0 +1,13 @@
+-- A table without a primary key has nothing to find a row by.
+-- refuse: integer literal cannot have type NoKey
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+
+snapshot checked = "checked.json"
+
+note: Ref (Conn ReadWrite) -> [IO] Result Error (Option NoteRow)
+note db = sqlite/find db note-table 1
+
+main: [IO] Int
+main = 0

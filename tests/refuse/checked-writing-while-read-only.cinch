@@ -1,0 +1,13 @@
+-- SQLite says which statements write, so the type of a checked one can't be wrong.
+-- refuse: type mismatch: expected ReadWrite, got ReadOnly
+import sqlite/reflect
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, Error)
+
+snapshot checked = "checked.json"
+
+forget: Ref (Conn ReadOnly) -> [IO] Result Error Unit
+forget db = sqlite/exec db forget-everybody ()
+
+main: [IO] Int
+main = 0
