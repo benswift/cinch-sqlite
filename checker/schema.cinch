@@ -1,0 +1,174 @@
+-- What SQLite says of a schema.
+import data/list as list
+import data/string as string
+import text/scan as scan
+
+import checker/source (Class, Whole, Fraction, Words, Raw, Anything)
+import sqlite as sqlite
+import sqlite (Conn, Error, Row, Value, Text)
+
+export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..), Link (..)
+export read, dump, table-named, column-named
+
+data Schema =
+  { tables: List Table
+  , aggregates: List String
+  -- ^ the functions that make one row of many, or can
+  }
+
+data Shape
+  | Ordinary
+  | View
+  | Virtual
+  deriving (Eq, Show)
+
+data Table =
+  { name: String
+  , shape: Shape
+  , strict: Bool
+  , rowid: Bool
+  -- ^ whether its rows have numbers
+  , sql: String
+  , columns: List Column
+  , indexes: List Index
+  , references: List Reference
+  }
+
+data Column =
+  { name: String
+  , declared: String
+  , holds: Option Class
+  -- ^ what it always holds if it isn't NULL, where SQLite sees to that
+  , nullable: Bool
+  , key: I64
+  -- ^ its place in the primary key, or 0
+  , numbers-rows: Bool
+  -- ^ whether it's another name for the row's number, which SQLite can choose
+  , default: Option String
+  , generated: Bool
+  , hidden: Bool
+  }
+
+data Index = { name: String, unique: Bool, origin: String, partial: Bool, sql: Option String, parts: List Part }
+
+-- | A column of an index, or an expression if it has no name.
+data Part = { column: Option String, descending: Bool, collation: String }
+
+data Reference = { parent: String, on-update: String, on-delete: String, links: List Link }
+
+data Link = { column: String, parent-column: Option String }
+
+read: forall access. Ref (Conn access) -> [IO] Result Error Schema
+read db = do
+  found <-? sqlite/query db (sqlite/dynamic "SELECT l.name, l.type, l.strict, l.wr, s.sql FROM pragma_table_list l JOIN sqlite_schema s ON s.name = l.name WHERE l.schema = 'main' AND l.type <> 'shadow' AND s.type IN ('table', 'view') ORDER BY l.name" (\row -> do
+    name <-? sqlite/text row 0
+    kind <-? sqlite/text row 1
+    strict <-? flag row 2
+    keyed <-? flag row 3
+    sql <-? sqlite/text row 4
+    let shape = case kind of
+          "view" -> View
+          "virtual" -> Virtual
+          _ -> Ordinary
+    Ok (Table { name, shape, strict, rowid = not keyed && shape /= View, sql, columns = [], indexes = [], references = [] }))) []
+  tables <-? each-ok (complete db) found
+  aggregates <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type IN ('a', 'w') ORDER BY name" (\row -> sqlite/text row 0)) []
+  Ok (Schema { tables, aggregates })
+
+flag: Ref Row -> I32 -> [IO] Result Error Bool
+flag row column = do
+  number <-? sqlite/integer row column
+  Ok (number /= 0)
+
+each-ok: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error (List b)
+each-ok act all = case all of
+  [] -> Ok []
+  one : rest -> do
+    here <-? act one
+    others <-? each-ok act rest
+    Ok (here : others)
+
+complete: forall access. Ref (Conn access) -> Table -> [IO] Result Error Table
+complete db table = do
+  indexes <-? indexes-of db table.name
+  references <-? references-of db table.name
+  let is-indexed-key = list/any (\one -> one.origin == "pk") indexes
+  columns <-? sqlite/query db (sqlite/dynamic "SELECT name, type, \"notnull\", pk, dflt_value, hidden, (SELECT count(*) FROM pragma_table_xinfo(?1) WHERE pk > 0) FROM pragma_table_xinfo(?1) ORDER BY cid" (\row -> do
+    name <-? sqlite/text row 0
+    declared <-? sqlite/text row 1
+    required <-? flag row 2
+    key <-? sqlite/integer row 3
+    default <-? sqlite/nullable (\each at -> sqlite/text each at) row 4
+    hidden <-? sqlite/integer row 5
+    size <-? sqlite/integer row 6
+    let numbers-rows = key == 1 && size == 1 && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
+    Ok (Column
+      { name, declared, key, default, numbers-rows
+      , holds = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
+      , nullable = not (required || numbers-rows)
+      , generated = hidden == 2 || hidden == 3
+      , hidden = hidden == 1
+      }))) [Text table.name]
+  Ok ({ ..table, columns, indexes, references })
+
+-- | What a column of a STRICT table holds. SQLite allows no other types there.
+strict-class: String -> Option Class
+strict-class declared = case scan/string-upcase-ascii declared of
+  "INTEGER" -> Some Whole
+  "INT" -> Some Whole
+  "REAL" -> Some Fraction
+  "TEXT" -> Some Words
+  "BLOB" -> Some Raw
+  "ANY" -> Some Anything
+  _ -> None
+
+indexes-of: forall access. Ref (Conn access) -> String -> [IO] Result Error (List Index)
+indexes-of db table = do
+  found <-? sqlite/query db (sqlite/dynamic "SELECT l.name, l.\"unique\", l.origin, l.partial, s.sql FROM pragma_index_list(?) l LEFT JOIN sqlite_schema s ON s.type = 'index' AND s.name = l.name ORDER BY l.name" (\row -> do
+    name <-? sqlite/text row 0
+    unique <-? flag row 1
+    origin <-? sqlite/text row 2
+    partial <-? flag row 3
+    sql <-? sqlite/nullable (\each at -> sqlite/text each at) row 4
+    Ok (Index { name, unique, origin, partial, sql, parts = [] }))) [Text table]
+  each-ok (\one -> do
+    parts <-? sqlite/query db (sqlite/dynamic "SELECT name, \"desc\", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno" (\row -> do
+      column <-? sqlite/nullable (\each at -> sqlite/text each at) row 0
+      descending <-? flag row 1
+      collation <-? sqlite/text row 2
+      Ok (Part { column, descending, collation }))) [Text one.name]
+    Ok (Index { ..one, parts })) found
+
+references-of: forall access. Ref (Conn access) -> String -> [IO] Result Error (List Reference)
+references-of db table = do
+  found <-? sqlite/query db (sqlite/dynamic "SELECT id, \"table\", on_update, on_delete, \"from\", \"to\" FROM pragma_foreign_key_list(?) ORDER BY id, seq" (\row -> do
+    id <-? sqlite/integer row 0
+    parent <-? sqlite/text row 1
+    on-update <-? sqlite/text row 2
+    on-delete <-? sqlite/text row 3
+    column <-? sqlite/text row 4
+    parent-column <-? sqlite/nullable (\each at -> sqlite/text each at) row 5
+    Ok (id, Reference { parent, on-update, on-delete, links = [Link { column, parent-column }] }))) [Text table]
+  Ok (list/reverse (map (\(_, one) -> one) (list/foldl with-link [] found)))
+
+-- | Join the rows for the columns of one foreign key, which follow each other.
+with-link: List (I64, Reference) -> (I64, Reference) -> List (I64, Reference)
+with-link backwards (id, reference) = case backwards of
+  (last, one) : before | last == id -> (id, Reference { ..one, links = list/append one.links reference.links }) : before
+  _ -> (id, reference) : backwards
+
+-- | The statements that make a database like this one, without its rows.
+dump: forall access. Ref (Conn access) -> [IO] Result Error String
+dump db = do
+  found <-? sqlite/query db (sqlite/dynamic "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow') ORDER BY rowid" (\row -> sqlite/text row 0)) []
+  Ok (string/concat-all (map (\one -> string/concat one ";\n") found))
+
+-- | Names that differ only in case are one name for SQLite.
+table-named: Schema -> String -> Option Table
+table-named schema name = list/find (\one -> is-same one.name name) schema.tables
+
+column-named: Table -> String -> Option Column
+column-named table name = list/find (\one -> is-same one.name name) table.columns
+
+is-same: String -> String -> Bool
+is-same one other = scan/string-downcase-ascii one == scan/string-downcase-ascii other

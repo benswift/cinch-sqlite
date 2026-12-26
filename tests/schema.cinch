@@ -1,0 +1,80 @@
+-- What the checker learns of a schema.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import effect/test (Case, Check, assert-eq)
+import text/show (show)
+
+import checker/schema as schema
+import checker/schema (Schema, Table, Column, Index, Reference)
+import checker/source (class-name)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+import support/check (run-cases, in-memory)
+
+main: [IO] Int
+main = do
+  shapes <- in-memory "tables" tables
+  columns <- in-memory "columns" columns
+  linked <- in-memory "indexes and references" linked
+  copied <- in-memory "a schema as SQL" copied
+  run-cases [shapes, columns, linked, copied]
+
+tables: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+tables db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE a (i INT) STRICT; CREATE TABLE b (i INT PRIMARY KEY) WITHOUT ROWID; CREATE VIEW c AS SELECT i FROM a; CREATE VIRTUAL TABLE d USING fts5 (words); CREATE TRIGGER e AFTER INSERT ON a BEGIN DELETE FROM b; END"
+  found <-? schema/read db
+  Ok [ assert-eq "each with its shape"
+         ["a Ordinary strict", "b Ordinary keyed", "c View keyed", "d Virtual"]
+         (map (\one -> string/concat-all [one.name, " ", show one.shape, if one.strict then " strict" else "", if one.rowid then "" else " keyed"]) found.tables)
+     , assert-eq "aggregates" [True, True, True, False] (map (\one -> list/elem one found.aggregates) ["count", "group_concat", "max", "upper"])
+     , assert-eq "by any case" (Some "a") (map (\one -> one.name) (schema/table-named found "A")) ]
+
+columns: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+columns db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE s (id INTEGER PRIMARY KEY, a INT NOT NULL DEFAULT 5, b TEXT DEFAULT (upper('x')), c REAL AS (a + 1), d BLOB, e ANY NOT NULL) STRICT; CREATE TABLE k (p TEXT, q INT, x INT, PRIMARY KEY (q, p)) STRICT; CREATE TABLE down (id INTEGER PRIMARY KEY DESC) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, n INTEGER NOT NULL, t); CREATE TABLE text_key (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE w USING fts5 (words)"
+  found <-? schema/read db
+  Ok [ assert-eq "a STRICT table"
+         [ "id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null" ] (of-table found "s")
+     , assert-eq "a key of two columns" ["p TEXT not-null key-2", "q INTEGER not-null key-1", "x INTEGER"] (of-table found "k")
+     , assert-eq "a key that isn't the row's number" ["id INTEGER not-null key-1"] (of-table found "down")
+     , assert-eq "a table that isn't STRICT" ["id INTEGER not-null key-1 numbers-rows", "n - not-null", "t -"] (of-table found "loose")
+     , assert-eq "a key that can be NULL" ["id - key-1"] (of-table found "text_key")
+     , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w") ]
+
+of-table: Schema -> String -> List String
+of-table found name = option/maybe [] (\table -> map shown table.columns) (schema/table-named found name)
+
+shown: Column -> String
+shown one = string/concat-all
+  [ one.name, " ", option/maybe "-" class-name one.holds, if one.nullable then "" else " not-null"
+  , if one.key == 0 then "" else " key-" <> string/from-i64 one.key, if one.numbers-rows then " numbers-rows" else ""
+  , option/maybe "" (\text -> " default " <> text) one.default
+  , if one.generated then " generated" else "", if one.hidden then " hidden" else "" ]
+
+linked: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+linked db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE o (a INT, b TEXT UNIQUE, PRIMARY KEY (a, b)) STRICT; CREATE TABLE p (x INT, y TEXT, z INT REFERENCES o ON DELETE CASCADE, FOREIGN KEY (x, y) REFERENCES o (a, b)) STRICT; CREATE INDEX some ON p (x DESC, y COLLATE NOCASE) WHERE x > 3; CREATE UNIQUE INDEX sum ON p (x + 1)"
+  found <-? schema/read db
+  let
+    indexes name = option/maybe [] (\table -> map index table.indexes) (schema/table-named found name)
+    references name = option/maybe [] (\table -> map reference table.references) (schema/table-named found name)
+  Ok [ assert-eq "its keys" ["sqlite_autoindex_o_1 u unique (b)", "sqlite_autoindex_o_2 pk unique (a, b)"] (indexes "o")
+     , assert-eq "other indexes" ["some c partial (x desc, y NOCASE)", "sum c unique (?)"] (indexes "p")
+     , assert-eq "references" ["o NO ACTION (x -> a, y -> b)", "o CASCADE (z -> ?)"] (references "p") ]
+
+index: Index -> String
+index one = string/concat-all
+  [ one.name, " ", one.origin, if one.unique then " unique" else "", if one.partial then " partial" else "", " ("
+  , string/join (map (\part -> string/concat-all [option/from "?" part.column, if part.descending then " desc" else "", if part.collation == "BINARY" then "" else " " <> part.collation]) one.parts) ", ", ")" ]
+
+reference: Reference -> String
+reference one = string/concat-all
+  [one.parent, " ", one.on-delete, " (", string/join (map (\link -> string/concat-all [link.column, " -> ", option/from "?" link.parent-column]) one.links) ", ", ")"]
+
+copied: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+copied db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE a (i INT) STRICT; INSERT INTO a VALUES (7); CREATE VIRTUAL TABLE d USING fts5 (words); CREATE INDEX b ON a (i); CREATE TABLE sqlitelike (i INT) STRICT"
+  text <-? schema/dump db
+  Ok [assert-eq "without rows and shadow tables" "CREATE TABLE a (i INT) STRICT;\nCREATE VIRTUAL TABLE d USING fts5 (words);\nCREATE INDEX b ON a (i);\nCREATE TABLE sqlitelike (i INT) STRICT;\n" text]

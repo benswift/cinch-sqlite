@@ -1,0 +1,64 @@
+-- What SQLite says of a statement: whether it writes, its parameters and its columns.
+import data/machine
+import data/option as option
+
+import sqlite/cache (prepare)
+import sqlite/ffi as ffi
+import sqlite as sqlite
+import sqlite (Conn, Error)
+
+export Description (..), Origin (..), describe
+
+data Description =
+  { reads-only: Bool
+  , parameters: List (Option String)
+  -- ^ their names with the sign, in the order of SQLite's numbers
+  , columns: List Origin
+  }
+
+data Origin =
+  { name: String
+  , source: Option (String, String)
+  -- ^ the table and the column that it comes from, if it's only that
+  }
+
+-- These need SQLite built with SQLITE_ENABLE_COLUMN_METADATA, so the library doesn't have them.
+foreign import ccall "sqlite3_column_table_name" column-table-name: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_origin_name" column-origin-name: I64 -> I32 -> [IO] I64
+
+-- | Compile a statement without running it.
+describe: forall access. Ref (Conn access) -> String -> [IO] Result Error Description
+describe db sql = do
+  compiled <-? prepare (sqlite/raw db) sql
+  reading <- ffi/stmt-readonly compiled
+  parameter-count <- ffi/bind-parameter-count compiled
+  parameters <- counted (\index -> do
+    address <- ffi/bind-parameter-name compiled index
+    ffi/text-at address) 1 (i32-to-i64 parameter-count)
+  column-count <- ffi/column-count compiled
+  columns <- counted (\index -> origin compiled index) 0 (i32-to-i64 column-count)
+  _ <- ffi/finalize compiled
+  Ok (Description { reads-only = reading /= 0, parameters, columns })
+
+-- | What a function gives for so many numbers from the first.
+counted: forall a. (I32 -> [IO] a) -> I32 -> I64 -> [IO] List a
+counted act index left = if left > 0 then do
+    here <- act index
+    others <- counted act (wrapping-add-i32 index 1) (wrapping-sub-i64 left 1)
+    here : others
+  else []
+
+origin: I64 -> I32 -> [IO] Origin
+origin compiled index = do
+  name-address <- ffi/column-name compiled index
+  name <- ffi/text-at name-address
+  table-address <- column-table-name compiled index
+  table <- ffi/text-at table-address
+  column-address <- column-origin-name compiled index
+  column <- ffi/text-at column-address
+  Origin
+    { name = option/from "" name
+    , source = case (table, column) of
+        (Some one, Some other) -> Some (one, other)
+        _ -> None
+    }
