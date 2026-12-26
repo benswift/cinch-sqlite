@@ -1,9 +1,12 @@
 -- Tasks that each have a connection of their own.
 import data/machine
 import data/string as string
+import sqlite/reflect
 
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Integer)
+import sqlite (Conn, ReadWrite, Error, Integer, Set, Unset)
+
+snapshot checked = "checked.json"
 
 sum-to: I64 -> [IO] Result Error I64
 sum-to most = do
@@ -16,8 +19,20 @@ filled: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error I64
 filled db most = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT"
   _ <-? sqlite/exec db (sqlite/command "WITH RECURSIVE up (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM up WHERE i < ?) INSERT INTO n SELECT i FROM up") [Integer most]
+  _ <-? named db
   each <-? sqlite/query-fold db (sqlite/dynamic "SELECT i FROM n" (\row -> sqlite/integer row 0)) [] 0 (\total i -> wrapping-add-i64 total i)
   Ok each
+
+-- | A task can use what the compiler makes from a snapshot too.
+named: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+named db = do
+  _ <-? sqlite/exec-script db schema
+  person <-? sqlite/insert db person-table (PersonNew { id = Unset, name = "Ada", nick = None, born = Set 1815, where-col = Unset, line2 = None, an-odd-name = None })
+  _ <-? sqlite/exec db rename (RenameParams { id = person.id, name = "Ada Lovelace", nick = None })
+  _ <-? sqlite/query-unique db called "Ada Lovelace"
+  _ <-? sqlite/update db person-table person.id (PersonChange { ..person-unchanged, nick = Set (Some "A") })
+  _ <-? sqlite/delete db person-table person.id
+  Ok ()
 
 work: I64 -> [IO r] Result LoadError I64
 work most = do
