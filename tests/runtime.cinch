@@ -249,7 +249,8 @@ cursors db = do
   refused <- sqlite/open-cursor db (sqlite/dynamic "SELECT i FROM nowhere" (\row -> sqlite/integer row 0)) []
   no-table <- (case refused of
     Ok cursor -> do
-      sqlite/close-cursor cursor
+      closed <- sqlite/close-cursor cursor
+      ignore closed
       "opened"
     Err failed -> sqlite/message failed)
   Ok [ assert-eq "two at a time" [(1, 3), (2, 4)] pairs
@@ -263,7 +264,7 @@ beginning db from = do
   step <- sqlite/next cursor
   case step of
     Next one rest -> do
-      sqlite/close-cursor rest
+      _ <-? sqlite/close-cursor rest
       Ok (Some one)
     End -> Ok None
     Broken failed -> Err failed
@@ -275,7 +276,7 @@ side-by-side db from = do
   opened <- sqlite/open-cursor db from [Integer 2]
   case opened of
     Err failed -> do
-      sqlite/close-cursor every
+      _ <-? sqlite/close-cursor every
       Err failed
     Ok later -> in-step every later []
 
@@ -288,23 +289,23 @@ in-step one other found = do
     Next a more -> case right of
       Next b others -> in-step more others ((a, b) : found)
       End -> do
-        sqlite/close-cursor more
+        _ <-? sqlite/close-cursor more
         Ok (list/reverse found)
       Broken failed -> do
-        sqlite/close-cursor more
+        _ <-? sqlite/close-cursor more
         Err failed
     End -> do
-      finish right
+      _ <-? finish right
       Ok (list/reverse found)
     Broken failed -> do
-      finish right
+      _ <-? finish right
       Err failed
 
-finish: forall (r: Region). sqlite/Step r I64 %1 -> [IO] Unit
+finish: forall (r: Region). sqlite/Step r I64 %1 -> [IO] Result Error Unit
 finish step = case step of
   Next _ rest -> sqlite/close-cursor rest
-  End -> ()
-  Broken _ -> ()
+  End -> Ok ()
+  Broken failed -> Err failed
 
 views: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 views db = do
@@ -400,10 +401,30 @@ late-failure db = do
   _ <-? sqlite/exec-script db "CREATE TABLE owner (id INTEGER PRIMARY KEY) STRICT; CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INTEGER REFERENCES owner (id) DEFERRABLE INITIALLY DEFERRED) STRICT"
   orphan <- sqlite/transaction db (\_ -> sqlite/exec db (sqlite/command "INSERT INTO pet (owner) VALUES (5)") [])
   open <- sqlite/in-transaction db
+  -- Outside a transaction, a statement that stops after a row is committed when it's reset
+  let adding = sqlite/dynamic "INSERT INTO pet (owner) VALUES (?) RETURNING id" (\row -> sqlite/integer row 0)
+  one <- sqlite/query-opt db adding [Integer 5]
+  each <- sqlite/query-each db adding [[Integer 5], [Integer 6]]
+  closed <- closing-early db adding
   pets <-? count db "pet"
+  _ <-? sqlite/exec-script db "INSERT INTO owner VALUES (5)"
+  added <-? sqlite/query-opt db adding [Integer 5]
   Ok [ failing "a pet without an owner" (\failed -> sqlite/is-constraint failed) orphan
      , assert-eq "nothing stays open" False open
-     , assert-eq "nothing stays" 0 pets ]
+     , failing "one that gives its row" (\failed -> sqlite/is-constraint failed) one
+     , failing "one of several" (\failed -> sqlite/is-constraint failed) each
+     , failing "a cursor that's closed after its row" (\failed -> sqlite/is-constraint failed) closed
+     , assert-eq "nothing stays" 0 pets
+     , assert-eq "a pet with an owner" (Some 1) added ]
+
+closing-early: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error Unit
+closing-early db adding = do
+  cursor <-? sqlite/open-cursor db adding [Integer 5]
+  step <- sqlite/next cursor
+  case step of
+    Next _ rest -> sqlite/close-cursor rest
+    End -> Ok ()
+    Broken failed -> Err failed
 
 interruption: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 interruption db = do

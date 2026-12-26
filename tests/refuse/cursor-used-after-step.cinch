@@ -1,18 +1,17 @@
 -- A step takes the cursor and gives another.
--- refuse: cursor must be used exactly once on every path, but is used 2 time(s)
+-- refuse: cursor must be used exactly once on every path, but is used 1 to 2 time(s)
 import sqlite as sqlite
 import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 work: Ref (Conn ReadWrite) -> Statement ReadWrite Unit I64 -> [IO] Result Error Unit
 work db numbers = do
   cursor <-? sqlite/open-cursor db numbers ()
-  sqlite/close-cursor cursor
+  _ <-? sqlite/close-cursor cursor
   step <- sqlite/next cursor
   case step of
     sqlite/Next _ rest -> sqlite/close-cursor rest
-    sqlite/End -> ()
-    sqlite/Broken _ -> ()
-  Ok ()
+    sqlite/End -> Ok ()
+    sqlite/Broken failed -> Err failed
 
 main: [IO] Int
 main = 0

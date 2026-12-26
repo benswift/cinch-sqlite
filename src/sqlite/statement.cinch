@@ -63,7 +63,7 @@ query conn statement given = do
 
 -- | The first row, if there is one. SQLite doesn't look for more.
 query-opt: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error (Option a)
-query-opt conn statement given = with-statement conn statement.sql statement.columns (\compiled -> first compiled statement given)
+query-opt conn statement given = with-statement conn statement.sql statement.columns (\compiled -> only-first compiled statement given)
 
 -- | The first row, or the error `NoRow`.
 query-one: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error a
@@ -122,9 +122,21 @@ first-of-each: forall access p a. I64 -> Statement access p a -> List p -> List 
 first-of-each compiled statement all so-far = case all of
   [] -> Ok so-far
   given : rest -> do
-    here <-? first compiled statement given
-    _ <- ffi/reset compiled
+    here <-? only-first compiled statement given
     first-of-each compiled statement rest (here : so-far)
+
+-- | The first row of a statement that then ends. What it wrote is only committed when it
+-- ends, so this can fail after the row has been read.
+only-first: forall access p a. I64 -> Statement access p a -> p -> [IO] Result Error (Option a)
+only-first compiled statement given = do
+  found <-? first compiled statement given
+  _ <-? end compiled statement.sql
+  Ok found
+
+end: I64 -> String -> [IO] Result Error Unit
+end compiled sql = do
+  code <- ffi/reset compiled
+  checked code compiled sql
 
 first: forall access p a. I64 -> Statement access p a -> p -> [IO] Result Error (Option a)
 first compiled statement given = do
@@ -312,5 +324,9 @@ next (MkCursor compiled sql decode) = do
         Ok _ -> End
         Err failed -> Broken failed
 
-close-cursor: forall (r: Region) a. Cursor r a %1 -> [IO] Unit
-close-cursor (MkCursor compiled _ _) = release compiled
+-- | Close a cursor before its end. This fails if what its statement wrote can't be committed.
+close-cursor: forall (r: Region) a. Cursor r a %1 -> [IO] Result Error Unit
+close-cursor (MkCursor compiled sql _) = do
+  ended <- end (address-of compiled) sql
+  release compiled
+  ended

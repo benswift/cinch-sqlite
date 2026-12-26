@@ -67,6 +67,9 @@ down the rest, and the tool doesn't check that.
   then on every statement in the body fails, so none of its changes can stay
   behind.
 
+- **That what a statement wrote is committed,** also if the call stops at the
+  first row. SQLite only says so when the statement ends.
+
 ## What nothing checks
 
 - That a snapshot is up to date. The compiler reads the JSON file and doesn't
@@ -82,6 +85,9 @@ down the rest, and the tool doesn't check that.
   text. Reading them back as text fails if they aren't.
 - What a program does with the address that `raw` gives. It's for calls that the
   library lacks.
+- That a statement changed nothing if its call fails while reading a row. With
+  `RETURNING`, SQLite makes all the changes before it gives the first row. In a
+  `transaction` they're undone.
 - `BEGIN`, `COMMIT` and `ROLLBACK` in a script or a dynamic statement. Use
   `transaction`, `read-transaction` and `savepoint`.
 - The name in a `pragma`. SQLite ignores one that it doesn't know.

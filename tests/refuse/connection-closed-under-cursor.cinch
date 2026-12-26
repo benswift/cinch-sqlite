@@ -9,9 +9,7 @@ work numbers = do
   opened <- sqlite/open-cursor db numbers ()
   sqlite/close db
   case opened of
-    Ok cursor -> do
-      sqlite/close-cursor cursor
-      Ok ()
+    Ok cursor -> sqlite/close-cursor cursor
     Err failed -> Err failed
 
 main: [IO] Int
