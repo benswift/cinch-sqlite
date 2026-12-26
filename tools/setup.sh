@@ -33,7 +33,17 @@ if [ "$(cat .work/sqlite-stamp 2>/dev/null || true)" != "$built" ]; then
     printf '%s\n' "$built" >.work/sqlite-stamp
 fi
 
+# A machine with several projects can keep the compilers of a revision in one place for all of
+# them. Without that, build one here. Nothing may write to the shared folder.
 revision=$(cat tools/cinch-revision)
+shared=$HOME/.cache/cinch-toolchains/$(printf %.12s "$revision")
+if [ -e "$shared/build/ready" ]; then
+    # `ln` would put the link into a folder.
+    [ -L .work/cinch ] || rm -rf .work/cinch
+    ln -sfn "$shared" .work/cinch
+    exit
+fi
+[ ! -L .work/cinch ] || rm .work/cinch
 if [ ! -d .work/cinch/.git ]; then
     git init -q .work/cinch
 fi
