@@ -1,0 +1,25 @@
+-- Names in a schema that Cinch reserves, or that something else has already.
+import effect/test (Check, assert-eq)
+import sqlite/reflect
+
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Unset)
+import support/check (run-cases, in-memory)
+
+snapshot names = "names.json"
+
+main: [IO] Int
+main = do
+  taken <- in-memory "names that are taken" taken
+  run-cases [taken]
+
+taken: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+taken db = do
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/exec-script db "INSERT INTO reserved (\"where\", \"case\") VALUES (1, 2)"
+  added <-? sqlite/insert db io-table (IoNew { map = Unset, value = "one", row = Unset, given = None })
+  mapped <-? sqlite/query-one db map (MapParams { map = added.map, value = "one" })
+  queried <-? sqlite/query-one db query (QueryParams { map = added.map, value = "one" })
+  bound <-? sqlite/query-one db positional (PositionalParams { map = added.map, value = "one" })
+  Ok [ assert-eq "statements called after functions" ["one", "one", "one"] [mapped.value, queried.value, bound.value]
+     , assert-eq "a column called after a constructor" 1 added.row ]
