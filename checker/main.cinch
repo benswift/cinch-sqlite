@@ -3,6 +3,7 @@
 import algebra/semigroup
 import data/bytes as bytes
 import data/list as list
+import data/option as option
 import data/path (Path)
 import data/string as string
 import effect/fs as fs
@@ -11,7 +12,7 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
-import checker/migrations (history)
+import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
 import checker/source (Source, Place, Problem, read, shown, error-line)
@@ -21,22 +22,35 @@ import sqlite (Conn, ReadWrite, Error, Migrations)
 usage: String
 usage = """usage:
   cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--migrations FILE.sql...]
-               [--statements FILE.sql...] [--check]
+               [--statements FILE.sql...] [--released OLD.json] [--check]
+  cinch-sqlite SNAPSHOT.json --try DATABASE
   cinch-sqlite --dump DATABASE
 
 The first makes a database in memory from the schema, checks the statements with it, and
 writes the snapshot. The files are used in the order given. Migrations are numbered, as in
-0001-first.sql, and together they have to make the same schema. With --check it writes
-nothing, and fails if the snapshot isn't what it would write.
+0001-first.sql, and together they have to make the same schema. With --released, those of
+an older snapshot can't have changed. With --check it writes nothing, and fails if the
+snapshot isn't what it would write.
 
-The second prints the schema of a database, without its rows.
+The second copies a database, runs the migrations of the snapshot that it lacks on the
+copy, and says which ones they are.
+
+The third prints the schema of a database, without its rows.
 """
 
 data Command
   | Check Work
+  | Try String String
   | Dump String
 
-data Work = { snapshot: String, schema: List String, migrations: List String, statements: List String, is-check: Bool }
+data Work =
+  { snapshot: String
+  , schema: List String
+  , migrations: List String
+  , statements: List String
+  , released: Option String
+  , is-check: Bool
+  }
 
 main: [IO] Int
 main = do
@@ -47,6 +61,7 @@ main = do
       0
     Ok words -> case command words of
       Some (Check work) -> check work
+      Some (Try snapshot path) -> try-on snapshot path
       Some (Dump path) -> dump path
       None -> do
         write 2 (usage <> "\n")
@@ -58,8 +73,9 @@ main = do
 command: List String -> Option Command
 command words = case words of
   ["--dump", path] -> Some (Dump path)
+  [snapshot, "--try", path] -> Some (Try snapshot path)
   snapshot : rest ->
-    let work = options rest "" (Work { snapshot, schema = [], migrations = [], statements = [], is-check = False })
+    let work = options rest "" (Work { snapshot, schema = [], migrations = [], statements = [], released = None, is-check = False })
     in case work of
       Some found | not (string/has-prefix "-" snapshot) && not (list/is-empty found.schema) -> Some (Check found)
       _ -> None
@@ -70,6 +86,7 @@ options: List String -> String -> Work -> Option Work
 options words option work = case words of
   [] -> Some work
   "--check" : rest -> options rest "" ({ ..work, is-check = True })
+  "--released" : file : rest -> options rest "" ({ ..work, released = Some file })
   "--schema" : rest -> options rest "--schema" work
   "--migrations" : rest -> options rest "--migrations" work
   "--statements" : rest -> options rest "--statements" work
@@ -84,12 +101,14 @@ check work = do
   (schemas, unread) <- read-all work.schema
   (migrations, unread-then) <- read-all work.migrations
   (sources, unread-too) <- read-all work.statements
-  case list/concat [unread, unread-then, unread-too] of
-    _ : _ -> complain (list/concat [unread, unread-then, unread-too])
+  (released, unread-last) <- read-all (option/maybe [] (\file -> [file]) work.released)
+  case list/concat [unread, unread-then, unread-too, unread-last] of
+    _ : _ -> complain (list/concat [unread, unread-then, unread-too, unread-last])
     [] -> do
       (before, _) <- read-all [work.snapshot]
+      let known = Known { before = string/concat-all (map (\(_, text) -> text) before), released = list/head released }
       outcome <- on-schema schemas (\db -> do
-        past <- (if list/is-empty migrations then Ok None else checked-history db schemas migrations (string/concat-all (map (\(_, text) -> text) before)))
+        past <- (if list/is-empty migrations then Ok None else checked-history db schemas migrations known)
         compared db schemas past sources)
       case outcome of
         Err problems -> complain problems
@@ -151,9 +170,9 @@ make db schemas = case schemas of
       Ok _ -> make db rest
       Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = sqlite/message failed }))
 
-checked-history: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> String -> [IO] Result (List Problem) (Option Migrations)
-checked-history db schemas files before = do
-  found <- history db schemas files before
+checked-history: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
+checked-history db schemas files known = do
+  found <- history db schemas files known
   case found of
     Ok all -> Ok (Some all)
     Err problems -> Err problems
@@ -197,6 +216,23 @@ save file text = do
   case saved of
     Ok _ -> 0
     Err failed -> complain [string/concat-all [file, ": ", file-error failed]]
+
+-- | Say what the migrations of a snapshot would do with a database.
+try-on: String -> String -> [IO] Int
+try-on snapshot path = do
+  (texts, unread) <- read-all [snapshot]
+  opened <- sqlite/open-read-only path
+  case opened of
+    Err failed -> complain (list/append unread [string/concat-all [path, ": ", sqlite/message failed]])
+    Ok db -> do
+      outcome <- rehearse db (string/concat-all (map (\(_, text) -> text) texts))
+      sqlite/close db
+      case (unread, outcome) of
+        ([], Ok (all, lacking)) -> do
+          write 1 (string/concat-all (map (\name -> string/concat name (if list/elem name lacking then " would run\n" else " has run\n")) all))
+          0
+        ([], Err why) -> complain [string/concat-all [path, ": ", why]]
+        _ -> complain unread
 
 dump: String -> [IO] Int
 dump path = do

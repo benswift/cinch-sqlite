@@ -1,6 +1,6 @@
 #!/bin/sh
-# Test cinch-sqlite itself: what it says of files with mistakes, and what --check and --dump
-# do. With --write, take what it says now to be right.
+# Test cinch-sqlite itself: what it says of files with mistakes, and what its options do. With
+# --write, take what it says now to be right.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -88,11 +88,51 @@ migrated() {
 }
 is "migrations that make the schema" "exit 0" "$(migrated)"
 is "their snapshot" "exit 0" "$(migrated --check)"
+cp people.json released.json
+
+# A database that an older program made, which had no migrations
+python3=$(uv python find --no-project)
+"$python3" - old.sqlite 0001-first.sql <<'END'
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+db.executescript(open(sys.argv[2]).read())
+db.execute("INSERT INTO person VALUES (1, 'Ada')")
+db.commit()
+END
+try_on() {
+    code=0
+    "$tool" "$1" --try "$2" 2>&1 || code=$?
+    echo "exit $code"
+}
+is "a database with a dump" "$(cat 0001-first.sql)" "$("$tool" --dump old.sqlite)"
+is "what an old database lacks" "0001-first has run
+0002-ages would run
+0003-others would run
+exit 0" "$(try_on people.json old.sqlite)"
+is "the same again, because only the copy has them" "0001-first has run
+0002-ages would run" "$(try_on people.json old.sqlite | sed -n 1,2p)"
+is "a snapshot without migrations" "old.sqlite: the snapshot has no migrations
+exit 1" "$(try_on ../people.json old.sqlite)"
+"$python3" -c 'import sqlite3; sqlite3.connect("strange.sqlite").execute("CREATE TABLE other (i)")'
+is "a database that isn't ours" "strange.sqlite: the database has no record of migrations, and its tables aren't those that any of this program's migrations leaves
+exit 1" "$(try_on people.json strange.sqlite)"
+is "no database" "none.sqlite: unable to open database file: No such file or directory
+exit 1" "$(try_on people.json none.sqlite)"
+
 printf -- '-- The names\nCREATE TABLE person (\n  id integer primary key,\n  name TEXT NOT NULL\n) STRICT;\n' >0001-first.sql
 is "a comment and spaces in the first" "exit 0" "$(migrated)"
 echo 'DROP VIEW IF EXISTS grown;' >>0003-others.sql
 echo 'CREATE VIEW grown AS SELECT name FROM person WHERE age > 17;' >>0003-others.sql
 is "more SQL in the last" "exit 0" "$(migrated)"
+is "more SQL in one that's released" "0003-others.sql:1: released.json has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration
+exit 1" "$(migrated --released released.json)"
+is "a release that isn't a snapshot" "0001-first.sql:1: it isn't a snapshot
+exit 1" "$(migrated --released 0001-first.sql)"
+mv 0003-others.sql others.sql
+is "without one that's released" "0002-ages.sql:1: released.json has a migration 0003-others after this one, and this program can't use a database that has run it" "$(migrated --released released.json | sed -n 1p)"
+mv others.sql 0003-others.sql
 echo 'DELETE FROM person;' >>0003-others.sql
 is "one that loses rows" "0003-others.sql:1: it loses or changes values of every column of person" "$(migrated | sed -n '1s/[.] If .*//p')"
 echo '-- skip losses: they were only for a test' >>0003-others.sql

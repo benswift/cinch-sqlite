@@ -1,12 +1,17 @@
 usage:
   cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--migrations FILE.sql...]
-               [--statements FILE.sql...] [--check]
+               [--statements FILE.sql...] [--released OLD.json] [--check]
+  cinch-sqlite SNAPSHOT.json --try DATABASE
   cinch-sqlite --dump DATABASE
 
 The first makes a database in memory from the schema, checks the statements with it, and
 writes the snapshot. The files are used in the order given. Migrations are numbered, as in
-0001-first.sql, and together they have to make the same schema. With --check it writes
-nothing, and fails if the snapshot isn't what it would write.
+0001-first.sql, and together they have to make the same schema. With --released, those of
+an older snapshot can't have changed. With --check it writes nothing, and fails if the
+snapshot isn't what it would write.
 
-The second prints the schema of a database, without its rows.
+The second copies a database, runs the migrations of the snapshot that it lacks on the
+copy, and says which ones they are.
+
+The third prints the schema of a database, without its rows.
 exit 0

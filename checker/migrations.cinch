@@ -17,7 +17,15 @@ import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error, Migration, Migrations, Text)
 import sqlite/migration as migration
 
-export history
+export Known (..), history, rehearse
+
+-- | What earlier snapshots have of the migrations.
+data Known =
+  { before: String
+  -- ^ the text of the snapshot that this one replaces
+  , released: Option (String, String)
+  -- ^ the name and the text of one whose migrations can't change any more
+  }
 
 data File =
   { path: String
@@ -32,10 +40,9 @@ data File =
 -- | A statement of a file, and the line on which it begins.
 data Piece = { line: Nat, tokens: List Token }
 
--- | Check the files, given a database that the schema files made and the text of the last
--- snapshot.
-history: forall access. Ref (Conn access) -> (schemas: List (String, String)) -> (files: List (String, String)) -> (before: String) -> [IO] Result (List Problem) Migrations
-history schema schemas files before = case in-order files of
+-- | Check the files, given a database that the schema files made.
+history: forall access. Ref (Conn access) -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
+history schema schemas files known = case in-order files of
   Err problems -> Err problems
   Ok ordered -> case list/concat-map misplaced ordered of
     _ : _ -> Err (list/concat-map misplaced ordered)
@@ -45,7 +52,7 @@ history schema schemas files before = case in-order files of
         Err failed -> Err [at-end ordered (sqlite/message failed)]
         Ok db -> do
           ready <- sqlite/pragma (borrow db) "foreign_keys = OFF"
-          outcome <- run-all (borrow db) schema schemas ordered before
+          outcome <- run-all (borrow db) schema schemas ordered known
           sqlite/close db
           case ready of
             Ok _ -> outcome
@@ -178,18 +185,29 @@ spelt one =
 
 -- Running them
 
-run-all: forall access. Ref (Conn ReadWrite) -> Ref (Conn access) -> List (String, String) -> List File -> String -> [IO] Result (List Problem) Migrations
-run-all db schema schemas files before = do
-  old <- known-in db before
-  outcome <- run-each db (map (\(_, checksum) -> checksum) (option/from [] (list/init old))) files [] []
-  case outcome of
-    Err problems -> Err problems
-    Ok (steps, troubles) -> do
+run-all: forall access. Ref (Conn ReadWrite) -> Ref (Conn access) -> List (String, String) -> List File -> Known -> [IO] Result (List Problem) Migrations
+run-all db schema schemas files known = do
+  old <- steps-in db known.before
+  -- The last can still change, because nobody knows whether a database has run it
+  let settled = option/from [] (list/init (option/from [] old))
+  changed <- (case known.released of
+    Some (name, text) -> do
+      steps <- steps-in db text
+      case steps of
+        Some all -> Ok (altered (released-as name) files all)
+        None -> Err [Problem { place = Place { file = name, line = 1 }, why = "it isn't a snapshot" }]
+    None -> Ok [])
+  outcome <- run-each db (map (\one -> one.checksum) settled) files [] []
+  case (changed, outcome) of
+    (Err problems, _) -> Err problems
+    (_, Err problems) -> Err problems
+    (Ok frozen, Ok (steps, troubles)) -> do
+      let moved = if list/is-empty frozen then altered here files settled else frozen
       wanted <- made-by schema
       found <- made-by db
       shape <- migration/shape db
       case (wanted, (found, shape)) of
-        (Ok goal, (Ok reached, Ok shape)) -> case list/append (altered files (list/zip files steps) old) (list/append troubles (differing schemas files goal reached)) of
+        (Ok goal, (Ok reached, Ok shape)) -> case list/append moved (list/append troubles (differing schemas files goal reached)) of
           [] -> Ok (Migrations { steps, shape = Some shape })
           problems -> Err problems
         (Err failed, _) -> Err [at-end files (sqlite/message failed)]
@@ -230,30 +248,74 @@ run db file = do
     (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "it leaves rows in " one))
     (Ok _, (Ok [], Ok shape)) -> Ok (Migration { name = file.name, checksum = checksum file, fingerprint = migration/fingerprint shape, sql = file.sql })
 
--- What the last snapshot had
+-- Other snapshots
 
--- | The names and checksums of the migrations in a snapshot, if it is one.
-known-in: Ref (Conn ReadWrite) -> String -> [IO] List (String, String)
-known-in db snapshot = do
-  found <- sqlite/query db (sqlite/dynamic "SELECT value ->> 'migration_name', value ->> 'checksum' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteMigrationFact') ORDER BY value ->> 'number'" (\row -> do
+-- | The migrations in the text of a snapshot, if it is one.
+steps-in: Ref (Conn ReadWrite) -> String -> [IO] Option (List Migration)
+steps-in db text = do
+  snapshots <- sqlite/query-one db (sqlite/dynamic "SELECT count(*) FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteSnapshotFact')" (\row -> sqlite/integer row 0)) [Text text]
+  steps <- sqlite/query db (sqlite/dynamic "SELECT value ->> 'migration_name', value ->> 'checksum', value ->> 'fingerprint', value ->> 'sql' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteMigrationFact') ORDER BY value ->> 'number'" (\row -> do
     name <-? sqlite/text row 0
     checksum <-? sqlite/text row 1
-    Ok (name, checksum))) [Text snapshot]
-  case found of
-    Ok all -> all
-    Err _ -> []
+    fingerprint <-? sqlite/text row 2
+    sql <-? sqlite/text row 3
+    Ok (Migration { name, checksum, fingerprint, sql }))) [Text text]
+  case (snapshots, steps) of
+    (Ok count, Ok all) | count > 0 -> Some all
+    _ -> None
 
--- | The migrations that aren't what the snapshot has. Its last one can still change, because
--- nobody knows whether a database has run it.
-altered: List File -> List (File, Migration) -> List (String, String) -> List Problem
-altered files steps old = case old of
+-- | How to say that a file has changed, or that one is missing.
+data Words = { changed: String, missing: String -> String }
+
+here: Words
+here = Words
+  { changed = "the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again"
+  , missing = \name -> string/concat-all ["the snapshot has a migration ", name, " after this one. If no database has run that yet, delete the snapshot and run this again"]
+  }
+
+released-as: String -> Words
+released-as snapshot = Words
+  { changed = string/concat snapshot " has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration"
+  , missing = \name -> string/concat-all [snapshot, " has a migration ", name, " after this one, and this program can't use a database that has run it"]
+  }
+
+-- | The first file that isn't what a snapshot has.
+altered: Words -> List File -> List Migration -> List Problem
+altered words files steps = differs words files files steps
+
+differs: Words -> List File -> List File -> List Migration -> List Problem
+differs words all files steps = case steps of
   [] -> []
-  [_] -> []
-  (name, checksum) : others -> case steps of
-    [] -> [at-end files (string/concat-all ["the snapshot has a migration ", name, " after this one. If no database has run that yet, delete the snapshot and run this again"])]
-    (file, step) : rest ->
-      if step.checksum == checksum then altered files rest others
-        else [at file 1 "the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again"]
+  step : others -> case files of
+    [] -> [at-end all (words.missing step.name)]
+    file : rest -> if checksum file == step.checksum then differs words all rest others else [at file 1 words.changed]
+
+-- | Run the migrations of a snapshot on a copy of a database, and name all that the copy has
+-- run by then and those that the database lacked.
+rehearse: forall access. Ref (Conn access) -> (snapshot: String) -> [IO] Result String (List String, List String)
+rehearse db snapshot = do
+  -- SQLite keeps this one in a temporary file, for the sake of large databases
+  opened <- sqlite/open ""
+  case opened of
+    Err failed -> Err (sqlite/message failed)
+    Ok copy -> do
+      outcome <- rehearse-on db (borrow copy) snapshot
+      sqlite/close copy
+      outcome
+
+rehearse-on: forall access. Ref (Conn access) -> Ref (Conn ReadWrite) -> String -> [IO] Result String (List String, List String)
+rehearse-on db copy snapshot = do
+  steps <- steps-in copy snapshot
+  shape <- sqlite/query-opt copy (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
+  copied <- sqlite/backup db copy
+  case (steps, (shape, copied)) of
+    (Some all, (Ok shape, Ok _)) | not (list/is-empty all) -> do
+      run <- sqlite/migrate copy (Migrations { steps = all, shape })
+      case run of
+        Ok names -> Ok (map (\one -> one.name) all, names)
+        Err failed -> Err (sqlite/message failed)
+    (_, (_, Err failed)) -> Err (sqlite/message failed)
+    _ -> Err "the snapshot has no migrations"
 
 -- What they make
 
