@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fetch and build everything the project needs under .work, without root: the pinned
-# Cinch compiler, SQLite's amalgamation, and on Linux Clang 21.
+# Build everything the project needs under .work, without root: the pinned Cinch compiler,
+# SQLite, whose source mise has fetched, and on Linux Clang 21.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -19,23 +19,18 @@ fi
 
 # The column metadata tells the query checker which table a result column comes from.
 # Programs that only use the library don't need that option.
-sqlite="sqlite-amalgamation-3550000"
-if [ ! -f ".work/$sqlite/sqlite3.c" ]; then
-    curl -fsSL -o .work/sqlite.zip "https://sqlite.org/2026/$sqlite.zip"
-    printf '%s  .work/sqlite.zip\n' "$(cat tools/sqlite-sha256)" | shasum -a 256 -c -
-    (cd .work && unzip -qo sqlite.zip && rm sqlite.zip)
-fi
+sqlite=$(mise where http:sqlite)
 options="-DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS=0
     -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=2"
-if [ ! -f .work/sqlite3.o ] || [ tools/setup.sh -nt .work/sqlite3.o ]; then
+built="$sqlite $(cksum <tools/setup.sh)"
+if [ "$(cat .work/sqlite-stamp 2>/dev/null || true)" != "$built" ]; then
     # shellcheck disable=SC2086
-    clang -O2 $options -DSQLITE_DEFAULT_MEMSTATUS=0 -c ".work/$sqlite/sqlite3.c" -o .work/sqlite3.o
-fi
-# One that stops the program when it's called wrongly, for the memory tests
-if [ ! -f .work/sqlite3-checked.o ] || [ tools/setup.sh -nt .work/sqlite3-checked.o ]; then
+    clang -O2 $options -DSQLITE_DEFAULT_MEMSTATUS=0 -c "$sqlite/sqlite3.c" -o .work/sqlite3.o
+    # One that stops the program when it's called wrongly, for the memory tests
     # shellcheck disable=SC2086
     clang -O1 -g $options -DSQLITE_DEBUG -DSQLITE_ENABLE_API_ARMOR \
-        -c ".work/$sqlite/sqlite3.c" -o .work/sqlite3-checked.o
+        -c "$sqlite/sqlite3.c" -o .work/sqlite3-checked.o
+    printf '%s\n' "$built" >.work/sqlite-stamp
 fi
 
 revision=$(cat tools/cinch-revision)
