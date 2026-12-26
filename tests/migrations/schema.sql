@@ -1,0 +1,25 @@
+CREATE TABLE person (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  born INTEGER,
+  nick TEXT
+) STRICT;
+
+CREATE UNIQUE INDEX person_nick ON person (nick);
+
+CREATE TABLE pet (
+  id INTEGER PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  name TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX pet_owner ON pet (owner);
+
+CREATE TRIGGER pet_name AFTER INSERT ON pet BEGIN
+  UPDATE pet SET name = trim(name) WHERE id = new.id;
+END;
+
+CREATE TABLE email (
+  address TEXT PRIMARY KEY,
+  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;

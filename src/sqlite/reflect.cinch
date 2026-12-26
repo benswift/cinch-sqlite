@@ -10,7 +10,7 @@
 -- `PersonByIdParams` and `PersonByIdRow` if it takes or gives several values. A table that
 -- the file asks for has `PersonRow`, `PersonNew`, `PersonChange`, for a key of several
 -- columns `PersonKey`, and the values `person-table` and `person-unchanged`. `schema` is the
--- SQL that makes the database.
+-- SQL that makes the database, and `migrations` is for `sqlite/migrate`.
 --
 -- A package that uses these rules from another package grants them in its manifest:
 --
@@ -32,9 +32,10 @@ import meta/compiler (decl, diag)
 import relation/eq ((/=), (==))
 import relation/ord ((>), (>=))
 
-import sqlite/catalog (SqliteSnapshotFact, SqliteTableFact, SqliteColumnFact, SqliteStatementFact, SqliteParameterFact, SqliteResultFact)
+import sqlite/catalog (SqliteSnapshotFact, SqliteMigrationFact, SqliteShapeFact, SqliteTableFact, SqliteColumnFact, SqliteStatementFact, SqliteParameterFact, SqliteResultFact)
 import sqlite/conn (ReadWrite)
 import sqlite/error (Error)
+import sqlite/migration (Migration, Migrations)
 import sqlite/row as row
 import sqlite/row (Row)
 import sqlite/statement (Statement, Values, Positional)
@@ -337,6 +338,14 @@ meta rule emit-schema = do
   insert compiler/ValueDecl (decl/in s.snapshot_module current-span (quote-value
     $(intern "schema"): String
     $(intern "schema") = $(quoteString s.schema_sql)))
+
+meta rule emit-migrations = do
+  after <- SqliteShapeFact
+  files <- sort-by (.number) (SqliteMigrationFact { snapshot_module = after.snapshot_module })
+  let steps = map (\m -> quote-value { Migration { name = $(quoteString m.migration_name), checksum = $(quoteString m.checksum), fingerprint = $(quoteString m.fingerprint), sql = $(quoteString m.sql) } }) files
+  insert compiler/ValueDecl (decl/in after.snapshot_module current-span (quote-value
+    $(intern "migrations"): Migrations
+    $(intern "migrations") = Migrations { steps = $(list-of steps), shape = Some $(quoteString after.shape) }))
 
 -- | The compiler passes over a file that isn't there or isn't JSON.
 meta rule report-missing-snapshot = do

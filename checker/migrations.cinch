@@ -1,0 +1,296 @@
+-- The files of a program's migrations.
+--
+-- They run one after another on an empty database, as the library runs them. What they make
+-- has to be the schema that the program's other files describe.
+import algebra/semigroup
+import data/char as char
+import data/list as list
+import data/string as string
+import text/scan as scan
+
+import checker/schema (Made, made-by, is-same)
+import checker/source (Place, Problem, error-line)
+import checker/tokens (Token, Kind, Word, Quoted, Literal, Parameter, Sign, tokens, is-word, any-word, is-sign, named)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Migration, Migrations, Text)
+import sqlite/migration as migration
+
+export history
+
+data File =
+  { path: String
+  , name: String
+  -- ^ without its folder and its ending
+  , number: String
+  -- ^ without zeros before it
+  , sql: String
+  , pieces: List Piece
+  }
+
+-- | A statement of a file, and the line on which it begins.
+data Piece = { line: Nat, tokens: List Token }
+
+-- | Check the files, given a database that the schema files made and the text of the last
+-- snapshot.
+history: forall access. Ref (Conn access) -> (schemas: List (String, String)) -> (files: List (String, String)) -> (before: String) -> [IO] Result (List Problem) Migrations
+history schema schemas files before = case in-order files of
+  Err problems -> Err problems
+  Ok ordered -> case list/concat-map misplaced ordered of
+    _ : _ -> Err (list/concat-map misplaced ordered)
+    [] -> do
+      opened <- sqlite/open-in-memory
+      case opened of
+        Err failed -> Err [at-end ordered (sqlite/message failed)]
+        Ok db -> do
+          outcome <- run-all (borrow db) schema schemas ordered before
+          sqlite/close db
+          outcome
+
+at: File -> Nat -> String -> Problem
+at file line why = Problem { place = Place { file = file.path, line }, why }
+
+-- | What isn't about one of the files is said of the last.
+at-end: List File -> String -> Problem
+at-end files why = case list/last files of
+  Some file -> at file 1 why
+  None -> Problem { place = Place { file = "migrations", line = 1 }, why }
+
+-- The files
+
+-- | The files by their numbers, which have to be 1, 2, 3 and so on.
+in-order: List (String, String) -> Result (List Problem) (List File)
+in-order files =
+  let
+    read-all = map (\(path, sql) -> named-file path sql) files
+    wrong = list/filter-map (\one -> case one of
+      Err problem -> Some problem
+      Ok _ -> None) read-all
+    sorted = list/sort-by by-number (list/filter-map (\one -> case one of
+      Ok file -> Some file
+      Err _ -> None) read-all)
+  in case wrong of
+    _ : _ -> Err wrong
+    [] -> case gaps 1 sorted of
+      [] -> Ok sorted
+      problems -> Err problems
+
+named-file: String -> String -> Result Problem File
+named-file path sql =
+  let
+    whole = case list/last (scan/string-split-on "/" path) of
+      Some last -> last
+      None -> path
+    name = if string/has-suffix ".sql" whole then string/slice whole 0 (before-end (string/length whole) 4) else ""
+    digits = scan/string-take-while (\c -> char/is-ascii-digit c) name
+    rest = string/slice name (string/length digits) (string/length name)
+    number = scan/string-drop-while (\c -> c == '0') digits
+  in if number /= "" && (string/has-prefix "-" rest || string/has-prefix "_" rest) && string/length rest > 1 then
+      Ok (File { path, name, number, sql, pieces = pieces-of sql })
+    else Err (Problem { place = Place { file = path, line = 1 }, why = "the name of a migration is a number and a word or more, as in 0001-first.sql" })
+
+before-end: Nat -> Nat -> Nat
+before-end size count = if size >= count then size - count else 0
+
+by-number: File -> File -> Ordering
+by-number one other =
+  let
+    size = string/length one.number
+    other-size = string/length other.number
+  in if size < other-size then LT else if size > other-size then GT
+    else if one.number < other.number then LT else if one.number > other.number then GT else EQ
+
+gaps: Nat -> List File -> List Problem
+gaps number files = case files of
+  [] -> []
+  file : rest ->
+    if file.number == string/from-nat number then gaps (number + 1) rest else
+      [at file 1 (string/concat-all ["this should be migration ", string/from-nat number, ". They're numbered from 1, without gaps, and no two have the same number"])]
+
+-- Their statements
+
+pieces-of: String -> List Piece
+pieces-of sql = divided sql (tokens sql) []
+
+-- | Divide the words of a file into statements. In a trigger, a semicolon ends one of its own
+-- statements, unless END is before it and another semicolon before that.
+divided: String -> List Token -> List Token -> List Piece
+divided sql left backwards = case left of
+  [] -> piece sql backwards
+  one : rest ->
+    if is-sign ";" one && (not (is-trigger (list/reverse backwards)) || is-ended backwards) then list/append (piece sql backwards) (divided sql rest [])
+      else divided sql rest (one : backwards)
+
+piece: String -> List Token -> List Piece
+piece sql backwards = case list/reverse backwards of
+  [] -> []
+  first : rest -> [Piece { line = 1 + breaks (string/slice sql 0 first.start), tokens = first : rest }]
+
+breaks: String -> Nat
+breaks text = list/foldl (\total c -> if c == '\n' then total + 1 else total) 0 (string/unpack text)
+
+is-trigger: List Token -> Bool
+is-trigger words = case words of
+  create : temporary : trigger : _ | is-word "CREATE" create && any-word ["TEMP", "TEMPORARY"] temporary -> is-word "TRIGGER" trigger
+  create : trigger : _ -> is-word "CREATE" create && is-word "TRIGGER" trigger
+  _ -> False
+
+is-ended: List Token -> Bool
+is-ended backwards = case backwards of
+  last : before : _ -> is-word "END" last && is-sign ";" before
+  _ -> False
+
+-- | What a migration can't have, because of how migrations run.
+misplaced: File -> List Problem
+misplaced file = list/filter-map (\one -> case one.tokens of
+  first : rest ->
+    if any-word ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "VACUUM"] first then
+        Some (at file one.line (string/concat-all ["a migration can't have ", scan/string-upcase-ascii first.text, ", because they all run in one transaction"]))
+      else if any-word ["ATTACH", "DETACH"] first then Some (at file one.line "a migration can only use its own database")
+      else if is-word "PRAGMA" first then setting file one.line rest
+      else None
+  [] -> None) file.pieces
+
+setting: File -> Nat -> List Token -> Option Problem
+setting file line words = case list/filter-map named words of
+  name : _ | list/elem name ["user_version", "application_id"] -> None
+  "foreign_keys" : _ -> Some (at file line "leave this out. Foreign keys aren't enforced while migrations run, and are checked at the end")
+  _ -> Some (at file line "a migration can only set user_version and application_id. Other settings belong to a connection, or don't work in a transaction")
+
+-- | A number that stays the same if only comments, spaces or the case of keywords change.
+checksum: File -> String
+checksum file = migration/fingerprint (string/join (list/concat-map (\one -> map spelt one.tokens) file.pieces) "\n")
+
+-- | A token with its kind. A text has quotes around it that a number doesn't have.
+spelt: Token -> String
+spelt one =
+  let quotes = string/from-nat (before-end one.end (one.start + string/length one.text))
+  in case one.kind of
+    Word -> scan/string-downcase-ascii one.text
+    Quoted -> string/concat "\"" one.text
+    Literal -> string/concat-all ["'", quotes, one.text]
+    Parameter -> one.text
+    Sign -> one.text
+
+-- Running them
+
+run-all: forall access. Ref (Conn ReadWrite) -> Ref (Conn access) -> List (String, String) -> List File -> String -> [IO] Result (List Problem) Migrations
+run-all db schema schemas files before = do
+  ready <- sqlite/pragma db "foreign_keys = OFF"
+  outcome <- (case ready of
+    Ok _ -> sqlite/transaction db (\_ -> run-each db files [])
+    Err failed -> Err failed)
+  case outcome of
+    Err failed -> Err [at-end files (sqlite/message failed)]
+    Ok (Err problem) -> Err [problem]
+    Ok (Ok steps) -> do
+      old <- known-in db before
+      wanted <- made-by schema
+      found <- made-by db
+      shape <- migration/shape db
+      case (wanted, (found, shape)) of
+        (Ok goal, (Ok reached, Ok shape)) -> case list/append (altered files (list/zip files steps) old) (differing schemas files goal reached) of
+          [] -> Ok (Migrations { steps, shape = Some shape })
+          problems -> Err problems
+        (Err failed, _) -> Err [at-end files (sqlite/message failed)]
+        (_, (Err failed, _)) -> Err [at-end files (sqlite/message failed)]
+        (_, (_, Err failed)) -> Err [at-end files (sqlite/message failed)]
+
+run-each: Ref (Conn ReadWrite) -> List File -> List Migration -> [IO] Result Error (Result Problem (List Migration))
+run-each db files backwards = case files of
+  [] -> Ok (Ok (list/reverse backwards))
+  file : rest -> do
+    outcome <- run db file
+    case outcome of
+      Ok step -> run-each db rest (step : backwards)
+      Err problem -> Ok (Err problem)
+
+run: Ref (Conn ReadWrite) -> File -> [IO] Result Problem Migration
+run db file = do
+  run <- sqlite/exec-script db file.sql
+  broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
+  shape <- migration/shape db
+  case (run, (broken, shape)) of
+    (Err failed, _) -> Err (at file (error-line file.sql failed) (sqlite/message failed))
+    (_, (Err failed, _)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
+    (_, (_, Err failed)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
+    (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "it leaves rows in " one))
+    (Ok _, (Ok [], Ok shape)) -> Ok (Migration { name = file.name, checksum = checksum file, fingerprint = migration/fingerprint shape, sql = file.sql })
+
+-- What the last snapshot had
+
+-- | The names and checksums of the migrations in a snapshot, if it is one.
+known-in: Ref (Conn ReadWrite) -> String -> [IO] List (String, String)
+known-in db snapshot = do
+  found <- sqlite/query db (sqlite/dynamic "SELECT value ->> 'migration_name', value ->> 'checksum' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteMigrationFact') ORDER BY value ->> 'number'" (\row -> do
+    name <-? sqlite/text row 0
+    checksum <-? sqlite/text row 1
+    Ok (name, checksum))) [Text snapshot]
+  case found of
+    Ok all -> all
+    Err _ -> []
+
+-- | The migrations that aren't what the snapshot has. Its last one can still change, because
+-- nobody knows whether a database has run it.
+altered: List File -> List (File, Migration) -> List (String, String) -> List Problem
+altered files steps old = case old of
+  [] -> []
+  [_] -> []
+  (name, checksum) : others -> case steps of
+    [] -> [at-end files (string/concat-all ["the snapshot has a migration ", name, " after this one. If no database has run that yet, delete the snapshot and run this again"])]
+    (file, step) : rest ->
+      if step.checksum == checksum then altered files rest others
+        else [at file 1 "the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again"]
+
+-- What they make
+
+differing: List (String, String) -> List File -> List Made -> List Made -> List Problem
+differing schemas files goal reached = list/append
+  (list/filter-map (\one ->
+    let place = place-of one schemas
+    in case list/find (is-one one) reached of
+      None -> Some (Problem { place, why = string/concat-all ["the migrations don't make the ", one.kind, " ", one.name] })
+      Some other -> case unlike [] (tokens one.sql) [] (tokens other.sql) of
+        None -> None
+        Some (here, there) -> Some (Problem { place, why = string/concat-all ["the migrations make another ", one.name, ", with \"", part other.sql there, "\" where this has \"", part one.sql here, "\""] })) goal)
+  (list/filter-map (\one ->
+    if list/any (is-one one) goal then None
+      else Some (Problem { place = place-of one (list/reverse (map (\file -> (file.path, file.sql)) files)), why = string/concat-all ["the migrations make the ", one.kind, " ", one.name, ", and the schema hasn't got it"] })) reached)
+
+is-one: Made -> Made -> Bool
+is-one one other = one.kind == other.kind && is-same one.name other.name
+
+-- | Where some files make something, as far as that shows, or else where the first begins.
+place-of: Made -> List (String, String) -> Place
+place-of one files = case list/find-map (\(file, sql) -> list/find-map (\each ->
+    if makes one.name each.tokens then Some (Place { file, line = each.line }) else None) (pieces-of sql)) files of
+  Some place -> place
+  None -> Place { file = (case files of
+    (file, _) : _ -> file
+    [] -> "migrations"), line = 1 }
+
+makes: String -> List Token -> Bool
+makes name words = case words of
+  create : rest -> is-word "CREATE" create && list/any (\one -> named one == Some (scan/string-downcase-ascii name)) (list/take 7 rest)
+  [] -> False
+
+-- | The first place where two statements differ, as some words of each around it.
+unlike: List Token -> List Token -> List Token -> List Token -> Option (List Token, List Token)
+unlike before here before-there there = case (here, there) of
+  ([], []) -> None
+  (one : rest, other : others) | is-alike one other -> unlike (one : before) rest (other : before-there) others
+  _ -> Some (around before here, around before-there there)
+
+is-alike: Token -> Token -> Bool
+is-alike one other = case (named one, named other) of
+  (Some name, Some another) -> name == another
+  (None, None) -> spelt one == spelt other
+  _ -> False
+
+around: List Token -> List Token -> List Token
+around backwards rest = list/append (list/reverse (list/take 2 backwards)) (list/take 5 rest)
+
+-- | A few words as they stand in a statement, on one line.
+part: String -> List Token -> String
+part sql words = case (list/head words, list/last words) of
+  (Some first, Some last) -> scan/string-unwords (scan/string-words (string/slice sql first.start last.end))
+  _ -> ""

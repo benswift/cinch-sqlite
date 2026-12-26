@@ -9,7 +9,7 @@ import text/show (Show, show)
 
 import sqlite/ffi as ffi
 
-export Error (..), Failure (..), Unfit (..), Mismatch (..)
+export Error (..), Failure (..), Unfit (..), Mismatch (..), Reason (..)
 export message, explain, line-at, failure, coded
 export FromError, from-error
 export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
@@ -23,6 +23,8 @@ data Error
   -- ^ a column holds something else than the program says
   | NoRow
   | SeveralRows
+  | Incompatible Reason
+  -- ^ the program's migrations don't fit the database
   deriving (Eq)
 
 -- | An error of SQLite.
@@ -46,6 +48,20 @@ data Unfit = { sql: String, reason: String }
 data Mismatch = { column: String, wanted: String, found: String }
   deriving (Eq)
 
+-- | Why migrations don't fit a database.
+data Reason
+  | Newer String
+  -- ^ it has run this one, which comes after all that the program has
+  | Replaced String String
+  -- ^ it has run the first of these, where the program has the second or other SQL for it
+  | Unknown
+  -- ^ it has tables and no record of migrations, and none of them leaves such tables
+  | Changed (List String)
+  -- ^ something else has changed its schema, in these ways
+  | Dangling (List String)
+  -- ^ they would leave these references to rows that aren't there
+  deriving (Eq)
+
 -- | An error type that can hold one of these. A transaction can then fail with the program's
 -- own error.
 signature FromError e
@@ -65,6 +81,14 @@ message failed = case failed of
   Mismatched known -> string/concat-all ["column ", known.column, " should hold ", known.wanted, ", and holds ", known.found]
   NoRow -> "there is no such row"
   SeveralRows -> "there are several such rows"
+  Incompatible reason -> case reason of
+    Newer name -> string/concat-all ["a newer version of this program has used the database, and it has run the migration ", name]
+    Replaced before after ->
+      if before == after then string/concat-all ["the database has run a migration ", before, " with other SQL than this program's"]
+        else string/concat-all ["the database has run the migration ", before, " where this program has ", after]
+    Unknown -> "the database has no record of migrations, and its tables aren't those that any of this program's migrations leaves"
+    Changed differences -> string/concat "the schema of the database isn't what this program's migrations make: " (string/join differences "; ")
+    Dangling broken -> string/concat "the migrations would break references: " (string/join broken "; ")
 
 -- | The same with the result code and the statement, for whoever wrote the program. A
 -- statement that a program assembled can have data in it.

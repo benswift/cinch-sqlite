@@ -43,6 +43,10 @@ is() {
 says mistakes.txt "$folder/none.json" --schema $tests/schema.sql --statements $tests/mistakes.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
+for kind in names numbers words sql references keyless different; do
+    says migrations/$kind.txt "$folder/none.json" --schema $tests/migrations/schema.sql \
+        --migrations $tests/migrations/$kind/*.sql
+done
 says usage.txt --statements $tests/mistakes.sql
 says usage.txt "$folder/none.json" --statements $tests/mistakes.sql
 says help.txt --help
@@ -51,6 +55,8 @@ is "no snapshot of files with mistakes" "" "$(ls "$folder"/*.json 2>/dev/null ||
 
 # A snapshot, then a change to the schema that it doesn't have
 cat $tests/schema.sql >"$folder/schema.sql"
+cp -R $tests/migrations/right "$folder/migrated"
+cp $tests/migrations/schema.sql "$folder/migrated/schema.sql"
 echo '-- name: names
 SELECT name FROM person;' >"$folder/statements.sql"
 cd "$folder"
@@ -70,5 +76,31 @@ is "a stale snapshot" "people.json: it's out of date. Run the same command witho
 exit 1" "$(write --check)"
 is "a missing snapshot" "none.json: there's no such file
 exit 1" "$(code=0; "$tool" none.json --schema schema.sql --check 2>&1 || code=$?; echo "exit $code")"
+
+# Migrations, and then changes to those that the snapshot has
+cd migrated
+migrated() {
+    code=0
+    "$tool" people.json --schema schema.sql --migrations 000*.sql "$@" 2>&1 || code=$?
+    echo "exit $code"
+}
+is "migrations that make the schema" "exit 0" "$(migrated)"
+is "their snapshot" "exit 0" "$(migrated --check)"
+printf -- '-- The names\nCREATE TABLE person (\n  id integer primary key,\n  name TEXT NOT NULL\n) STRICT;\n' >0001-first.sql
+is "a comment and spaces in the first" "exit 0" "$(migrated)"
+echo 'DROP VIEW IF EXISTS grown;' >>0003-others.sql
+echo 'CREATE VIEW grown AS SELECT name FROM person WHERE age > 17;' >>0003-others.sql
+is "more SQL in the last" "exit 0" "$(migrated)"
+echo 'UPDATE person SET age = 1;' >>0002-ages.sql
+changed="0002-ages.sql:1: the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again
+exit 1"
+is "more SQL in one before it" "$changed" "$(migrated)"
+is "the same in CI" "$changed" "$(migrated --check)"
+rm people.json
+is "after deleting the snapshot" "exit 0" "$(migrated)"
+rm 0003-others.sql
+is "without the last" "schema.sql:7: the migrations don't make the index person_name" "$(migrated | sed -n 1p)"
+rm 0002-ages.sql
+is "without the one before it" "0001-first.sql:1: the snapshot has a migration 0002-ages after this one. If no database has run that yet, delete the snapshot and run this again" "$(migrated | sed -n 1p)"
 
 exit "$failed"

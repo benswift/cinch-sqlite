@@ -1,0 +1,2 @@
+tests/checker/migrations/keyless/0001-first.sql:1: after it, foreign key mismatch - "pet" referencing "person"
+exit 1

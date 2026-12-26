@@ -1,0 +1,2 @@
+tests/checker/migrations/references/0001-first.sql:1: it leaves rows in pet that refer to missing rows of person
+exit 1

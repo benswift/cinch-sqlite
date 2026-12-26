@@ -1,0 +1,252 @@
+-- Migrations: from nothing, from each earlier schema, and what keeps them from running.
+import effect/test (Case, Check, assert, assert-eq)
+
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Migration, Migrations, Incompatible, Newer, Replaced, Unknown, Changed, Dangling, Integer, Text)
+import sqlite/reflect
+import support/check (run-cases, in-memory, failing, because, assert-list)
+
+snapshot migrations = "migrations.json"
+
+main: [IO] Int
+main = do
+  new <- in-memory "a new database" from-nothing
+  old <- in-memory "a database with rows" from-the-first
+  found <- in-memory "a database without a record" from-elsewhere
+  strange <- in-memory "a database that no migration leaves" from-nowhere
+  broken <- in-memory "a migration that fails" halfway
+  dangling <- in-memory "references that lead nowhere" orphans
+  ahead <- in-memory "a database that a newer program has used" from-the-future
+  altered <- in-memory "a migration that has changed since" rewritten
+  drifted <- in-memory "a schema that something else has changed" elsewhere
+  nested <- in-memory "inside a transaction" inside
+  settings <- in-memory "foreign keys" keys
+  ending <- in-memory "a migration that ends the transaction" early-end
+  file <- on-disk
+  run-cases [new, old, found, strange, broken, dangling, ahead, altered, drifted, nested, settings, ending, file]
+
+all-names: List String
+all-names = ["0001-first", "0002-emails", "0003-years", "0004-nicks"]
+
+texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
+texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+
+-- | What a database's record says, with a question mark if it doesn't say when.
+recorded: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+recorded db = texts db "SELECT number || ' ' || name || iif(applied IS NULL, ' ?', iif(applied LIKE '20__-__-__T__:__:__Z', '', ' at ' || applied)) FROM _cinch_migrations ORDER BY number"
+
+from-nothing: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+from-nothing db = do
+  waiting <-? sqlite/pending db migrations
+  none <-? texts db "SELECT name FROM sqlite_schema"
+  first <-? sqlite/migrate db migrations
+  second <-? sqlite/migrate db migrations
+  left <-? sqlite/pending db migrations
+  ada <-? sqlite/insert db person-table (PersonNew { id = sqlite/Unset, name = "Ada", born = Some 1815, nick = None })
+  _ <-? sqlite/insert db pet-table (PetNew { id = sqlite/Unset, owner = ada.id, name = " Rex " })
+  named <-? sqlite/query db pets ()
+  known <-? recorded db
+  Ok [ assert-list "what's waiting" all-names waiting
+     , assert-list "and hasn't run" [] none
+     , assert-list "what runs" all-names first
+     , assert-list "what runs the second time" [] second
+     , assert-list "what's left" [] left
+     , assert-list "statements and triggers work" ["Rex"] named
+     , assert-list "the record" ["1 0001-first", "2 0002-emails", "3 0003-years", "4 0004-nicks"] known ]
+
+from-the-first: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+from-the-first db = do
+  begun <-? sqlite/migrate db (sqlite/up-to 1 migrations)
+  _ <-? sqlite/exec-script db "INSERT INTO person VALUES (1, 'Ada', '1815'), (2, 'Grace', NULL); INSERT INTO pet VALUES (1, 1, 'Rex'), (2, 2, 'Tom')"
+  waiting <-? sqlite/pending db migrations
+  then-two <-? sqlite/migrate db (sqlite/up-to 2 migrations)
+  then-all <-? sqlite/migrate db migrations
+  found <-? sqlite/query db people ()
+  kept <-? sqlite/query db pets ()
+  -- The table that has been made again is the one that its references mean
+  _ <-? sqlite/exec-script db "DELETE FROM person WHERE id = 1"
+  left <-? sqlite/query db pets ()
+  Ok [ assert-list "the first" ["0001-first"] begun
+     , assert-list "what's waiting" ["0002-emails", "0003-years", "0004-nicks"] waiting
+     , assert-list "the second" ["0002-emails"] then-two
+     , assert-list "the others" ["0003-years", "0004-nicks"] then-all
+     , assert-list "rows and their new type" [("Ada", Some 1815), ("Grace", None)] (map birth found)
+     , assert-list "rows that refer to them" ["Rex", "Tom"] kept
+     , assert-list "their references" ["Tom"] left ]
+
+birth: PeopleRow -> (String, Option I64)
+birth one = (one.name, one.born)
+
+-- | Tables that a program made before it had migrations, with the same SQL written otherwise.
+from-elsewhere: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+from-elsewhere db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE IF NOT EXISTS pet(\"id\" integer primary key,owner INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,name text NOT NULL) strict; CREATE INDEX pet_owner ON pet(owner)"
+  other <- sqlite/pending db migrations
+  _ <-? sqlite/exec-script db "DROP TABLE pet; CREATE TABLE IF NOT EXISTS pet(\"id\" integer primary key,owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,name text NOT NULL) strict; CREATE INDEX pet_owner ON pet(owner)"
+  _ <-? sqlite/exec-script db "create table [person] (id INTEGER PRIMARY KEY, /* theirs */ name TEXT NOT NULL, born TEXT); INSERT INTO person VALUES (1, 'Ada', '1815'); ANALYZE"
+  waiting <-? sqlite/pending db migrations
+  run <-? sqlite/migrate db migrations
+  known <-? recorded db
+  found <-? sqlite/query db people ()
+  Ok [ assert-eq "only half of the tables" True (is-unknown other)
+     , assert-list "what's waiting" ["0002-emails", "0003-years", "0004-nicks"] waiting
+     , assert-list "what runs" ["0002-emails", "0003-years", "0004-nicks"] run
+     , assert-list "the record" ["1 0001-first ?", "2 0002-emails", "3 0003-years", "4 0004-nicks"] known
+     , assert-list "its rows" ["Ada"] (map (\one -> one.name) found) ]
+
+is-unknown: forall a. Result Error a -> Bool
+is-unknown outcome = case outcome of
+  Err (Incompatible Unknown) -> True
+  _ -> False
+
+from-nowhere: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+from-nowhere db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
+  outcome <- sqlite/migrate db migrations
+  left <-? texts db "SELECT name FROM sqlite_schema"
+  Ok [ because "it says so" "the database has no record of migrations, and its tables aren't those that any of this program's migrations leaves" outcome
+     , assert-list "it stays as it was" ["person"] left ]
+
+halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+halfway db = do
+  _ <-? sqlite/migrate db (sqlite/up-to 2 migrations)
+  _ <-? sqlite/exec-script db "INSERT INTO person VALUES (1, 'Ada', '1815', 'A'), (2, 'Alan', '1912', 'A')"
+  outcome <- sqlite/migrate db migrations
+  known <-? recorded db
+  years <-? texts db "SELECT typeof(born) FROM person"
+  open <- sqlite/in-transaction db
+  enforced <- sqlite/exec-script db "INSERT INTO pet (owner, name) VALUES (9, 'Tom')"
+  _ <-? sqlite/exec-script db "UPDATE person SET nick = 'T' WHERE id = 2"
+  after <-? sqlite/migrate db migrations
+  Ok [ because "which one and why" "migration 0004-nicks: UNIQUE constraint failed: person.nick" outcome
+     , assert-list "the ones before it are undone too" ["1 0001-first", "2 0002-emails"] known
+     , assert-list "and what they did" ["text", "text"] years
+     , assert-eq "nothing stays open" False open
+     , failing "foreign keys are enforced again" (\failed -> sqlite/is-constraint failed) enforced
+     , assert-list "it runs when the reason is gone" ["0003-years", "0004-nicks"] after ]
+
+orphans: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+orphans db = do
+  _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
+  _ <-? sqlite/pragma db "foreign_keys = OFF"
+  _ <-? sqlite/exec-script db "INSERT INTO person VALUES (1, 'Ada', NULL); INSERT INTO pet VALUES (1, 1, 'Rex'), (2, 7, 'Tom'), (3, 8, 'Eve')"
+  _ <-? sqlite/pragma db "foreign_keys = ON"
+  outcome <- sqlite/migrate db migrations
+  known <-? recorded db
+  _ <-? sqlite/pragma db "foreign_keys = OFF"
+  after <-? sqlite/migrate db migrations
+  Ok [ because "which ones" "the migrations would break references: 2 of the rows in pet refer to missing rows of person" outcome
+     , assert-list "nothing has run" ["1 0001-first"] known
+     , assert-list "a program that doesn't enforce them" ["0002-emails", "0003-years", "0004-nicks"] after ]
+
+from-the-future: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+from-the-future db = do
+  _ <-? sqlite/migrate db migrations
+  outcome <- sqlite/migrate db (sqlite/up-to 2 migrations)
+  waiting <- sqlite/pending db (sqlite/up-to 2 migrations)
+  Ok [ because "it says so" "a newer version of this program has used the database, and it has run the migration 0004-nicks" outcome
+     , assert "a program can tell" (case waiting of
+         Err (Incompatible (Newer "0004-nicks")) -> True
+         _ -> False) ]
+
+rewritten: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+rewritten db = do
+  _ <-? sqlite/migrate db (sqlite/up-to 2 migrations)
+  same-name <- sqlite/migrate db (with-another "0002-emails")
+  other-name <- sqlite/migrate db (with-another "0002-phones")
+  known <-? recorded db
+  Ok [ because "under the same name" "the database has run a migration 0002-emails with other SQL than this program's" same-name
+     , because "under another" "the database has run the migration 0002-emails where this program has 0002-phones" other-name
+     , assert-list "nothing has run" ["1 0001-first", "2 0002-emails"] known ]
+
+-- | The migrations with other SQL in the second, under a name.
+with-another: String -> Migrations
+with-another name = Migrations { ..migrations, steps = map (\one -> another name one) migrations.steps }
+
+another: String -> Migration -> Migration
+another name one = if one.name == "0002-emails" then Migration { ..one, name, checksum = "other" } else one
+
+elsewhere: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+elsewhere db = do
+  _ <-? sqlite/migrate db migrations
+  _ <-? sqlite/exec-script db "CREATE TABLE note (person INTEGER REFERENCES person); CREATE INDEX pet_called ON pet (name); CREATE VIEW grown AS SELECT * FROM person; ANALYZE"
+  more <-? sqlite/migrate db migrations
+  _ <-? sqlite/exec-script db "ALTER TABLE person ADD COLUMN colour TEXT; DROP INDEX pet_owner; DROP TRIGGER pet_name; DROP TABLE email; CREATE TABLE email (address TEXT PRIMARY KEY, person INTEGER REFERENCES person ON DELETE CASCADE) STRICT"
+  outcome <- sqlite/migrate db migrations
+  waiting <- sqlite/pending db migrations
+  Ok [ assert-list "more tables and indexes" [] more
+     , because "each difference" "the schema of the database isn't what this program's migrations make: there is no pet_name; there is no pet_owner; email lacks \"column 2: person INTEGER NOT NULL\"; email lacks \"table STRICT WITHOUT ROWID\"; email has \"column 2: person INTEGER\"; email has \"table STRICT\"; person has \"column 5: colour TEXT\"" outcome
+     , assert "without running anything" (case waiting of
+         Err (Incompatible (Changed _)) -> True
+         _ -> False) ]
+
+inside: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+inside db = do
+  outcome <- sqlite/transaction db (\_ -> sqlite/migrate db migrations)
+  left <-? texts db "SELECT name FROM sqlite_schema"
+  Ok [ because "it says so" "migrations can't run inside a transaction" outcome
+     , assert-list "nothing has run" [] left ]
+
+keys: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+keys db = do
+  _ <-? sqlite/pragma db "foreign_keys = OFF"
+  _ <-? sqlite/migrate db migrations
+  off <-? sqlite/query-one db (sqlite/dynamic "PRAGMA foreign_keys" (\row -> sqlite/integer row 0)) []
+  _ <-? sqlite/pragma db "foreign_keys = ON"
+  _ <-? sqlite/migrate db migrations
+  on <-? sqlite/query-one db (sqlite/dynamic "PRAGMA foreign_keys" (\row -> sqlite/integer row 0)) []
+  Ok [assert-eq "they stay off or on" (0, 1) (off, on)]
+
+early-end: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+early-end db = do
+  let ending = Migration { name = "0001-end", checksum = "", fingerprint = "", sql = "CREATE TABLE a (i INT); COMMIT" }
+  outcome <- sqlite/migrate db (Migrations { steps = [ending], shape = None })
+  known <-? recorded db
+  Ok [ because "it doesn't pass for a success" "an earlier error undid the transaction that it's in" outcome
+     , assert-list "and isn't recorded" [] known ]
+
+-- Files
+
+on-disk: [IO] Case
+on-disk = do
+  outcome <- in-files "migrations-test.db"
+  case outcome of
+    Ok checks -> Case "a file" (\_ -> checks)
+    Err failed -> Case "a file" (\_ -> [assert (sqlite/explain failed) False])
+
+in-files: String -> [IO] Result Error (List Check)
+in-files file = do
+  db <-? sqlite/open file
+  outcome <- two-programs (borrow db) file
+  sqlite/close db
+  checks <-? outcome
+  reader <-? sqlite/open-read-only file
+  after <- sqlite/pending (borrow reader) migrations
+  sqlite/close reader
+  waiting <-? after
+  Ok (assert-list "all is done for one that only reads" [] waiting : checks)
+
+two-programs: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Check)
+two-programs db file = do
+  _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
+  reader <-? sqlite/open-read-only file
+  waiting <- sqlite/pending (borrow reader) migrations
+  sqlite/close reader
+  other <-? sqlite/open file
+  sqlite/busy-timeout (borrow other) 0
+  blocked <- while-writing db (borrow other)
+  first <- sqlite/migrate (borrow other) migrations
+  sqlite/close other
+  second <-? sqlite/migrate db migrations
+  waiting <-? waiting
+  blocked <-? blocked
+  first <-? first
+  Ok [ assert-list "one that only reads can tell" ["0002-emails", "0003-years", "0004-nicks"] waiting
+     , failing "while another writes" (\failed -> sqlite/is-busy failed) blocked
+     , assert-list "whoever comes first" ["0002-emails", "0003-years", "0004-nicks"] first
+     , assert-list "does it for the other" [] second ]
+
+while-writing: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> [IO] Result Error (Result Error (List String))
+while-writing db other = sqlite/transaction db (\_ -> do
+  outcome <- sqlite/migrate other migrations
+  Ok outcome)

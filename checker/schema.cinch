@@ -13,7 +13,7 @@ import sqlite as sqlite
 import sqlite (Conn, Error, Row, Value, Text)
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..), Link (..)
-export read, dump, table-named, column-named, is-same
+export Made (..), read, made-by, dump, table-named, column-named, is-same
 
 data Schema =
   { tables: List Table
@@ -162,11 +162,22 @@ with-link backwards (id, reference) = case backwards of
   (last, one) : before | last == id -> (id, Reference { ..one, links = list/append one.links reference.links }) : before
   _ -> (id, reference) : backwards
 
+-- | A table, an index, a view or a trigger, with its SQL.
+data Made = { kind: String, name: String, sql: String }
+
+-- | What the program's own SQL made, in the same order.
+made-by: forall access. Ref (Conn access) -> [IO] Result Error (List Made)
+made-by db = sqlite/query db (sqlite/dynamic "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name <> '_cinch_migrations' AND name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow') ORDER BY rowid" (\row -> do
+  kind <-? sqlite/text row 0
+  name <-? sqlite/text row 1
+  sql <-? sqlite/text row 2
+  Ok (Made { kind, name, sql }))) []
+
 -- | The statements that make a database like this one, without its rows.
 dump: forall access. Ref (Conn access) -> [IO] Result Error String
 dump db = do
-  found <-? sqlite/query db (sqlite/dynamic "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow') ORDER BY rowid" (\row -> sqlite/text row 0)) []
-  Ok (string/concat-all (map (\one -> string/concat one ";\n") found))
+  found <-? made-by db
+  Ok (string/concat-all (map (\one -> string/concat one.sql ";\n") found))
 
 -- | Names that differ only in case are one name for SQLite.
 table-named: Schema -> String -> Option Table

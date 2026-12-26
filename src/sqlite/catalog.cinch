@@ -5,7 +5,8 @@
 -- that read them too.
 import data/reflect (ModulePath)
 
-export SqliteSnapshotFact (..), SqliteTableFact (..), SqliteColumnFact (..)
+export SqliteSnapshotFact (..), SqliteMigrationFact (..), SqliteShapeFact (..)
+export SqliteTableFact (..), SqliteColumnFact (..)
 export SqliteIndexFact (..), SqliteIndexColumnFact (..), SqliteForeignKeyFact (..)
 export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
 
@@ -13,6 +14,17 @@ export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
 -- version of the library can't read what an older `cinch-sqlite` wrote.
 #[key(snapshot_module)]
 meta table SqliteSnapshotFact = { snapshot_module: ModulePath, format: Int, sqlite_version: String, schema_sql: String }
+
+-- | A file of the program's migrations, which are numbered from 1. `fingerprint` is that of the
+-- schema after it.
+#[key(snapshot_module, number)]
+meta table SqliteMigrationFact =
+  { snapshot_module: ModulePath, number: Int, migration_name: String, checksum: String, fingerprint: String, sql: String }
+
+-- | The schema after the last migration, as `sqlite/migration` describes it. A program without
+-- migrations has none.
+#[key(snapshot_module)]
+meta table SqliteShapeFact = { snapshot_module: ModulePath, shape: String }
 
 -- | `kind` is `table`, `view` or `virtual`. `types_name` is what the names of its types begin
 -- with, and empty if the program didn't ask for them.

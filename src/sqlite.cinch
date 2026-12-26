@@ -1,4 +1,4 @@
--- SQLite for Cinch: connections, typed statements, transactions and backup.
+-- SQLite for Cinch: connections, typed statements, transactions, migrations and backup.
 --
 -- Import it as `sqlite`, and the types and constructors that you name without that:
 --
@@ -8,7 +8,10 @@ import sqlite/backup as backup
 import sqlite/conn as conn
 import sqlite/conn (Conn, ReadOnly, ReadWrite)
 import sqlite/error as error
-import sqlite/error (Error, Failure, Unfit, Mismatch, FromError, Failed, Unsuitable, Mismatched, NoRow, SeveralRows)
+import sqlite/error (Error, Failure, Unfit, Mismatch, Reason, FromError, Failed, Unsuitable, Mismatched, NoRow, SeveralRows, Incompatible)
+import sqlite/error (Newer, Replaced, Unknown, Changed, Dangling)
+import sqlite/migration as migration
+import sqlite/migration (Migration, Migrations)
 import sqlite/row as row
 import sqlite/row (Row, View)
 import sqlite/statement as statement
@@ -24,7 +27,7 @@ export conn/open, conn/open-existing, conn/open-read-only, conn/open-in-memory, 
 export conn/busy-timeout, conn/pragma, conn/exec-script, conn/interrupt, conn/changes
 export conn/last-insert-rowid, conn/in-transaction, conn/version, conn/raw
 
-export Error (..), Failure (..), Unfit (..), Mismatch (..), FromError, error/from-error
+export Error (..), Failure (..), Unfit (..), Mismatch (..), Reason (..), FromError, error/from-error
 export error/message, error/explain
 export error/is-busy, error/is-constraint, error/is-interrupted, error/is-read-only, error/is-unique
 
@@ -41,4 +44,5 @@ export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/v
 export Table (..), Setting (..), NoKey, table/insert, table/find, table/update, table/delete
 
 export transaction/transaction, transaction/read-transaction, transaction/savepoint
+export Migration (..), Migrations (..), migration/migrate, migration/pending, migration/up-to
 export backup/backup

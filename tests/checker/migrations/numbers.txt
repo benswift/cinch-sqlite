@@ -1,0 +1,2 @@
+tests/checker/migrations/numbers/2_another-two.sql:1: this should be migration 3. They're numbered from 1, without gaps, and no two have the same number
+exit 1

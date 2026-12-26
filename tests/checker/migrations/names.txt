@@ -1,0 +1,4 @@
+tests/checker/migrations/names/0002.sql:1: the name of a migration is a number and a word or more, as in 0001-first.sql
+tests/checker/migrations/names/0003-.sql:1: the name of a migration is a number and a word or more, as in 0001-first.sql
+tests/checker/migrations/names/first.sql:1: the name of a migration is a number and a word or more, as in 0001-first.sql
+exit 1

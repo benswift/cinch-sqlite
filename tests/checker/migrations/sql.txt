@@ -1,0 +1,2 @@
+tests/checker/migrations/sql/0002-wrong.sql:5: no such table: persons
+exit 1

@@ -1,0 +1,1 @@
+CREATE TABLE c (i INT) STRICT;

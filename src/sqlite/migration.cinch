@@ -1,0 +1,237 @@
+-- Bringing a database to the schema that a program was built with.
+--
+-- A program's migrations are SQL files. `cinch-sqlite` checks them, and the compiler makes the
+-- value `migrations` from them. A database has a record of those that it has run, in the table
+-- `_cinch_migrations`.
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+import text/fnv (fnv64a)
+
+import sqlite/conn (Conn, ReadWrite, exec-script, in-transaction, settle)
+import sqlite/error (Error, Failed, Failure, Unsuitable, Unfit, Incompatible, Newer, Replaced, Unknown, Changed, Dangling)
+import sqlite/row as row
+import sqlite/statement (command, dynamic, exec, query, query-one)
+import sqlite/transaction (transaction)
+import sqlite/value (Value, Text)
+
+export Migration (..), Migrations (..), migrate, pending, up-to, shape, fingerprint
+
+-- | One file of a program's migrations.
+data Migration =
+  { name: String
+  -- ^ the file's name without its ending, such as `0002-emails`
+  , checksum: String
+  -- ^ of its words, without the comments and spaces between them
+  , fingerprint: String
+  -- ^ of the schema after it
+  , sql: String
+  }
+
+data Migrations =
+  { steps: List Migration
+  , shape: Option String
+  -- ^ the schema after the last of them, or none if only its fingerprint is known
+  }
+
+-- | Bring a database to the schema of the last migration, and give the names of those that it
+-- ran.
+--
+-- They run in one transaction, so if one fails the database stays as it was. A new database
+-- runs all of them. One with tables but without a record is taken to be where a migration
+-- left it, if its tables are exactly those. Foreign keys aren't enforced meanwhile, which lets
+-- a migration replace a table that others refer to. They're checked at the end.
+--
+-- After an `Ok` the database has the tables, columns, keys, references, indexes and triggers
+-- that the program was built with. It can have other tables, and more indexes and triggers.
+migrate: Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error (List String)
+migrate conn wanted = do
+  position <-? locate conn wanted
+  if position.is-recorded && list/is-empty position.ahead then do
+      _ <-? conforms conn wanted
+      Ok []
+    else catch-up conn wanted
+
+-- | The names of the migrations that `migrate` would run. If there are none, the database has
+-- been checked as `migrate` does it.
+pending: forall access. Ref (Conn access) -> Migrations -> [IO] Result Error (List String)
+pending conn wanted = do
+  position <-? locate conn wanted
+  _ <-? (if list/is-empty position.ahead then conforms conn wanted else Ok ())
+  Ok (names position.ahead)
+
+-- | The first few migrations, for a test that needs a database as it once was.
+up-to: Nat -> Migrations -> Migrations
+up-to count wanted =
+  if count < list/length-nat wanted.steps then Migrations { steps = list/take count wanted.steps, shape = None } else wanted
+
+names: List Migration -> List String
+names steps = list/map (\step -> step.name) steps
+
+-- Where a database is
+
+data Position =
+  { behind: List Migration
+  , ahead: List Migration
+  , is-recorded: Bool
+  }
+
+locate: forall access. Ref (Conn access) -> Migrations -> [IO] Result Error Position
+locate conn wanted = do
+  recorded <-? query-one conn (dynamic "SELECT count(*) FROM main.sqlite_schema WHERE type = 'table' AND name = '_cinch_migrations'" (\each -> row/integer each 0)) []
+  if recorded > 0 then do
+      run <-? query conn (dynamic "SELECT name, checksum FROM main._cinch_migrations ORDER BY number" (\each -> do
+        name <-? row/text each 0
+        checksum <-? row/text each 1
+        Ok (name, checksum))) []
+      follow run wanted.steps []
+    else do
+      found <-? shape conn
+      if found == "[]" then Ok (Position { behind = [], ahead = wanted.steps, is-recorded = False })
+        else recognise (fingerprint found) wanted.steps []
+
+-- | Compare what a database has run with what the program knows.
+follow: List (String, String) -> List Migration -> List Migration -> Result Error Position
+follow run steps backwards = case run of
+  [] -> Ok (Position { behind = list/reverse backwards, ahead = steps, is-recorded = True })
+  (name, checksum) : more -> case steps of
+    [] -> Err (Incompatible (Newer (option/maybe name (\(last, _) -> last) (list/last more))))
+    step : rest -> if step.checksum == checksum then follow more rest (step : backwards) else Err (Incompatible (Replaced name step.name))
+
+-- | The first migration that leaves such a schema. A later one that only changes rows leaves
+-- the same, and a database without a record can't have run it.
+recognise: String -> List Migration -> List Migration -> Result Error Position
+recognise found steps backwards = case steps of
+  [] -> Err (Incompatible Unknown)
+  step : rest ->
+    if step.fingerprint == found then Ok (Position { behind = list/reverse (step : backwards), ahead = rest, is-recorded = False })
+      else recognise found rest (step : backwards)
+
+-- Running them
+
+catch-up: Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error (List String)
+catch-up conn wanted = do
+  nested <- in-transaction conn
+  -- SQLite would ignore the setting there, and dropping a table would delete the rows that
+  -- refer to it
+  if nested then Err (Unsuitable (Unfit { sql = "", reason = "migrations can't run inside a transaction" })) else do
+    enforced <-? query-one conn (dynamic "PRAGMA foreign_keys" (\each -> row/integer each 0)) []
+    _ <-? settle conn "PRAGMA foreign_keys = OFF"
+    outcome <- transaction conn (\_ -> run-all conn wanted (enforced /= 0))
+    restored <- (if enforced /= 0 then settle conn "PRAGMA foreign_keys = ON" else Ok ())
+    run <-? outcome
+    _ <-? restored
+    Ok run
+
+run-all: Ref (Conn ReadWrite) -> Migrations -> Bool -> [IO] Result Error (List String)
+run-all conn wanted enforced = do
+  -- Another program can have been here since the last look
+  position <-? locate conn wanted
+  _ <-? (if position.is-recorded then Ok () else begin conn position.behind)
+  _ <-? in-turn (\step -> run conn step) position.ahead
+  _ <-? (if enforced then refer conn else Ok ())
+  _ <-? conforms conn wanted
+  Ok (names position.ahead)
+
+-- | Begin a record. Nobody knows when the migrations ran that a database had by then.
+begin: Ref (Conn ReadWrite) -> List Migration -> [IO] Result Error Unit
+begin conn behind = do
+  _ <-? exec-script conn "CREATE TABLE main._cinch_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied TEXT) STRICT"
+  in-turn (\step -> exec conn (command "INSERT INTO main._cinch_migrations (name, checksum) VALUES (?, ?)") (labels step)) behind
+
+run: Ref (Conn ReadWrite) -> Migration -> [IO] Result Error Unit
+run conn step = do
+  outcome <- exec-script conn step.sql
+  case outcome of
+    Ok _ -> exec conn (command "INSERT INTO main._cinch_migrations (name, checksum, applied) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))") (labels step)
+    Err failed -> Err (in-step step.name failed)
+
+labels: Migration -> List Value
+labels step = [Text step.name, Text step.checksum]
+
+in-turn: forall a. (a -> [IO] Result Error Unit) -> List a -> [IO] Result Error Unit
+in-turn act all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? act one
+    in-turn act rest
+
+in-step: String -> Error -> Error
+in-step name failed =
+  let said = \words -> string/concat-all ["migration ", name, ": ", words]
+  in case failed of
+    Failed known -> Failed (Failure { ..known, message = said known.message })
+    Unsuitable known -> Unsuitable (Unfit { ..known, reason = said known.reason })
+    _ -> failed
+
+-- | Whether every reference leads somewhere.
+refer: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+refer conn = do
+  broken <-? query conn (dynamic "SELECT count(*) || ' of the rows in ' || \"table\" || ' refer to missing rows of ' || parent FROM pragma_foreign_key_check GROUP BY \"table\", parent" (\each -> row/text each 0)) []
+  if list/is-empty broken then Ok () else Err (Incompatible (Dangling broken))
+
+-- What a schema is
+
+-- | A schema as a JSON array, with pairs of an object's name and one thing about it. It's the
+-- same for two databases if they have the same tables, columns, keys, references, indexes and
+-- triggers, however the SQL that made them was written. It has no CHECK constraints, and says
+-- of a view or a trigger only that it's there.
+shape: forall access. Ref (Conn access) -> [IO] Result Error String
+shape conn = query-one conn (dynamic (string/concat-all ["WITH ", lines, " SELECT json_group_array(json_array(object, says)) FROM (SELECT object, says FROM line ORDER BY object, says)"]) (\each -> row/text each 0)) []
+
+-- | Only pragmas can say this, and all versions of SQLite since 3.38 say it in the same words.
+lines: String
+lines = """
+  thing (name, kind, sql, is_strict, is_keyed) AS (
+    SELECT l.name, l.type, s.sql, l.strict, l.wr
+    FROM pragma_table_list AS l JOIN main.sqlite_schema AS s ON s.name = l.name AND s.type IN ('table', 'view')
+    WHERE l.schema = 'main' AND l.type <> 'shadow' AND l.name NOT LIKE 'sqlite~_%' ESCAPE '~' AND l.name <> '_cinch_migrations'
+  ),
+  line (object, says) AS (
+    SELECT name, kind || iif(kind = 'table' AND sql LIKE '%AUTOINCREMENT%', ' AUTOINCREMENT', '') || iif(is_strict, ' STRICT', '')
+      || iif(is_keyed, ' WITHOUT ROWID', '') FROM thing
+    UNION ALL
+    SELECT t.name, 'column ' || (c.cid + 1) || ': ' || c.name || iif(c.type = '', '', ' ' || upper(c.type)) || iif(c."notnull", ' NOT NULL', '')
+      || iif(c.pk, ', key ' || c.pk, '') || ifnull(', default ' || c.dflt_value, '') || iif(c.hidden > 1, ', generated', '')
+    FROM thing AS t, pragma_table_xinfo(t.name, 'main') AS c WHERE t.kind <> 'view' AND c.hidden <> 1
+    UNION ALL
+    SELECT iif(i.origin = 'c', i.name, t.name), iif(i."unique", 'unique ', '') || iif(i.origin = 'c', 'index on ' || t.name || ' ', '') || '('
+      || (SELECT group_concat(ifnull(name, 'an expression') || iif("desc", ' DESC', '') || iif(upper(coll) = 'BINARY', '', ' COLLATE ' || upper(coll)), ', ')
+          FROM (SELECT name, "desc", coll FROM pragma_index_xinfo(i.name, 'main') WHERE key ORDER BY seqno)) || ')' || iif(i.partial, ' WHERE', '')
+    FROM thing AS t, pragma_index_list(t.name, 'main') AS i WHERE t.kind <> 'view' AND i.origin <> 'pk'
+    UNION ALL
+    SELECT object, 'reference (' || group_concat("from", ', ') || ') to ' || "table" || ifnull(' (' || group_concat("to", ', ') || ')', '')
+      || ' ON UPDATE ' || on_update || ' ON DELETE ' || on_delete
+    FROM (SELECT t.name AS object, f.* FROM thing AS t, pragma_foreign_key_list(t.name, 'main') AS f WHERE t.kind <> 'view' ORDER BY t.name, f.id, f.seq)
+    GROUP BY object, id
+    UNION ALL
+    SELECT name, 'trigger on ' || tbl_name FROM main.sqlite_schema WHERE type = 'trigger'
+  )"""
+
+-- | A number that differs if two texts do, unless someone made them so that it doesn't.
+fingerprint: String -> String
+fingerprint text = string/from-hex-u64 (fnv64a (string/to-bytes text))
+
+-- | Whether a database has the schema of the last migration. Only what the program knows has to
+-- be the same.
+conforms: forall access. Ref (Conn access) -> Migrations -> [IO] Result Error Unit
+conforms conn wanted = do
+  found <-? shape conn
+  case wanted.shape of
+    Some known | known == found -> Ok ()
+    Some known -> do
+      differences <-? query conn (dynamic (string/concat-all ["WITH ", lines, difference]) (\each -> row/text each 0)) [Text known]
+      if list/is-empty differences then Ok () else Err (Incompatible (Changed differences))
+    None -> case list/last wanted.steps of
+      Some step | step.fingerprint /= fingerprint found -> Err (Incompatible (Changed [string/concat "its tables aren't those after " step.name]))
+      _ -> Ok ()
+
+difference: String
+difference = """,
+  known (object, says) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?))
+  SELECT 'there is no ' || object FROM (SELECT DISTINCT object FROM known) WHERE object NOT IN (SELECT object FROM line)
+  UNION ALL
+  SELECT object || ' lacks "' || says || '"' FROM (SELECT object, says FROM known EXCEPT SELECT object, says FROM line) WHERE object IN (SELECT object FROM line)
+  UNION ALL
+  SELECT object || ' has "' || says || '"' FROM (SELECT object, says FROM line EXCEPT SELECT object, says FROM known) WHERE object IN (SELECT object FROM known)"""

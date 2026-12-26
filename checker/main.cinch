@@ -11,22 +11,23 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
+import checker/migrations (history)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
-import checker/source (Source, Place, Problem, read, shown)
-import checker/tokens (tokens)
+import checker/source (Source, Place, Problem, read, shown, error-line)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Failed, Failure)
-import sqlite/error (line-at)
+import sqlite (Conn, ReadWrite, Error, Migrations)
 
 usage: String
 usage = """usage:
-  cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--statements FILE.sql...] [--check]
+  cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--migrations FILE.sql...]
+               [--statements FILE.sql...] [--check]
   cinch-sqlite --dump DATABASE
 
 The first makes a database in memory from the schema, checks the statements with it, and
-writes the snapshot. The files are used in the order given. With --check it writes nothing,
-and fails if the snapshot isn't what it would write.
+writes the snapshot. The files are used in the order given. Migrations are numbered, as in
+0001-first.sql, and together they have to make the same schema. With --check it writes
+nothing, and fails if the snapshot isn't what it would write.
 
 The second prints the schema of a database, without its rows.
 """
@@ -35,7 +36,7 @@ data Command
   | Check Work
   | Dump String
 
-data Work = { snapshot: String, schema: List String, statements: List String, is-check: Bool }
+data Work = { snapshot: String, schema: List String, migrations: List String, statements: List String, is-check: Bool }
 
 main: [IO] Int
 main = do
@@ -58,7 +59,7 @@ command: List String -> Option Command
 command words = case words of
   ["--dump", path] -> Some (Dump path)
   snapshot : rest ->
-    let work = options rest "" (Work { snapshot, schema = [], statements = [], is-check = False })
+    let work = options rest "" (Work { snapshot, schema = [], migrations = [], statements = [], is-check = False })
     in case work of
       Some found | not (string/has-prefix "-" snapshot) && not (list/is-empty found.schema) -> Some (Check found)
       _ -> None
@@ -70,20 +71,26 @@ options words option work = case words of
   [] -> Some work
   "--check" : rest -> options rest "" ({ ..work, is-check = True })
   "--schema" : rest -> options rest "--schema" work
+  "--migrations" : rest -> options rest "--migrations" work
   "--statements" : rest -> options rest "--statements" work
   word : rest -> case option of
     "--schema" -> options rest option ({ ..work, schema = list/append work.schema [word] })
+    "--migrations" -> options rest option ({ ..work, migrations = list/append work.migrations [word] })
     "--statements" -> options rest option ({ ..work, statements = list/append work.statements [word] })
     _ -> None
 
 check: Work -> [IO] Int
 check work = do
   (schemas, unread) <- read-all work.schema
+  (migrations, unread-then) <- read-all work.migrations
   (sources, unread-too) <- read-all work.statements
-  case list/append unread unread-too of
-    _ : _ -> complain (list/append unread unread-too)
+  case list/concat [unread, unread-then, unread-too] of
+    _ : _ -> complain (list/concat [unread, unread-then, unread-too])
     [] -> do
-      outcome <- on-schema schemas (\db -> compared db schemas sources)
+      (before, _) <- read-all [work.snapshot]
+      outcome <- on-schema schemas (\db -> do
+        past <- (if list/is-empty migrations then Ok None else checked-history db schemas migrations (string/concat-all (map (\(_, text) -> text) before)))
+        compared db schemas past sources)
       case outcome of
         Err problems -> complain problems
         Ok text -> if work.is-check then do
@@ -144,24 +151,15 @@ make db schemas = case schemas of
       Ok _ -> make db rest
       Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = sqlite/message failed }))
 
--- | The line that an error in a script is about, or on which its statement begins.
-error-line: String -> Error -> Nat
-error-line text failed = case failed of
-  Failed known -> case known.offset of
-    Some at -> let (number, _) = line-at text (after-comments text at) in number
-    None -> 1
-  _ -> 1
+checked-history: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> String -> [IO] Result (List Problem) (Option Migrations)
+checked-history db schemas files before = do
+  found <- history db schemas files before
+  case found of
+    Ok all -> Ok (Some all)
+    Err problems -> Err problems
 
--- | A statement's comments belong to it for SQLite.
-after-comments: String -> Nat -> Nat
-after-comments text at = case string/from-bytes-range (string/to-bytes text) at (bytes/len (string/to-bytes text)) of
-  Some rest -> case tokens rest of
-    first : _ -> at + bytes/len (string/to-bytes (string/slice rest 0 first.start))
-    [] -> at
-  None -> at
-
-compared: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> [IO] Result (List String) String
-compared db schemas sources = do
+compared: Ref (Conn ReadWrite) -> List (String, String) -> Result (List Problem) (Option Migrations) -> List (String, String) -> [IO] Result (List String) String
+compared db schemas past sources = do
   known <- schema/read db
   case known of
     Err failed -> Err [sqlite/explain failed]
@@ -172,9 +170,11 @@ compared db schemas sources = do
         misread = list/concat-map (\(_, problems) -> problems) all
       (bound, wrong) <- bindings db found source
       version <- sqlite/version
-      case list/append misread wrong of
-        [] -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) bound)
-        problems -> Err (list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources)
+      case (past, list/append misread wrong) of
+        (Ok migrations, []) -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) migrations bound)
+        (_, problems) -> Err (list/append (case past of
+          Ok _ -> []
+          Err others -> map shown others) (list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources))
 
 by-line: List Problem -> List Problem
 by-line problems = list/sort-by (\one other ->

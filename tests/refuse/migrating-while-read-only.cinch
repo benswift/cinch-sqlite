@@ -1,0 +1,10 @@
+-- Migrations write, so they need a connection that can.
+-- refuse: type mismatch: expected ReadOnly, got ReadWrite
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Migrations)
+
+work: Ref (Conn ReadOnly) -> Migrations -> [IO] Result Error (List String)
+work db migrations = sqlite/migrate db migrations
+
+main: [IO] Int
+main = 0

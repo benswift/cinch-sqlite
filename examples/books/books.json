@@ -2,6 +2,8 @@
   "SqliteSnapshotFact": [
     {"format":1,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT;\n"}
   ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
   "SqliteTableFact": [
     {"table_name":"author","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Author","value_name":"author","sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT"},
     {"table_name":"book","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"book","sql":"CREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT"}
