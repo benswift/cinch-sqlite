@@ -39,7 +39,7 @@ on those above it:
 
 ### Statements
 
-Everything that runs is a `Statement access p a`: SQL text, a function that
+Everything that runs is a `Statement access rows p a`: SQL text, a function that
 turns a `p` into the values of the parameters, and one that reads an `a` from a
 row. `reflect` makes one from each checked statement, and `dynamic` makes one
 from any text. A statement holds no memory of SQLite's, so a program can keep it
@@ -47,7 +47,9 @@ as a constant. `query`, `exec` and the others compile the text on first use and
 find it in the connection's cache after that.
 
 `access` says which connections it runs on. A statement that only reads is made
-for any `access`, and one that writes for `ReadWrite`.
+for any `access`, and one that writes for `ReadWrite`. `rows` says
+[how many rows it can give](decisions/how-many-rows.md), and so which functions
+can run it. Neither has a value when the program runs.
 
 ### The cache
 
@@ -87,12 +89,13 @@ names the differences.
 
 ### Memory
 
-SQLite copies a text or a blob when it's bound, with one exception. If a
-statement runs to its end in one call, as with `exec` and `query-one`, SQLite
-reads a `Blob` or a `Utf8` of 4 KiB or more where it is. The library keeps such
-a value alive until SQLite has let go of it. A program can change its `Bytes` in
-place, so this is only done where none of the program's code runs before the
-last step. The functions that hand over rows one at a time always copy.
+SQLite copies a text or a blob when it's bound, with one exception. With `exec`,
+and when `query-one` or `query-opt` runs a statement that writes, it reads a
+`Blob` or a `Utf8` of 4 KiB or more where it is. The library keeps such a value
+alive until SQLite has let go of it. A program can change its `Bytes` in place,
+so this is only done where none of the program's code runs before SQLite has
+read the value for the last time. A statement that writes has done that before
+it gives its first row, and one that reads may not have.
 
 Going the other way, `text` and `blob` copy, and a view doesn't. The type of a
 view keeps it inside the function that reads the row.
@@ -129,7 +132,10 @@ of it that has a type for each kind of part. `infer` goes through the tree with
 a `Scope`: the tables that can be named in each place, and what's known of their
 columns there. It ends with a `Possible` for each result, which has all the
 types that the value can have. If that's one, the column has a type.
-[What a column can hold](decisions/types-of-columns.md) has more about it.
+[What a column can hold](decisions/types-of-columns.md) has more about it. On
+the way it collects the columns that conditions make equal to something, and
+`rows` decides with them and the keys of the tables
+[how many rows there can be](decisions/how-many-rows.md).
 
 SQLite still has the last word. It says how many columns there are, and for many
 of them which table's column it is. If `infer` has found something else, the

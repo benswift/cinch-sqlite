@@ -9,7 +9,7 @@ snapshot checked = "checked.json"
 
 age: Ref (Conn ReadWrite) -> [IO] Result Error I64
 age db = do
-  found <-? sqlite/query-one db called "Ada"
+  found <-? sqlite/query-unique db called "Ada"
   Ok found.age
 
 main: [IO] Int

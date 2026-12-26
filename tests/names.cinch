@@ -19,10 +19,10 @@ taken db = do
   _ <-? sqlite/exec-script db schema
   _ <-? sqlite/exec-script db "INSERT INTO reserved (\"where\", \"case\") VALUES (1, 2)"
   added <-? sqlite/insert db io-table (IoNew { map = Unset, value = "one", row = Unset, given = None, private = Some 7 })
-  mapped <-? sqlite/query-one db map (MapParams { map = added.map, value = "one" })
-  queried <-? sqlite/query-one db query (QueryParams { map = added.map, value = "one" })
-  bound <-? sqlite/query-one db positional (PositionalParams { map = added.map, value = "one" })
-  hidden <-? sqlite/query-one db private (Some 7)
+  mapped <-? sqlite/query-unique db map (MapParams { map = added.map, value = "one" })
+  queried <-? sqlite/query-unique db query (QueryParams { map = added.map, value = "one" })
+  bound <-? sqlite/query-unique db positional (PositionalParams { map = added.map, value = "one" })
+  hidden <-? sqlite/query-unique db private (Some 7)
   Ok [assert-eq "a name that starts with a line" (Some 7) hidden.private
      , assert-list "statements called after functions" ["one", "one", "one"] [mapped.value, queried.value, bound.value]
      , assert-eq "a column called after a constructor" 1 added.row]

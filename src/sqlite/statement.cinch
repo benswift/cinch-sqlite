@@ -1,8 +1,9 @@
 -- Statements with the types of what goes in and what comes out.
 --
--- A `Statement access p a` takes a `p` and gives rows of `a`. The compiler makes them from
--- checked SQL files (`sqlite/reflect`). `dynamic` and `command` make them from any text, for
--- SQL that a program has to assemble. The same functions run both.
+-- A `Statement access rows p a` takes a `p` and gives rows of `a`, and `rows` says how many
+-- there can be. The compiler makes them from checked SQL files (`sqlite/reflect`). `dynamic`
+-- and `command` make them from any text, for SQL that a program has to assemble. The same
+-- functions run both.
 
 import data/bytes as bytes
 import data/list as list
@@ -18,7 +19,7 @@ import sqlite/ffi as ffi
 import sqlite/row (MkRow, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
-export Statement (..), Values (..)
+export Statement (..), Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
 export dynamic, dynamic-named, command, command-named
 export query, query-opt, query-one, query-unique, query-fold, query-each
 export exec, exec-count, exec-each
@@ -30,7 +31,18 @@ data Values
   | Named (List (String, Value))
   -- ^ with the names as the statement has them, such as `:id`
 
-data Statement access p a =
+-- How many rows a statement can give. There are no values of these types. A checked statement
+-- that always gives one row has any of the last three.
+
+data ZeroRows
+
+data AtMostOne
+
+data ExactlyOne
+
+data ManyRows
+
+data Statement access rows p a =
   { sql: String
   , columns: List String
   -- ^ the names that its columns must have, or nothing to accept any. An empty name accepts
@@ -40,74 +52,66 @@ data Statement access p a =
   }
 
 -- | SQL that the compiler hasn't checked, with a function that reads a row. It takes a value
--- for each parameter, in order.
-dynamic: forall access a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access (List Value) a
+-- for each parameter, in order. How many rows it gives only turns out when it runs.
+dynamic: forall access rows a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access rows (List Value) a
 dynamic sql decode = Statement { sql, columns = [], encode = \values -> Positional values, decode }
 
 -- | The same with a value for each named parameter.
-dynamic-named: forall access a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access (List (String, Value)) a
+dynamic-named: forall access rows a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access rows (List (String, Value)) a
 dynamic-named sql decode = Statement { sql, columns = [], encode = \values -> Named values, decode }
 
 -- | SQL without rows that the compiler hasn't checked.
-command: String -> Statement ReadWrite (List Value) Unit
+command: String -> Statement ReadWrite ZeroRows (List Value) Unit
 command sql = dynamic sql (\_ -> Ok ())
 
-command-named: String -> Statement ReadWrite (List (String, Value)) Unit
+command-named: String -> Statement ReadWrite ZeroRows (List (String, Value)) Unit
 command-named sql = dynamic-named sql (\_ -> Ok ())
 
 -- Running
 
 -- | Every row.
-query: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error (List a)
+query: forall access rows p a. Ref (Conn access) -> Statement access rows p a -> p -> [IO] Result Error (List a)
 query conn statement given = do
   backwards <-? query-fold conn statement given [] (\found one -> one : found)
   Ok (list/reverse backwards)
 
--- | The first row, if there is one. SQLite doesn't look for more.
-query-opt: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error (Option a)
-query-opt conn statement given = with-statement conn statement.sql statement.columns (\compiled -> only-first compiled statement given)
+-- | The row of a statement that gives one at most. If any of several rows will do, the SQL
+-- can say so with `LIMIT 1`.
+query-opt: forall access p a. Ref (Conn access) -> Statement access AtMostOne p a -> p -> [IO] Result Error (Option a)
+query-opt conn statement given = with-statement conn statement.sql statement.columns (\compiled -> only-row compiled statement given)
 
--- | The first row, or the error `NoRow`.
-query-one: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error a
-query-one conn statement given = do
-  found <-? query-opt conn statement given
+-- | The row of a statement that always gives one.
+query-one: forall access p a. Ref (Conn access) -> Statement access ExactlyOne p a -> p -> [IO] Result Error a
+query-one conn statement given = query-unique conn statement given
+
+-- | The only row of any statement, or the error `NoRow` or `SeveralRows`.
+query-unique: forall access rows p a. Ref (Conn access) -> Statement access rows p a -> p -> [IO] Result Error a
+query-unique conn statement given = do
+  found <-? with-statement conn statement.sql statement.columns (\compiled -> only-row compiled statement given)
   case found of
     Some one -> Ok one
     None -> Err NoRow
 
--- | The only row, or an error if there are none or several.
-query-unique: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error a
-query-unique conn statement given = with-statement conn statement.sql statement.columns (\compiled -> do
-  _ <-? bind compiled statement.sql False (statement.encode given)
-  found <-? first compiled statement
-  case found of
-    None -> Err NoRow
-    Some one -> do
-      more <- ffi/step compiled
-      if more == row-ready then Err SeveralRows else do
-        _ <-? checked more compiled statement.sql
-        Ok one)
-
 -- | Combine the rows in order, one at a time.
-query-fold: forall access p a b. Ref (Conn access) -> Statement access p a -> p -> b -> (b -> a -> [IO] b) -> [IO] Result Error b
+query-fold: forall access rows p a b. Ref (Conn access) -> Statement access rows p a -> p -> b -> (b -> a -> [IO] b) -> [IO] Result Error b
 query-fold conn statement given start combine =
   with-statement conn statement.sql statement.columns (\compiled -> do
     _ <-? bind compiled statement.sql False (statement.encode given)
     each-row compiled statement.sql statement.decode start combine most-rows)
 
--- | The first row for each of several inputs, if there is one.
-query-each: forall access p a. Ref (Conn access) -> Statement access p a -> List p -> [IO] Result Error (List (Option a))
+-- | The same as `query-opt` for each of several inputs.
+query-each: forall access p a. Ref (Conn access) -> Statement access AtMostOne p a -> List p -> [IO] Result Error (List (Option a))
 query-each conn statement all = with-statement conn statement.sql statement.columns (\compiled -> do
-  backwards <-? first-of-each compiled statement all []
+  backwards <-? row-of-each compiled statement all []
   Ok (list/reverse backwards))
 
 -- | Run a statement that gives no rows.
-exec: forall access p. Ref (Conn access) -> Statement access p Unit -> p -> [IO] Result Error Unit
+exec: forall access p. Ref (Conn access) -> Statement access ZeroRows p Unit -> p -> [IO] Result Error Unit
 exec conn statement given = with-statement conn statement.sql statement.columns (\compiled -> run-once compiled statement given)
 
 -- | Run an INSERT, UPDATE or DELETE, and say how many rows it changed by itself. Rows that
 -- triggers and foreign keys changed don't count.
-exec-count: forall access p. Ref (Conn access) -> Statement access p Unit -> p -> [IO] Result Error I64
+exec-count: forall access p. Ref (Conn access) -> Statement access ZeroRows p Unit -> p -> [IO] Result Error I64
 exec-count conn statement given = do
   _ <-? exec conn statement given
   count <- conn/changes conn
@@ -115,17 +119,17 @@ exec-count conn statement given = do
 
 -- | Run it once for each of several inputs, up to the first that fails. In a transaction,
 -- this is the quick way to add many rows.
-exec-each: forall access p. Ref (Conn access) -> Statement access p Unit -> List p -> [IO] Result Error Unit
+exec-each: forall access p. Ref (Conn access) -> Statement access ZeroRows p Unit -> List p -> [IO] Result Error Unit
 exec-each conn statement all = with-statement conn statement.sql statement.columns (\compiled -> run-each compiled statement all)
 
-run-each: forall access p. I64 -> Statement access p Unit -> List p -> [IO] Result Error Unit
+run-each: forall access rows p. I64 -> Statement access rows p Unit -> List p -> [IO] Result Error Unit
 run-each compiled statement all = case all of
   [] -> Ok ()
   given : rest -> do
     _ <-? run-once compiled statement given
     run-each compiled statement rest
 
-run-once: forall access p. I64 -> Statement access p Unit -> p -> [IO] Result Error Unit
+run-once: forall access rows p. I64 -> Statement access rows p Unit -> p -> [IO] Result Error Unit
 run-once compiled statement given = do
   let
     values = statement.encode given
@@ -136,43 +140,42 @@ run-once compiled statement given = do
     Err failed -> Err failed)
   taken-back compiled lends values outcome
 
-first-of-each: forall access p a. I64 -> Statement access p a -> List p -> List (Option a) -> [IO] Result Error (List (Option a))
-first-of-each compiled statement all so-far = case all of
+row-of-each: forall access rows p a. I64 -> Statement access rows p a -> List p -> List (Option a) -> [IO] Result Error (List (Option a))
+row-of-each compiled statement all so-far = case all of
   [] -> Ok so-far
   given : rest -> do
-    here <-? only-first compiled statement given
-    first-of-each compiled statement rest (here : so-far)
+    here <-? only-row compiled statement given
+    row-of-each compiled statement rest (here : so-far)
 
--- | The first row of a statement that then ends. What it wrote is only committed when it
--- ends, so this can fail after the row has been read.
-only-first: forall access p a. I64 -> Statement access p a -> p -> [IO] Result Error (Option a)
-only-first compiled statement given = do
-  let
-    values = statement.encode given
-    lends = has-large values
+-- | The only row of a statement, if there is one, or the error `SeveralRows`.
+only-row: forall access rows p a. I64 -> Statement access rows p a -> p -> [IO] Result Error (Option a)
+only-row compiled statement given = do
+  let values = statement.encode given
+  lends <- (if has-large values then is-change compiled else False)
   bound <- bind compiled statement.sql lends values
   outcome <- (case bound of
-    Ok _ -> first-and-end compiled statement
+    Ok _ -> row-and-end compiled statement
     Err failed -> Err failed)
   taken-back compiled lends values outcome
 
-first-and-end: forall access p a. I64 -> Statement access p a -> [IO] Result Error (Option a)
-first-and-end compiled statement = do
-  found <-? first compiled statement
-  _ <-? end compiled statement.sql
-  Ok found
+-- | Whether a statement writes. Then SQLite has done that, and is through with the values,
+-- before it gives the first row.
+is-change: I64 -> [IO] Bool
+is-change compiled = do
+  reading <- ffi/stmt-readonly compiled
+  reading == 0
 
-end: I64 -> String -> [IO] Result Error Unit
-end compiled sql = do
-  code <- ffi/reset compiled
-  checked code compiled sql
-
-first: forall access p a. I64 -> Statement access p a -> [IO] Result Error (Option a)
-first compiled statement = do
+-- | What a statement wrote is only committed by the step after its last row, so this can fail
+-- once the row has been read.
+row-and-end: forall access rows p a. I64 -> Statement access rows p a -> [IO] Result Error (Option a)
+row-and-end compiled statement = do
   code <- ffi/step compiled
   if code == row-ready then do
       one <-? statement.decode (borrow (MkRow compiled))
-      Ok (Some one)
+      more <- ffi/step compiled
+      if more == row-ready then Err SeveralRows else do
+        _ <-? checked more compiled statement.sql
+        Ok (Some one)
     else do
       _ <-? checked code compiled statement.sql
       Ok None
@@ -255,7 +258,7 @@ unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
 -- | Whether to lend SQLite a statement's values, which it copies otherwise. It keeps the
 -- memory for a copy from one row to the next, so only a large one costs more than it takes
 -- to do without. A program can change a `Bytes`, so none of its code may run between lending
--- one and the last step.
+-- one and the last time that SQLite reads it.
 has-large: Values -> Bool
 has-large given = case given of
   Positional values -> any-large values
@@ -359,7 +362,7 @@ data %1 Step (r: Region) a
   | End
   | Broken Error
 
-open-cursor: forall (r: Region) access p a. Ref r (Conn access) -> Statement access p a -> p -> [IO] Result Error (Cursor r a)
+open-cursor: forall (r: Region) access rows p a. Ref r (Conn access) -> Statement access rows p a -> p -> [IO] Result Error (Cursor r a)
 open-cursor conn statement given = do
   compiled <-? acquire (conn/raw conn) (conn/statements conn) statement.sql
   let
@@ -396,6 +399,7 @@ next (MkCursor compiled sql decode) = do
 -- | Close a cursor before its end. This fails if what its statement wrote can't be committed.
 close-cursor: forall (r: Region) a. Cursor r a %1 -> [IO] Result Error Unit
 close-cursor (MkCursor compiled sql _) = do
-  ended <- end (address-of compiled) sql
+  code <- ffi/reset (address-of compiled)
+  ended <- checked code (address-of compiled) sql
   release compiled
   ended

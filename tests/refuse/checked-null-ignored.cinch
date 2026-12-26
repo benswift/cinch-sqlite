@@ -10,7 +10,7 @@ snapshot checked = "checked.json"
 
 words: Ref (Conn ReadWrite) -> [IO] Result Error String
 words db = do
-  found <-? sqlite/query-one db maybe-words-of 1
+  found <-? sqlite/query-unique db maybe-words-of 1
   Ok (string/concat found "!")
 
 main: [IO] Int

@@ -58,11 +58,12 @@ meta table SqliteForeignKeyFact =
   { snapshot_module: ModulePath, table_name: String, key_number: Int, ordinal: Int, column_name: String, parent_table: String, parent_column: String
   , on_update: String, on_delete: String }
 
--- | `params_type` and `row_type` are the records of what it takes and gives, and empty if
--- there are none. `makes_row` is false if a table or an earlier statement has the same row.
+-- | `rows` is how many it can give: `none`, `one`, `at most one` or `many`. `params_type` and
+-- `row_type` are the records of what it takes and gives, and empty if there are none.
+-- `makes_row` is false if a table or an earlier statement has the same row.
 #[key(snapshot_module, statement_name)]
 meta table SqliteStatementFact =
-  { snapshot_module: ModulePath, statement_name: String, reads_only: Bool, params_type: String, row_type: String, makes_row: Bool, sql: String }
+  { snapshot_module: ModulePath, statement_name: String, reads_only: Bool, rows: String, params_type: String, row_type: String, makes_row: Bool, sql: String }
 
 -- | `sql_name` has the sign before the name, as in `:id`.
 #[key(snapshot_module, statement_name, ordinal)]

@@ -1,5 +1,8 @@
 {
   "SqliteSnapshotFact": [
-    {"format":2,"sqlite_version":"3.55.0","schema_sql":""}
+    {"format":1,"sqlite_version":"3.55.0","schema_sql":""}
+  ],
+  "SqliteStatementFact": [
+    {"statement_name":"one","reads_only":true,"params_type":"","row_type":"","makes_row":false,"sql":"SELECT 1"}
   ]
 }

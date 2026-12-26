@@ -1,6 +1,6 @@
 {
   "SqliteSnapshotFact": [
-    {"format":1,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT;\n"}
+    {"format":2,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
@@ -28,10 +28,10 @@
     {"table_name":"book","key_number":0,"ordinal":0,"column_name":"author","parent_table":"author","parent_column":"","on_update":"NO ACTION","on_delete":"NO ACTION"}
   ],
   "SqliteStatementFact": [
-    {"statement_name":"add-book","reads_only":false,"params_type":"AddBookParams","row_type":"","makes_row":false,"sql":"INSERT INTO book (author, title, year) VALUES (:author, :title, :year)"},
-    {"statement_name":"books-by","reads_only":true,"params_type":"BooksByParams","row_type":"BooksByRow","makes_row":true,"sql":"SELECT book.id, title, year FROM book JOIN author ON author.id = book.author\nWHERE name = :author AND year >= :since ORDER BY year"},
-    {"statement_name":"mark-read","reads_only":false,"params_type":"","row_type":"","makes_row":false,"sql":"UPDATE book SET is_read = 1 WHERE id = :id"},
-    {"statement_name":"shelf","reads_only":true,"params_type":"","row_type":"ShelfRow","makes_row":true,"sql":"SELECT name, count(book.id) AS books, max(year) AS latest\nFROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name"}
+    {"statement_name":"add-book","reads_only":false,"rows":"none","params_type":"AddBookParams","row_type":"","makes_row":false,"sql":"INSERT INTO book (author, title, year) VALUES (:author, :title, :year)"},
+    {"statement_name":"books-by","reads_only":true,"rows":"many","params_type":"BooksByParams","row_type":"BooksByRow","makes_row":true,"sql":"SELECT book.id, title, year FROM book JOIN author ON author.id = book.author\nWHERE name = :author AND year >= :since ORDER BY year"},
+    {"statement_name":"mark-read","reads_only":false,"rows":"none","params_type":"","row_type":"","makes_row":false,"sql":"UPDATE book SET is_read = 1 WHERE id = :id"},
+    {"statement_name":"shelf","reads_only":true,"rows":"many","params_type":"","row_type":"ShelfRow","makes_row":true,"sql":"SELECT name, count(book.id) AS books, max(year) AS latest\nFROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name"}
   ],
   "SqliteParameterFact": [
     {"statement_name":"add-book","ordinal":0,"sql_name":":author","field_name":"author","holds":"INTEGER","is_nullable":false},

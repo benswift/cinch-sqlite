@@ -96,8 +96,10 @@ fill db = sqlite/transaction db (\_ -> do
 A `ShelfRow` has a `name` that's a `String`, `books` as an `I64` and `latest` as
 an `Option I64`. The tool has worked that out from the tables: `latest` is NULL
 for an author without books, and `name` never is. Leaving out the check for a
-missing year, or passing the year as text, is a type error. A mistake in the SQL
-is an error from the tool:
+missing year, or passing the year as text, is a type error. The type of a
+statement also says how many rows it can give, so `query-opt`, which gives one
+row or none, doesn't take `shelf`. A mistake in the SQL is an error from the
+tool:
 
 ```
 statements.sql:7: books-by: no such column: titel

@@ -1,0 +1,14 @@
+-- A statement that can give several rows is not for a function that gives one.
+-- refuse: type mismatch: expected ManyRows, got AtMostOne
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot checked = "checked.json"
+
+ada: Ref (Conn ReadWrite) -> [IO] Result Error (Option CalledRow)
+ada db = sqlite/query-opt db called "Ada"
+
+main: [IO] Int
+main = 0

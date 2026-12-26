@@ -21,6 +21,7 @@ must fail to compile, for the reason that its second line gives.
 - Two tasks can't use one connection, whether it's given away or lent.
 - A statement takes the type of input that it says, and gives the type of output
   that it says.
+- `exec` only takes a statement without rows.
 - A `Result` can't be dropped by accident. `ignore` drops it on purpose.
 
 And for the statements and tables of a snapshot:
@@ -28,6 +29,8 @@ And for the statements and tables of a snapshot:
 - A call gives every parameter of a statement, with its type. A program can only
   use the columns that the statement gives, and has to deal with those that can
   be NULL.
+- `query-one` only takes a statement that always gives one row, and `query-opt`
+  and `query-each` one that never gives more.
 - A new row of a table has every column for which SQLite has no value of its
   own, and can't have one that SQLite computes. Only a table with a primary key
   has `find`, `update` and `delete`.
@@ -46,6 +49,10 @@ what the tool's table says, and the tool reads a statement as SQLite does. The
 last two are tested with every function and with random statements, and not
 proved. You have to write down the type of the other columns, and the tool
 checks that it's possible there.
+
+How many rows a statement gives rests on the same, and on the keys of the
+tables. If those don't show that there's never a second row, the type says that
+there can be any number.
 
 The type of a parameter is a guess at what you mean, because SQLite takes any
 value almost everywhere. If you write down another one, it has to suit the
@@ -67,6 +74,10 @@ something, in a database that has others.
 - **The number of values and the names of parameters.** SQLite takes a missing
   one to be NULL.
 - **NaN.** SQLite takes that to be NULL too, so a call that passes one fails.
+- **The number of rows,** by the functions that give one. `query-one`,
+  `query-opt`, `query-each` and `query-unique` look for a second row, and fail
+  if there is one. It can be there if the database lacks a key of the snapshot,
+  or if the statement is a `dynamic` one.
 - **The columns of a statement that names them,** as checked statements do,
   once, when it's compiled. So a `SELECT *` fails if the table has changed, and
   doesn't put values in the wrong fields.
@@ -87,8 +98,9 @@ something, in a database that has others.
   tables, views, indexes and triggers are no error.
 - **Migrations.** All that a database lacks run, or none. A database that has
   run other ones than this program's, or more of them, is an error.
-- **That what a statement wrote is committed,** also if the call stops at the
-  first row. SQLite only says so when the statement ends.
+- **That what a statement wrote is committed.** SQLite only says so when the
+  statement ends, so each function goes on to that. `close-cursor` ends one that
+  still has rows.
 
 ## What nothing checks
 
@@ -112,9 +124,9 @@ something, in a database that has others.
   text. Reading them back as text fails if they aren't.
 - What a program does with the address that `raw` gives. It's for calls that the
   library lacks.
-- That a statement changed nothing if its call fails while reading a row. With
-  `RETURNING`, SQLite makes all the changes before it gives the first row. In a
-  `transaction` they're undone.
+- That a statement changed nothing if its call fails while reading a row, or
+  with `SeveralRows`. With `RETURNING`, SQLite makes all the changes before it
+  gives the first row. In a `transaction` they're undone.
 - `BEGIN`, `COMMIT` and `ROLLBACK` in a script or a dynamic statement. Use
   `transaction`, `read-transaction` and `savepoint`.
 - The name in a `pragma`. SQLite ignores one that it doesn't know.

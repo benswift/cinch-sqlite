@@ -10,7 +10,7 @@ import data/string as string
 import sqlite/conn (Conn, ReadWrite, changes)
 import sqlite/error (Error)
 import sqlite/row (Row)
-import sqlite/statement (Positional, Statement, exec, query-opt, query-unique)
+import sqlite/statement (Positional, Statement, exec, query-one, query-opt)
 import sqlite/value (Value)
 
 export Setting (..), Table (..), NoKey, insert, find, update, delete, put, put-set
@@ -49,7 +49,7 @@ insert conn table given =
     values = if list/is-empty set then " DEFAULT VALUES" else string/concat-all
       [" (", string/join (list/map (\(name, _) -> name) set) ", ", ") VALUES (", string/join (list/map (\_ -> "?") set) ", ", ")"]
     sql = string/concat-all ["INSERT INTO ", table.name, values, " RETURNING ", table.columns]
-  in query-unique conn (Statement { sql, columns = table.names, encode = \_ -> Positional (list/map (\(_, value) -> value) set), decode = table.decode }) ()
+  in query-one conn (Statement { sql, columns = table.names, encode = \_ -> Positional (list/map (\(_, value) -> value) set), decode = table.decode }) ()
 
 -- | The row with a key, if there is one.
 find: forall access row new change key. Ref (Conn access) -> Table row new change key -> key -> [IO] Result Error (Option row)

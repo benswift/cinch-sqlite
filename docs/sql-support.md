@@ -144,6 +144,29 @@ A parameter is one value. To pass a list, encode it as JSON:
 SELECT title FROM book WHERE id IN (SELECT value FROM json_each(:ids));
 ```
 
+## How many rows
+
+The tool works out how many rows a statement can give, and that decides which
+functions can run it:
+
+| functions                                            | the statement                                                                                                            |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `query-one`                                          | always gives one row: it has an aggregate and no `GROUP BY` or `HAVING`, or it's an `INSERT` of one row with `RETURNING` |
+| `query-opt`, `query-each`                            | never gives a second row: it looks for one by a key, as in `WHERE id = :id`, it has `LIMIT 1`, or `query-one` can run it |
+| `query`, `query-fold`, `open-cursor`, `query-unique` | is any that has columns                                                                                                  |
+| `exec`, `exec-count`, `exec-each`                    | has no columns                                                                                                           |
+
+A key is the number of a row, the primary key, or all columns of a `UNIQUE`
+constraint or index. What it's compared with has to be the same for every row,
+such as a parameter or a column of another row that's found by its key. That
+works through joins, views and subqueries as well.
+[How many rows a statement gives](decisions/how-many-rows.md) has the reasoning,
+and the cases where a key isn't enough.
+
+If a statement can only give one row for a reason that the tool doesn't see, use
+`query-unique`. It fails unless there's exactly one. If any of several rows will
+do, say so with `LIMIT 1`.
+
 ## Names in Cinch
 
 | in the files        | in Cinch                                                                                                                                                       |
@@ -168,6 +191,4 @@ it.
 - SQL functions that a program adds at run time. The library can't add any yet,
   and the tool wouldn't know them.
 - Attached databases. The tool knows only the tables of your schema.
-- How many rows a statement gives. You choose between `query`, `query-opt`,
-  `query-one` and `query-unique`.
 - `CHECK` constraints and foreign keys don't change a type.

@@ -1,0 +1,14 @@
+-- One that gives a row is not for exec, which would drop it.
+-- refuse: type mismatch: expected I64, got Unit
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot checked = "checked.json"
+
+count: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+count db = sqlite/exec db has-friends 1
+
+main: [IO] Int
+main = 0

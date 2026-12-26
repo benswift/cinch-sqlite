@@ -10,8 +10,8 @@ import effect/file (fs-symlink)
 import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite (
-  Blob, Broken, Conn, End, Error, Failed, Integer, Next, Null, ReadOnly, ReadWrite, Real, Row,
-  Statement, Text, Utf8, Value
+  Blob, Broken, Conn, End, Error, Failed, Integer, ManyRows, Next, Null, ReadOnly, ReadWrite, Real,
+  Row, Statement, Text, Utf8, Value
 )
 import sqlite as sqlite
 import support/check (assert-list, because, failing, in-memory, run-cases)
@@ -151,17 +151,20 @@ shape db = do
 results: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 results db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1), (2), (3)"
-  let from = sqlite/dynamic "SELECT i FROM n WHERE i >= ? ORDER BY i" (\row -> sqlite/integer row 0)
   all <-? sqlite/query db from [Integer 2]
   nobody <-? sqlite/query db from [Integer 9]
-  first <-? sqlite/query-opt db from [Integer 2]
-  no-first <-? sqlite/query-opt db from [Integer 9]
-  one <-? sqlite/query-one db from [Integer 1]
+  last <-? sqlite/query-opt db from [Integer 3]
+  no-last <-? sqlite/query-opt db from [Integer 9]
+  first <- sqlite/query-opt db from [Integer 2]
+  one <-? sqlite/query-one db from [Integer 3]
   no-one <- sqlite/query-one db from [Integer 9]
+  ones <- sqlite/query-one db from [Integer 2]
   only <-? sqlite/query-unique db from [Integer 3]
   several <- sqlite/query-unique db from [Integer 2]
   none <- sqlite/query-unique db from [Integer 9]
-  each <-? sqlite/query-each db from [[Integer 3], [Integer 9], [Integer 1]]
+  let same = sqlite/dynamic "SELECT i FROM n WHERE i = ?" (\row -> sqlite/integer row 0)
+  each <-? sqlite/query-each db same [[Integer 3], [Integer 9], [Integer 1]]
+  stopped <- sqlite/query-each db from [[Integer 3], [Integer 1]]
   sum <-? sqlite/query-fold db from [Integer 1] 0 (\total i -> wrapping-add-i64 total i)
   _ <-? sqlite/exec db (sqlite/command "UPDATE n SET i = i + 10 WHERE i > ?") [Integer 1]
   changed <- sqlite/changes db
@@ -172,19 +175,25 @@ results db = do
   unmoved <-? sqlite/exec-count db remove [Integer 13]
   Ok [assert-eq "all" [2, 3] all
      , assert-eq "none" [] nobody
-     , assert-eq "the first" (Some 2) first
-     , assert-eq "no first" None no-first
-     , assert-eq "one" 1 one
+     , assert-eq "one that can be missing" (Some 3) last
+     , assert-eq "and is" None no-last
+     , because "and is there with others" "there are several such rows" first
+     , assert-eq "one" 3 one
      , because "not one" "there is no such row" no-one
+     , because "more than one" "there are several such rows" ones
      , assert-eq "the only one" 3 only
      , because "several" "there are several such rows" several
      , because "none at all" "there is no such row" none
-     , assert-eq "the first for each" [Some 3, None, Some 1] each
+     , assert-eq "one for each" [Some 3, None, Some 1] each
+     , because "several for one of them" "there are several such rows" stopped
      , assert-eq "a fold" 6 sum
      , assert-eq "rows changed" 2 changed
      , assert-eq "the row added" 14 added
      , assert-eq "rows removed" 2 removed
      , assert-eq "nothing to remove" 0 unmoved]
+
+from: forall access rows. Statement access rows (List Value) I64
+from = sqlite/dynamic "SELECT i FROM n WHERE i >= ? ORDER BY i" (\row -> sqlite/integer row 0)
 
 nesting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 nesting db = do
@@ -192,7 +201,7 @@ nesting db = do
   pairs <-? after db 0
   Ok [assert-eq "each row's own rows" [(1, 2), (1, 3), (2, 3)] pairs]
 
-later: forall access. Statement access (List Value) I64
+later: forall access rows. Statement access rows (List Value) I64
 later = sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> sqlite/integer row 0)
 
 -- | Pairs of a number and a later one, with the same statement at both levels.
@@ -275,7 +284,7 @@ cursors db = do
      , assert-eq "the statement afterwards" [1, 2, 3, 4] again
      , assert-eq "one that can't be opened" "no such table: nowhere" no-table]
 
-beginning: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error (Option I64)
+beginning: Ref (Conn ReadWrite) -> Statement ReadWrite ManyRows (List Value) I64 -> [IO] Result Error (Option I64)
 beginning db from = do
   cursor <-? sqlite/open-cursor db from [Integer 0]
   step <- sqlite/next cursor
@@ -287,7 +296,7 @@ beginning db from = do
     Broken failed -> Err failed
 
 -- | The rows of one statement twice, from different places.
-side-by-side: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error (List (I64, I64))
+side-by-side: Ref (Conn ReadWrite) -> Statement ReadWrite ManyRows (List Value) I64 -> [IO] Result Error (List (I64, I64))
 side-by-side db from = do
   every <-? sqlite/open-cursor db from [Integer 0]
   opened <- sqlite/open-cursor db from [Integer 2]
@@ -367,13 +376,29 @@ large db = do
     body <-? sqlite/blob row 0
     change meddled
     Ok (body == many-of 7))) [Blob meddled]
+  let
+    mislaid = many-of 4
+    after = many-of 4
+  change after
+  _ <-? sqlite/exec db add [Integer 7, Blob after, Null]
+  -- This looks for another row once the program has changed the value
+  found <-? sqlite/query-opt db (sqlite/dynamic "SELECT at FROM big WHERE +body = ?1" (\row -> do
+    change mislaid
+    sqlite/integer row 0)) [Blob mislaid]
+  let given = many-of 8
+  written <-? sqlite/query-one db (sqlite/dynamic "INSERT INTO big VALUES (?, ?, NULL) RETURNING body" (\row -> do
+    change given
+    sqlite/blob row 0)) [Integer 8, Blob given]
+  kept <-? sqlite/query-one db (sqlite/dynamic "SELECT body FROM big WHERE at = 8" (\row -> sqlite/blob row 0)) []
   Ok [assert "what was stored" (list/map (\pair -> case pair of (body, _) -> body) stored == [many-of 1, many-of 3, many-of 4, many-of 6])
      , assert "long texts beside them" (list/map (\pair -> case pair of (_, note) -> note) stored == [Text long, Text long, Null, Text "short"])
      , failing "the same one again" (\failed -> sqlite/is-unique failed) again
      , assert "one that a statement gives back" (back == many-of 6)
      , assert-eq "looking for several" [Some 4, None, Some 3] each
      , assert-eq "by name" 3 named
-     , assert-eq "one that changes while the rows are read" [True, True, True, True, True] rows]
+     , assert-eq "one that changes while the rows are read" [True, True, True, True, True] rows
+     , assert-eq "one that changes before the last step" (Some 4) found
+     , assert "one that changes once it's written" (written == many-of 8 && kept == many-of 8)]
 
 many-of: U8 -> Bytes
 many-of one = bytes/from-u8s (list/replicate 5000 one)
@@ -475,7 +500,7 @@ late-failure db = do
      , assert-eq "nothing stays" 0 pets
      , assert-eq "a pet with an owner" (Some 1) added]
 
-closing-early: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error Unit
+closing-early: forall rows. Ref (Conn ReadWrite) -> Statement ReadWrite rows (List Value) I64 -> [IO] Result Error Unit
 closing-early db adding = do
   cursor <-? sqlite/open-cursor db adding [Integer 5]
   step <- sqlite/next cursor

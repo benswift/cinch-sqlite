@@ -35,12 +35,13 @@ kinds db = do
   two <-? sqlite/query-one db add-thing (AddThingParams { ..full, maybe-whole = None, maybe-fraction = None, maybe-words = None, maybe-raw = None, maybe-anything = Null })
   _ <-? sqlite/exec db add-words (string/to-bytes "bytes")
   words <-? sqlite/query-opt db words-of 3
-  some <-? sqlite/query-one db maybe-words-of one
-  none <-? sqlite/query-one db maybe-words-of two
+  some <-? sqlite/query-unique db maybe-words-of one
+  none <-? sqlite/query-unique db maybe-words-of two
+  neither <- sqlite/query-unique db maybe-words-of 9
   count <-? sqlite/query-one db having-anything (Text "any")
   all <-? sqlite/query db things ()
-  other <-? sqlite/query-one db retyped 3
-  wrong <- sqlite/query-one db retyped 1
+  other <-? sqlite/query-unique db retyped 3
+  wrong <- sqlite/query-unique db retyped 1
   Ok [assert-list "the new keys" [1, 2] [one, two]
      , assert-list "each value comes back"
          ["1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
@@ -48,6 +49,7 @@ kinds db = do
          , "3 0 0e0 bytes 0 0 - - - - NULL"] (map shown all)
      , assert-eq "a text from bytes" (Some "bytes") words
      , assert-list "a text that can be missing" [Some "two", None] [some, none]
+     , because "a row that can be missing" "there is no such row" neither
      , assert-eq "a value of any class" 2 count
      , assert-eq "types that the file gives" "0 0e0 bytes 3 -" (string/join
          [string/from-i64 other.anything, fraction other.whole, show other.words, string/from-i64 other.row-number, option/maybe "-" string/from-i64 other.maybe-whole] " ")
@@ -76,7 +78,7 @@ statements db = do
   anybody <-? sqlite/query db named-page (NamedPageParams { name = None, size = 2, page = 2 })
   somebody <-? sqlite/query db named-page (NamedPageParams { name = Some "Cy", size = 2, page = 1 })
   _ <-? sqlite/query-one db add-thing full
-  result <-? sqlite/query-one db calculated (CalculatedParams { words = "hey", factor = 2.0, whole = 47, id = 1 })
+  result <-? sqlite/query-unique db calculated (CalculatedParams { words = "hey", factor = 2.0, whole = 47, id = 1 })
   numbers <-? sqlite/query db small-numbers ()
   _ <-? sqlite/exec db name-language (NameLanguageParams { code = "de", name = "Deutsch" })
   german <-? sqlite/find db language-table "de"
@@ -84,7 +86,9 @@ statements db = do
   _ <-? sqlite/exec db rename (RenameParams { id = 3, name = "Di", nick = None })
   renamed <-? sqlite/query db called "Di"
   loose <-? sqlite/query-one db loosely (Integer 5)
+  -- One that always gives a row is also one that gives one at most
   age <-? sqlite/query-one db average-age 2000
+  ages <-? sqlite/query-each db average-age [2000, 2015]
   _ <-? sqlite/exec db forget-everybody ()
   ageless <-? sqlite/query-one db average-age 2000
   _ <-? sqlite/exec-each db add-page [AddPageParams { title = "SQL", body = "tables of rows" }, AddPageParams { title = "Cinch", body = "types" }]
@@ -104,6 +108,7 @@ statements db = do
      , assert-list "a change" [3] (map (\one -> one.id) renamed)
      , assert-eq "a value of any class" (Integer 5) loose.what
      , assert-eq "an average" (Some "7.833333333333333e1") (option/map fraction age)
+     , assert-list "for two years" [Some (Some "7.833333333333333e1"), Some (Some "9.333333333333333e1")] (map (option/map (option/map fraction)) ages)
      , assert "an average of nothing" (option/is-none ageless)
      , assert-eq "full-text search" ["1 SQL tables of [rows]"] (map (\one -> string/join [string/from-i64 one.rowid, one.title, one.found] " ") pages)]
 
@@ -158,10 +163,16 @@ keys db = do
 
 changed: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 changed db = do
-  _ <-? sqlite/exec-script db "CREATE TABLE thing (id INTEGER PRIMARY KEY, whole INT); CREATE TABLE person (id TEXT, name TEXT, nick TEXT, born INT); INSERT INTO person VALUES ('x', 'Ada', NULL, 1815), (NULL, 'Bob', NULL, 1900)"
+  _ <-? sqlite/exec-script db "CREATE TABLE thing (id INTEGER, whole INT, fraction REAL, words TEXT); INSERT INTO thing (id, words) VALUES (1, 'one'), (2, 'two'), (2, 'three'); CREATE TABLE person (id TEXT, name TEXT, nick TEXT, born INT); INSERT INTO person VALUES ('x', 'Ada', NULL, 1815), (NULL, 'Bob', NULL, 1900)"
   fewer <- sqlite/query db things ()
   other <- sqlite/query db called "Ada"
   missing <- sqlite/query db called "Bob"
-  Ok [because "a column that has gone" "it has no column \"fraction\"" fewer
+  one <-? sqlite/query-opt db words-of 1
+  twice <- sqlite/query-opt db words-of 2
+  each <- sqlite/query-each db words-of [1, 2]
+  Ok [because "a column that has gone" "it has no column \"raw\"" fewer
      , because "a column of another type" "column id should hold INTEGER, and holds TEXT" other
-     , because "a NULL that shouldn't be there" "column id should hold INTEGER, and holds NULL" missing]
+     , because "a NULL that shouldn't be there" "column id should hold INTEGER, and holds NULL" missing
+     , assert-eq "a key that's in it once" (Some "one") one
+     , because "a key that's in it twice" "there are several such rows" twice
+     , because "one of several keys" "there are several such rows" each]

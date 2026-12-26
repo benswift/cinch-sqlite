@@ -1,10 +1,10 @@
 -- A cursor borrows its connection, which has to stay open.
 -- refuse: cannot consume `db` while it is still borrowed
 
-import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
+import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)
 import sqlite as sqlite
 
-work: Statement ReadWrite Unit I64 -> [IO] Result Error Unit
+work: Statement ReadWrite ManyRows Unit I64 -> [IO] Result Error Unit
 work numbers = do
   db <-? sqlite/open-in-memory
   opened <- sqlite/open-cursor db numbers ()

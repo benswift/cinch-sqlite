@@ -11,6 +11,7 @@ import data/string as string
 import text/json as json
 
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
+import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/values (Class, class-name)
 import sqlite (Migration, Migrations)
@@ -25,7 +26,7 @@ render version schema migrations bindings =
   in string/concat-all
     ["{\n"
     , string/join (map facts
-        [("SqliteSnapshotFact", [[("format", JNum 1), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
+        [("SqliteSnapshotFact", [[("format", JNum 2), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
         , ("SqliteMigrationFact", option/maybe [] (\all -> map migration-fact (list/indexed all.steps)) migrations)
         , ("SqliteShapeFact", option/maybe [] (\all -> [[("shape", optional all.shape)]]) migrations)
         , ("SqliteTableFact", map table-fact tables)
@@ -130,6 +131,7 @@ statement-fact: Statement-binding -> List (String, Json)
 statement-fact one =
   [("statement_name", JStr one.name)
   , ("reads_only", JBool one.reads-only)
+  , ("rows", JStr (count-name one.rows))
   , ("params_type", optional one.params)
   , ("row_type", optional one.row)
   , ("makes_row", JBool (one.makes-row && option/is-some one.row))

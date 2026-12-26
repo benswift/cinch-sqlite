@@ -1,10 +1,10 @@
 -- So does a statement that reads its rows with the connection.
 -- refuse: cannot consume `db` while it is still borrowed
 
-import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
+import sqlite (Conn, Error, ExactlyOne, ReadWrite, Statement, Value)
 import sqlite as sqlite
 
-nested: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64
+nested: Ref (Conn ReadWrite) -> Statement ReadWrite ExactlyOne (List Value) I64
 nested db = sqlite/dynamic "SELECT 1" (\_ ->
   sqlite/query-one db (sqlite/dynamic "SELECT 2" (\row -> sqlite/integer row 0)) [])
 

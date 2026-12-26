@@ -1,0 +1,14 @@
+-- One that can give none is not for a function that always gives a row.
+-- refuse: type mismatch: expected AtMostOne, got ExactlyOne
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot checked = "checked.json"
+
+words: Ref (Conn ReadWrite) -> [IO] Result Error String
+words db = sqlite/query-one db words-of 1
+
+main: [IO] Int
+main = 0

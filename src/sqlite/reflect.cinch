@@ -42,7 +42,7 @@ import sqlite/error (Error)
 import sqlite/migration (Migration, Migrations)
 import sqlite/row (Row)
 import sqlite/row as row
-import sqlite/statement (Positional, Statement, Values)
+import sqlite/statement (AtMostOne, ManyRows, Positional, Statement, Values, ZeroRows)
 import sqlite/table (NoKey, Set, Setting, Table, Unset, put, put-set)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value, or-null)
 
@@ -171,9 +171,20 @@ meta gives-type s gives = if s.row_type /= "" then quote-type { $(intern s.row_t
   Cons r _ -> host-type r.holds r.is_nullable
   Nil -> quote-type { Unit }
 
+-- | One that only reads is for any connection. One that always gives a row is also one that
+-- gives one at most, so any function takes it.
 meta statement-type: SqliteStatementFact -> reflect/TypeExpr -> reflect/TypeExpr -> reflect/TypeExpr
-meta statement-type s takes gives =
-  if s.reads_only then quote-type { forall access. Statement access $(takes) $(gives) } else quote-type { Statement ReadWrite $(takes) $(gives) }
+meta statement-type s takes gives = case s.rows of
+  "one" -> if s.reads_only then quote-type { forall access rows. Statement access rows $(takes) $(gives) }
+    else quote-type { forall rows. Statement ReadWrite rows $(takes) $(gives) }
+  _ -> if s.reads_only then quote-type { forall access. Statement access $(rows-type s.rows) $(takes) $(gives) }
+    else quote-type { Statement ReadWrite $(rows-type s.rows) $(takes) $(gives) }
+
+meta rows-type: String -> reflect/TypeExpr
+meta rows-type rows = case rows of
+  "none" -> quote-type { ZeroRows }
+  "at most one" -> quote-type { AtMostOne }
+  _ -> quote-type { ManyRows }
 
 meta encoder: SqliteStatementFact -> List SqliteParameterFact -> ExprAst
 meta encoder s takes =
@@ -360,6 +371,6 @@ meta rule report-missing-snapshot = do
 
 meta rule report-other-format = do
   s <- SqliteSnapshotFact
-  guard (s.format /= 1)
+  guard (s.format /= 2)
   insert compiler/Diagnostic (
     diag/error "E-SQLITE-FORMAT" current-span ("another version of cinch-sqlite wrote the snapshot of the module " <> reflect/module-path-name s.snapshot_module <> ". Write it again"))

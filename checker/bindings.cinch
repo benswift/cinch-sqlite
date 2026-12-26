@@ -12,6 +12,7 @@ import checker/names (apart, field-name, is-plain, is-value-name, type-name)
 import checker/parameters (bare, types-of, with-types)
 import checker/parse (Grammar, grammar)
 import checker/results (Outcome, decided, known)
+import checker/rows (Count)
 import checker/schema (Column, Ordinary, Schema, Table)
 import checker/schema as schema
 import checker/scope (Scope)
@@ -45,6 +46,8 @@ data Statement-binding =
   , params: Option String
   -- ^ the type of what it takes, if that's a record
   , gives: List Field
+  , rows: Count
+  -- ^ how many of them there can be
   , row: Option String
   , makes-row: Bool
   -- ^ whether that type is made for this one, and not for a table or an earlier statement
@@ -141,7 +144,7 @@ statement-binding db syntax scope asked =
           let
             statement = read syntax words
             takes = parameters scope statement asked.takes description.parameters
-            (columns, _) = known (with-types scope takes.types) statement description
+            (columns, rows) = known (with-types scope takes.types) statement description
             (outcomes, wrong-gives) = decided columns asked.gives
             gives = map (\one -> Field { sql = one.name, field = field-name one.name, holds = one.holds, nullable = one.nullable }) outcomes
             problems = takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
@@ -152,7 +155,7 @@ statement-binding db syntax scope asked =
               , takes = if list/length takes.fields > 1 then takes.fields else map (\one -> Field { ..one, field = "" }) takes.fields
               , params = if list/length takes.fields > 1 then Some (type-name asked.name <> "Params") else None
               , gives = map (\one -> Field { ..one, sql = if is-plain one.sql then one.sql else "", field = if is-record then one.field else "" }) gives
-              , row = if is-record then Some (begins <> "Row") else None
+              , rows, row = if is-record then Some (begins <> "Row") else None
               })
             else Err (map wrong (list/nub problems))
 

@@ -1,10 +1,10 @@
 -- And gives the type that it says.
 -- refuse: type mismatch: expected I64, got String
 
-import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
+import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)
 import sqlite as sqlite
 
-work: Ref (Conn ReadWrite) -> Statement ReadWrite I64 I64 -> [IO] Result Error (List String)
+work: Ref (Conn ReadWrite) -> Statement ReadWrite ManyRows I64 I64 -> [IO] Result Error (List String)
 work db by-number = sqlite/query db by-number 7
 
 main: [IO] Int
