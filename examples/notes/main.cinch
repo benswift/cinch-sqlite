@@ -1,0 +1,70 @@
+-- Notes in a file that lasts longer than this version of the program.
+import data/option as option
+import data/string as string
+
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Unset)
+import sqlite/reflect
+
+snapshot notes = "notes.json"
+
+main: [IO] Int
+main = do
+  outcome <- upgrade-and-use "notes.db"
+  case outcome of
+    Ok lines -> say 0 lines
+    Err failed -> say 1 [sqlite/explain failed]
+
+upgrade-and-use: String -> [IO] Result Error (List String)
+upgrade-and-use path = do
+  _ <-? as-the-first-version path
+  use path
+
+-- | Open the notes, and bring the file to the tables that this program was built with.
+open-notes: String -> [IO] Result Error (Conn ReadWrite)
+open-notes path = do
+  db <-? sqlite/open path
+  updated <- sqlite/migrate (borrow db) migrations
+  case updated of
+    Ok _ -> Ok db
+    Err failed -> do
+      sqlite/close db
+      Err failed
+
+use: String -> [IO] Result Error (List String)
+use path = do
+  db <-? open-notes path
+  found <- add-and-list (borrow db)
+  sqlite/close db
+  rows <-? found
+  Ok (map line rows)
+
+add-and-list: Ref (Conn ReadWrite) -> [IO] Result Error (List TaggedRow)
+add-and-list db = sqlite/transaction db (\_ -> do
+  prune <-? sqlite/insert db note-table (NoteNew { id = Unset, text = "Prune the plum tree", due = Some 20820 })
+  _ <-? sqlite/exec-each db tag-note
+    [ TagNoteParams { note = 1, name = "garden" }
+    , TagNoteParams { note = prune.id, name = "garden" } ]
+  sqlite/query db tagged "garden")
+
+-- | A file from the first version, which had dates as text. A test of an upgrade starts like
+-- this.
+as-the-first-version: String -> [IO] Result Error Unit
+as-the-first-version path = do
+  db <-? sqlite/open path
+  made <- with-first-tables (borrow db)
+  sqlite/close db
+  made
+
+with-first-tables: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+with-first-tables db = do
+  _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
+  sqlite/exec-script db "INSERT INTO note (text, due) VALUES ('Water the lemon tree', '2026-12-28')"
+
+line: TaggedRow -> String
+line row = string/concat-all [row.text, ", day ", option/maybe "unknown" string/from-i64 row.due]
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code

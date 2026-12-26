@@ -1,0 +1,47 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":1,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  due INT -- days since 1970\n) STRICT;\n\nCREATE TABLE tag (\n  note INT NOT NULL REFERENCES note ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  PRIMARY KEY (note, name)\n) STRICT, WITHOUT ROWID;\n"}
+  ],
+  "SqliteMigrationFact": [
+    {"number":1,"migration_name":"0001-first","checksum":"c46a2966a884ddf8","fingerprint":"6f712dd620667dee","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  due TEXT\n) STRICT;\n"},
+    {"number":2,"migration_name":"0002-tags","checksum":"f59c7f59ad8c20f6","fingerprint":"fe382809283b8f47","sql":"CREATE TABLE tag (\n  note INT NOT NULL REFERENCES note ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  PRIMARY KEY (note, name)\n) STRICT, WITHOUT ROWID;\n"},
+    {"number":3,"migration_name":"0003-days","checksum":"b94b79e9a947c746","fingerprint":"a8c923954616286d","sql":"-- A date is a number of days from here on. SQLite can't change the type of a column, so this\n-- makes a new table.\n-- skip losses: every date in the old column is one that julianday() knows\nCREATE TABLE new_note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  due INT\n) STRICT;\n\nINSERT INTO new_note (id, text, due)\nSELECT id, text, julianday(due) - julianday('1970-01-01') FROM note;\n\nDROP TABLE note;\nALTER TABLE new_note RENAME TO note;\n"}
+  ],
+  "SqliteShapeFact": [
+    {"shape":"[[\"note\",\"column 1: id INTEGER, key 1\"],[\"note\",\"column 2: text TEXT NOT NULL\"],[\"note\",\"column 3: due INT\"],[\"note\",\"table STRICT\"],[\"tag\",\"column 1: note INT NOT NULL, key 1\"],[\"tag\",\"column 2: name TEXT NOT NULL, key 2\"],[\"tag\",\"reference (note) to note ON UPDATE NO ACTION ON DELETE CASCADE\"],[\"tag\",\"table STRICT WITHOUT ROWID\"]]"}
+  ],
+  "SqliteTableFact": [
+    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Note","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  due INT -- days since 1970\n) STRICT"},
+    {"table_name":"tag","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"tag","sql":"CREATE TABLE tag (\n  note INT NOT NULL REFERENCES note ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  PRIMARY KEY (note, name)\n) STRICT, WITHOUT ROWID"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":1,"column_name":"text","field_name":"text","declared_type":"TEXT","holds":"TEXT","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":2,"column_name":"due","field_name":"due","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"tag","ordinal":0,"column_name":"note","field_name":"note","declared_type":"INT","holds":"INTEGER","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"tag","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","is_nullable":false,"key_position":2,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [
+    {"index_name":"sqlite_autoindex_tag_1","table_name":"tag","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+  ],
+  "SqliteIndexColumnFact": [
+    {"index_name":"sqlite_autoindex_tag_1","ordinal":0,"column_name":"note","is_descending":false,"collation":"BINARY"},
+    {"index_name":"sqlite_autoindex_tag_1","ordinal":1,"column_name":"name","is_descending":false,"collation":"BINARY"}
+  ],
+  "SqliteForeignKeyFact": [
+    {"table_name":"tag","key_number":0,"ordinal":0,"column_name":"note","parent_table":"note","parent_column":"","on_update":"NO ACTION","on_delete":"CASCADE"}
+  ],
+  "SqliteStatementFact": [
+    {"statement_name":"tag-note","reads_only":false,"params_type":"TagNoteParams","row_type":"","makes_row":false,"sql":"INSERT INTO tag (note, name) VALUES (:note, :name)"},
+    {"statement_name":"tagged","reads_only":true,"params_type":"","row_type":"TaggedRow","makes_row":true,"sql":"SELECT text, due FROM note JOIN tag ON tag.note = note.id WHERE name = :name ORDER BY due"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"tag-note","ordinal":0,"sql_name":":note","field_name":"note","holds":"INTEGER","is_nullable":false},
+    {"statement_name":"tag-note","ordinal":1,"sql_name":":name","field_name":"name","holds":"TEXT","is_nullable":false},
+    {"statement_name":"tagged","ordinal":0,"sql_name":":name","field_name":"","holds":"TEXT","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"tagged","ordinal":0,"sql_name":"text","field_name":"text","holds":"TEXT","is_nullable":false},
+    {"statement_name":"tagged","ordinal":1,"sql_name":"due","field_name":"due","holds":"INTEGER","is_nullable":true}
+  ]
+}

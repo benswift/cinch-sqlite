@@ -11,15 +11,18 @@ done.
   snapshot, and the compiler makes types for the rows of a table from it.
 - **M4, checked statements in files.** A wrong table, column or type in a `.sql`
   file or in a call stops the build, without a database at hand.
+- **M3, migrations.** The tool checks numbered SQL files against the schema and
+  tries them with rows, and `migrate` runs what a database lacks.
 - **postie on the library.** Its fixed statements are checked. It passes its
   tests on Linux and macOS, and makes a full index and searches as fast as
   before.
 
 ## Later
 
-- **M3, migrations.** Ordered SQL files, checksums, a check that each old schema
-  upgrades to the present one. It needs a program with data that can't be made
-  again, and [podunk](https://github.com/benswift/podunk) has some.
+- **M3 in a program that needs it.** The data of
+  [podunk](https://github.com/benswift/podunk) can't be made again, so its
+  tables are the first test of the migrations. Done when it upgrades a database
+  of each of its versions with them.
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
 - **The compiler that's written in Cinch.** The test programs and the example

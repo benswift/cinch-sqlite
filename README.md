@@ -11,8 +11,8 @@ checked, when, and what isn't.
 
 [postie](https://github.com/benswift/postie), a search engine for mail, and
 [hansard](https://github.com/benswift/hansard), a search for what you typed to
-coding agents, run on this library. There are no migrations yet and no way to
-write SQL inside a Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
+coding agents, run on this library. There's no way yet to write SQL inside a
+Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
 
 ## Example
 
@@ -104,6 +104,44 @@ statements.sql:7: books-by: no such column: titel
 
 [docs/sql-support.md](docs/sql-support.md) says what the tool can tell by
 itself, what the comments can say, and how names are made.
+
+## Migrations
+
+A program whose databases should outlive a version of it keeps every change to
+the tables in a numbered file. [examples/notes](examples/notes) has three, and
+this is the second, `migrations/0002-tags.sql`:
+
+```sql
+CREATE TABLE tag (
+  note INT NOT NULL REFERENCES note ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  PRIMARY KEY (note, name)
+) STRICT, WITHOUT ROWID;
+```
+
+The tool runs them and compares what they make with `schema.sql`. It also tries
+each new one on tables with rows, where many mistakes first show:
+
+```sh
+cinch-sqlite notes.json --schema schema.sql --migrations migrations/*.sql --statements statements.sql
+```
+
+`migrate` then runs those that a database lacks, in one transaction:
+
+```cinch
+-- | Open the notes, and bring the file to the tables that this program was built with.
+open-notes: String -> [IO] Result Error (Conn ReadWrite)
+open-notes path = do
+  db <-? sqlite/open path
+  updated <- sqlite/migrate (borrow db) migrations
+  case updated of
+    Ok _ -> Ok db
+    Err failed -> do
+      sqlite/close db
+      Err failed
+```
+
+[docs/migrations.md](docs/migrations.md) is the guide.
 
 ## SQL that's put together at run time
 

@@ -39,13 +39,34 @@ asks the real database about each statement at compile time.
 [SQLDelight](https://github.com/sqldelight/sqldelight/tree/20a8d09f703e9bf9764e8be1b87ddebf34d948e4)
 has its own SQL parser and makes Kotlin from named queries in files.
 
-- **Taken:** a file of named statements next to the schema. Its check that every
-  old schema upgrades to the present one is the model for the migrations of M3.
+- **Taken:** a file of named statements next to the schema. The schema files
+  also
+  [describe the present tables](https://github.com/sqldelight/sqldelight/blob/20a8d09f703e9bf9764e8be1b87ddebf34d948e4/docs/common/migrations.md)
+  while there are migrations, and a task compares the two.
+- **Different:** it verifies the migrations from database files of old versions,
+  which somebody has to save. Here they start from nothing, so every version
+  between is tried.
 - **Left out:** its own grammar of SQL, which has to follow SQLite's for ever.
 - **A warning:** the type of a `CASE` is
   [that of its first branch](https://github.com/sqldelight/sqldelight/blob/20a8d09f703e9bf9764e8be1b87ddebf34d948e4/sqldelight-compiler/src/main/kotlin/app/cash/sqldelight/core/lang/util/ExprUtil.kt#L205).
   Here an expression whose type SQLite doesn't give is an error that says what
   to write.
+
+## Migration libraries for Rust
+
+- **[SQLx](https://github.com/transact-rs/sqlx/blob/b509740f5f65c31547f9565ffbb69809926abdda/sqlx-core/src/migrate/migrator.rs)**
+  keeps names and checksums in a table, and stops if a file has changed or is
+  missing. Each migration has a transaction of its own. The checksum is over the
+  bytes of the file, so a comment can't change.
+- **[rusqlite_migration](https://github.com/cljoly/rusqlite_migration/blob/5064861787f6f0d8123561eb8af94a03edbaf6d8/rusqlite_migration/src/lib.rs)**
+  runs all that are missing in one transaction, as `migrate` does. It counts
+  them in `user_version`, so it can't notice a changed one. It checks foreign
+  keys only after migrations that ask for it.
+- **[refinery](https://github.com/rust-db/refinery/blob/d0e34a38be44b4bba617116e95f33efb98309588/refinery_core/src/runner.rs)**
+  also has a table with checksums, and can run all in one transaction.
+
+None of the three compares the result with a schema, or tries a migration on
+tables with rows.
 
 ## syntaqlite
 

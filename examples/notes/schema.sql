@@ -1,0 +1,11 @@
+CREATE TABLE note (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  due INT -- days since 1970
+) STRICT;
+
+CREATE TABLE tag (
+  note INT NOT NULL REFERENCES note ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  PRIMARY KEY (note, name)
+) STRICT, WITHOUT ROWID;

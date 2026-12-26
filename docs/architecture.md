@@ -33,6 +33,7 @@ on those above it:
 | `table`       | `Table`, and a row's `insert`, `find`, `update` and `delete`         |
 | `transaction` | `transaction`, `read-transaction` and `savepoint`                    |
 | `backup`      | `backup`                                                             |
+| `migration`   | `Migration`, `migrate`, and what the schema of a database is         |
 | `catalog`     | the facts in a snapshot, as tables that the compiler can query       |
 | `reflect`     | the rules that make declarations from those facts                    |
 
@@ -71,6 +72,19 @@ call one that says so. Reading rows has no bound that the compiler could know.
 The loops count down from the largest `I64`, which no statement reaches, and
 that makes the proof.
 
+### Migrations
+
+`migrate` first finds out where a database is. Its table `_cinch_migrations`
+says what it has run. Without that table, its schema decides: each migration in
+the snapshot has a fingerprint of the schema that it leaves. The others run in
+one transaction. At the end, and at every later start, the whole schema is
+compared with the one in the snapshot.
+
+For that, a schema is a sorted JSON list with a line for each table, column,
+key, reference, index and trigger, which one query makes from SQLite's pragmas.
+The fingerprint is a hash of this list. If two lists differ, a second query
+names the differences.
+
 ### Memory
 
 SQLite copies a text or a blob when it's bound, so nothing that it keeps points
@@ -89,6 +103,8 @@ doesn't. The type of a view keeps it inside the function that reads the row.
 | `results`    | works out what each column of the result holds                                                                |
 | `names`      | makes the names in Cinch                                                                                      |
 | `bindings`   | puts these together, and finds what would have the same name                                                  |
+| `migrations` | runs the migrations, and compares them with the schema and with earlier snapshots                             |
+| `trial`      | runs a migration on tables with rows, and looks for what's lost                                               |
 | `snapshot`   | writes the JSON                                                                                               |
 | `main`       | reads the command line and the files                                                                          |
 
@@ -104,6 +120,10 @@ answer:
 
 If neither SQLite nor these rules give a type, the tool reports it and says what
 to write. [sql-support.md](sql-support.md) lists the rules.
+
+For migrations it also uses the words of a statement: to find where each one in
+a file ends, to compare two of them, and to find the values that a CHECK
+constraint allows.
 
 `mise run test:random` tests the first of these rules. It makes a hundred
 thousand random statements, runs each on three small databases, and compares

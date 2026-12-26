@@ -46,6 +46,13 @@ says that a column is never NULL only where
 [sql-support.md](sql-support.md#types-of-columns) says so. You have to write
 down the rest, and the tool doesn't check that.
 
+It runs the migrations on an empty database, and what they make has to have the
+same SQL as the schema files, apart from comments, spaces, and the case and
+quotes of names. It rejects a change to a migration that an earlier snapshot
+has, unless it's the last one there. It runs each new migration on tables with
+rows as well, but those are only samples. A migration can still fail, or lose
+something, in a database that has others.
+
 ## What is checked when a program runs
 
 - **Every value that's read,** also those of checked statements. An INTEGER
@@ -66,7 +73,12 @@ down the rest, and the tool doesn't check that.
   errors, such as a full disk, SQLite undoes a whole transaction by itself. From
   then on every statement in the body fails, so none of its changes can stay
   behind.
-
+- **The schema of a database,** when the program calls `migrate`, or `pending`
+  gives no names. The tables, columns, keys, references and indexes have to be
+  those of the snapshot, and its views and triggers have to be there. Other
+  tables, views, indexes and triggers are no error.
+- **Migrations.** All that a database lacks run, or none. A database that has
+  run other ones than this program's, or more of them, is an error.
 - **That what a statement wrote is committed,** also if the call stops at the
   first row. SQLite only says so when the statement ends.
 
@@ -74,9 +86,12 @@ down the rest, and the tool doesn't check that.
 
 - That a snapshot is up to date. The compiler reads the JSON file and doesn't
   look at the SQL files. Run `cinch-sqlite` with `--check` in CI.
-- That the database has the schema of the snapshot. If a table or a column is
-  missing, the statements that use it fail when they run. Rows of another type
-  fail when they're read.
+- That the database has the schema of the snapshot, if the program doesn't call
+  `migrate` or `pending`. If a table or a column is missing, the statements that
+  use it fail when they run. Rows of another type fail when they're read.
+- Which CHECK constraints the database has, how it sorts the text of a column,
+  how it computes a generated column, and what its views and triggers do.
+  `migrate` doesn't compare them.
 - What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
   only when it's stored in a STRICT table.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when
