@@ -1,0 +1,476 @@
+-- What a statement says, as a tree with types of its own.
+--
+-- checker/parse finds the rules of SQLite's grammar that a statement is made with. Here each
+-- rule makes what it stands for from what its parts have become, as in SQLite. An expression
+-- whose rule isn't known here is `Strange`, and a statement of an unknown form isn't read.
+--
+-- A record in these trees has a list for each part that can hold such a record itself, or is in
+-- a pair with it. Cinch's seed compiler can't follow another field, so it couldn't tell that a
+-- function that goes through a tree ends.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/parse (Grammar, Made, Node, Written, parsed)
+import checker/tokens (Kind, Token, Word)
+
+export Expr (..), Call (..), Window (..)
+export Select (..), Combining (..), Arm (..), With (..), Item (..), Join (..), Source (..)
+export Statement (..), Change (..), What (..), Upsert (..), read
+
+-- | Names are in lower case, because SQLite's don't differ by case. A Bool says whether there's
+-- a NOT. A clause that can be left out is a list, which is empty then.
+data Expr
+  | Named (List String)
+  -- ^ a column, perhaps after the names of its table and its database
+  | Literal Kind String
+  | Null
+  | Now
+  -- ^ CURRENT_TIMESTAMP and the like
+  | Placeholder String
+  | Unary String Expr
+  -- ^ with `-`, `+`, `~` or `not`
+  | Binary String Expr Expr
+  -- ^ with a sign, `and` or `or`
+  | Is Bool Expr Expr
+  | Like Bool String Expr Expr (List Expr)
+  -- ^ with `like`, `glob`, `match` or `regexp`, and an ESCAPE
+  | Between Bool Expr Expr Expr
+  | In Bool Expr (List Expr)
+  | InRows Bool Expr Select
+  | Exists Select
+  | Scalar Select
+  | Choice (List Expr) (List (Expr, Expr)) (List Expr)
+  -- ^ a CASE: its operand, its branches and its ELSE
+  | Cast Expr String
+  | Collate Expr String
+  | Calls Call
+  | Vector (List Expr)
+  | Strange
+
+data Call =
+  { function: String
+  , distinct: Bool
+  , star: Bool
+  , arguments: List Expr
+  , order: List Expr
+  , filter: List Expr
+  , over: List Window
+  }
+
+data Window =
+  { base: List String
+  -- ^ the window that this one adds to, or is
+  , partition: List Expr
+  , order: List Expr
+  , bounds: List Expr
+  , framed: Bool
+  -- ^ whether it says which rows are in a frame
+  }
+
+-- | Everything that gives rows: one or more arms with a UNION or the like between them.
+data Select =
+  { withs: List (With, Select)
+  , arms: List (Combining, Arm)
+  -- ^ how each is combined with those before it, which is `UnionAll` for the first
+  , order: List Expr
+  , limit: List Expr
+  -- ^ how many rows, and how many to leave out before them
+  }
+
+data Combining
+  | Union
+  | UnionAll
+  | Intersect
+  | Except
+
+data Arm =
+  { distinct: Bool
+  , items: List Item
+  , from: List (Join, Source)
+  , filter: List Expr
+  , groups: List Expr
+  , having: List Expr
+  , windows: List (String, Window)
+  , values: List (List Expr)
+  -- ^ the rows of a VALUES, which has nothing else
+  }
+
+data With = { name: String, columns: List String }
+
+data Item
+  | All
+  | AllOf String
+  | Single Expr (List String)
+  -- ^ with a name for it
+
+-- | How a source joins those on its left.
+data Join =
+  { natural: Bool
+  , pads-left: Bool
+  -- ^ whether there can be NULLs for all of those, as in a RIGHT JOIN
+  , pads-right: Bool
+  -- ^ and for the source itself, as in a LEFT JOIN
+  , on: List Expr
+  , using: List String
+  }
+
+-- | Where rows come from. The last list has another name for it.
+data Source
+  | Table (List String) (List String)
+  -- ^ a name, perhaps after that of its database
+  | Function (List String) (List Expr) (List String)
+  | Rows Select (List String)
+  | Group (List (Join, Source)) (List String)
+
+data Statement
+  | Reads Select
+  | Changes Change
+  | View (List String) Select
+  -- ^ a CREATE VIEW, with the names of its columns if it gives them
+
+data Change =
+  { withs: List (With, Select)
+  , table: List String
+  , alias: List String
+  , conflict: List String
+  -- ^ what comes after OR
+  , what: What
+  , returning: List Item
+  }
+
+data What
+  | Insert (List String) (List Select) (List Upsert)
+  -- ^ the names of columns, and the rows unless they're DEFAULT VALUES
+  | Update (List (List String, Expr)) (List (Join, Source)) (List Expr)
+  -- ^ the columns that are set together, and to what
+  | Delete (List Expr)
+
+-- | An ON CONFLICT clause, with no settings if it does nothing.
+data Upsert = { target: List Expr, target-filter: List Expr, settings: List (List String, Expr), filter: List Expr }
+
+-- | What a statement says, if all of it can be read.
+read: Grammar -> List Token -> Option Statement
+read grammar words = case option/maybe Other lowered (parsed grammar words) of
+  Stated statement -> Some statement
+  _ -> None
+
+-- | What a part of a statement has become.
+data Part
+  | Word-of Token
+  | Exprs (List Expr)
+  | Names (List String)
+  | Flag Bool
+  -- ^ whether there's a NOT or a DISTINCT
+  | Matching Bool String
+  | Branches (List (Expr, Expr))
+  | Rest (List Expr) (List Window)
+  -- ^ what follows the arguments of a function
+  | Windows (List (String, Window))
+  | Windowed Window
+  | Selected Select
+  | Combined Combining
+  | Values (List (List Expr))
+  | Items (List Item)
+  | Sources (List (Join, Source))
+  | Joining (List (Join, Source)) Join
+  -- ^ the sources so far, and how the next one joins them
+  | Matched (List Expr) (List String)
+  | Withs (List (With, Select))
+  | Settings (List (List String, Expr))
+  | Filtered (List Expr) (List Item)
+  | Upserts (List Upsert) (List Item)
+  | Aimed (List String) (List String)
+  | Stated Statement
+  | Other
+
+lowered: Node -> Part
+lowered node = case node of
+  Written one -> Word-of one
+  Made rule parts ->
+    let below = list/map (\part -> lowered part) parts
+    in case scan/string-words rule of
+      kind : _ ->
+        if kind == "expr" || kind == "term" then Exprs [expression rule below]
+          else if list/elem kind ["cmd", "cmdx", "ecmd", "cmdlist", "input"] then statement rule below
+          else clause rule below
+      [] -> Other
+
+expression: String -> List Part -> Expr
+expression rule parts = case (rule, parts) of
+  ("expr ::= LP expr RP", [_, Exprs [inner], _]) -> inner
+  ("expr ::= ID|INDEXED|JOIN_KW", [Word-of name]) -> Named [lower name]
+  ("expr ::= nm DOT nm", [Names table, _, Names column]) -> Named (table <> column)
+  ("expr ::= nm DOT nm DOT nm", [Names database, _, Names table, _, Names column]) -> Named (database <> table <> column)
+  ("term ::= NULL|FLOAT|BLOB", [Word-of one]) -> if one.kind == Word then Null else Literal one.kind one.text
+  ("term ::= STRING", [Word-of one]) -> Literal one.kind one.text
+  ("term ::= INTEGER", [Word-of one]) -> Literal one.kind one.text
+  ("term ::= QNUMBER", [Word-of one]) -> Literal one.kind (string/pack (list/filter (\c -> c /= '_') (string/unpack one.text)))
+  ("term ::= CTIME_KW", _) -> Now
+  ("expr ::= VARIABLE", [Word-of one]) -> Placeholder one.text
+  ("expr ::= expr COLLATE ID|STRING", [Exprs [inner], _, Word-of name]) -> Collate inner (lower name)
+  ("expr ::= CAST LP expr AS typetoken RP", [_, _, Exprs [inner], _, Names words, _]) -> Cast inner (string/join words " ")
+  ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist RP", [Word-of name, _, Flag distinct, Exprs arguments, _]) ->
+    Calls ({ ..call name, distinct, arguments })
+  ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist ORDER BY sortlist RP", [Word-of name, _, Flag distinct, Exprs arguments, _, _, Exprs order, _]) ->
+    Calls ({ ..call name, distinct, arguments, order })
+  ("expr ::= ID|INDEXED|JOIN_KW LP STAR RP", Word-of name : _) -> Calls ({ ..call name, star = True })
+  ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist RP filter_over", [Word-of name, _, Flag distinct, Exprs arguments, _, Rest filter over]) ->
+    Calls ({ ..call name, distinct, arguments, filter, over })
+  ("expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist ORDER BY sortlist RP filter_over", [Word-of name, _, Flag distinct, Exprs arguments, _, _, Exprs order, _, Rest filter over]) ->
+    Calls ({ ..call name, distinct, arguments, order, filter, over })
+  ("expr ::= ID|INDEXED|JOIN_KW LP STAR RP filter_over", [Word-of name, _, _, _, Rest filter over]) -> Calls ({ ..call name, star = True, filter, over })
+  ("expr ::= LP nexprlist COMMA expr RP", [_, Exprs front, _, Exprs back, _]) -> Vector (front <> back)
+  ("expr ::= expr IS expr", [Exprs [one], _, Exprs [other]]) -> Is False one other
+  ("expr ::= expr IS NOT expr", [Exprs [one], _, _, Exprs [other]]) -> Is True one other
+  ("expr ::= expr IS NOT DISTINCT FROM expr", [Exprs [one], _, _, _, _, Exprs [other]]) -> Is False one other
+  ("expr ::= expr IS DISTINCT FROM expr", [Exprs [one], _, _, _, Exprs [other]]) -> Is True one other
+  ("expr ::= expr ISNULL|NOTNULL", [Exprs [one], Word-of how]) -> Is (lower how == "notnull") one Null
+  ("expr ::= expr NOT NULL", Exprs [one] : _) -> Is True one Null
+  ("expr ::= expr likeop expr", [Exprs [one], Matching negated how, Exprs [pattern]]) -> Like negated how one pattern []
+  ("expr ::= expr likeop expr ESCAPE expr", [Exprs [one], Matching negated how, Exprs [pattern], _, Exprs escape]) -> Like negated how one pattern escape
+  ("expr ::= expr between_op expr AND expr", [Exprs [one], Flag negated, Exprs [low], _, Exprs [high]]) -> Between negated one low high
+  ("expr ::= expr in_op LP exprlist RP", [Exprs [one], Flag negated, _, Exprs all, _]) -> In negated one all
+  ("expr ::= expr in_op LP select RP", [Exprs [one], Flag negated, _, Selected rows, _]) -> InRows negated one rows
+  ("expr ::= expr in_op nm dbnm paren_exprlist", [Exprs [one], Flag negated, Names first, Names second, Exprs arguments]) ->
+    let source = if list/is-empty arguments then Table (first <> second) [] else Function (first <> second) arguments []
+    in InRows negated one (arm-alone ({ ..no-arm, items = [All], from = [(plain-join, source)] }))
+  ("expr ::= LP select RP", [_, Selected rows, _]) -> Scalar rows
+  ("expr ::= EXISTS LP select RP", [_, _, Selected rows, _]) -> Exists rows
+  ("expr ::= CASE case_operand case_exprlist case_else END", [_, Exprs operand, Branches branches, Exprs otherwise, _]) -> Choice operand branches otherwise
+  -- What's left has an operator before its operand or between two
+  (_, [Word-of sign, Exprs [one]]) -> Unary (lower sign) one
+  (_, [Exprs [one], Word-of sign, Exprs [other]]) -> Binary (lower sign) one other
+  _ -> Strange
+
+lower: Token -> String
+lower one = scan/string-downcase-ascii one.text
+
+call: Token -> Call
+call name = Call { function = lower name, distinct = False, star = False, arguments = [], order = [], filter = [], over = [] }
+
+no-arm: Arm
+no-arm = Arm { distinct = False, items = [], from = [], filter = [], groups = [], having = [], windows = [], values = [] }
+
+arm-alone: Arm -> Select
+arm-alone arm = Select { withs = [], arms = [(UnionAll, arm)], order = [], limit = [] }
+
+plain-join: Join
+plain-join = Join { natural = False, pads-left = False, pads-right = False, on = [], using = [] }
+
+no-window: Window
+no-window = Window { base = [], partition = [], order = [], bounds = [], framed = False }
+
+-- | The clauses of a statement, their lists, and what can be left out.
+clause: String -> List Part -> Part
+clause rule parts = case (rule, parts) of
+  ("nm ::= ID|INDEXED|JOIN_KW", [Word-of name]) -> Names [lower name]
+  ("nm ::= STRING", [Word-of name]) -> Names [lower name]
+  ("dbnm ::=", _) -> Names []
+  ("dbnm ::= DOT nm", [_, name]) -> name
+  ("as ::=", _) -> Names []
+  ("as ::= AS nm", [_, name]) -> name
+  ("as ::= ID|STRING", [Word-of name]) -> Names [lower name]
+  ("idlist ::= nm", [name]) -> name
+  ("idlist ::= idlist COMMA nm", [Names front, _, Names back]) -> Names (front <> back)
+  ("idlist_opt ::=", _) -> Names []
+  ("idlist_opt ::= LP idlist RP", [_, names, _]) -> names
+  ("eidlist ::= nm collate sortorder", name : _) -> name
+  ("eidlist ::= eidlist COMMA nm collate sortorder", Names front : _ : Names back : _) -> Names (front <> back)
+  ("eidlist_opt ::=", _) -> Names []
+  ("eidlist_opt ::= LP eidlist RP", [_, names, _]) -> names
+  ("typename ::= ID|STRING", [Word-of word]) -> Names [lower word]
+  ("typename ::= typename ID|STRING", [Names front, Word-of word]) -> Names (front <> [lower word])
+  ("typetoken ::=", _) -> Names []
+  ("typetoken ::= typename", [name]) -> name
+  -- The sizes in a type mean nothing to SQLite
+  ("typetoken ::= typename LP signed RP", name : _) -> name
+  ("typetoken ::= typename LP signed COMMA signed RP", name : _) -> name
+
+  ("nexprlist ::= expr", [one]) -> one
+  ("nexprlist ::= nexprlist COMMA expr", [Exprs front, _, Exprs back]) -> Exprs (front <> back)
+  ("exprlist ::=", _) -> Exprs []
+  ("exprlist ::= nexprlist", [all]) -> all
+  ("paren_exprlist ::=", _) -> Exprs []
+  ("paren_exprlist ::= LP exprlist RP", [_, all, _]) -> all
+  ("sortlist ::= expr sortorder nulls", one : _) -> one
+  ("sortlist ::= sortlist COMMA expr sortorder nulls", Exprs front : _ : Exprs back : _) -> Exprs (front <> back)
+  ("orderby_opt ::=", _) -> Exprs []
+  ("orderby_opt ::= ORDER BY sortlist", [_, _, all]) -> all
+  ("groupby_opt ::=", _) -> Exprs []
+  ("groupby_opt ::= GROUP BY nexprlist", [_, _, all]) -> all
+  ("having_opt ::=", _) -> Exprs []
+  ("having_opt ::= HAVING expr", [_, one]) -> one
+  ("where_opt ::=", _) -> Exprs []
+  ("where_opt ::= WHERE expr", [_, one]) -> one
+  ("limit_opt ::=", _) -> Exprs []
+  ("limit_opt ::= LIMIT expr", [_, one]) -> one
+  ("limit_opt ::= LIMIT expr OFFSET expr", [_, Exprs count, _, Exprs offset]) -> Exprs (count <> offset)
+  ("limit_opt ::= LIMIT expr COMMA expr", [_, Exprs offset, _, Exprs count]) -> Exprs (count <> offset)
+
+  ("likeop ::= LIKE_KW|MATCH", [Word-of how]) -> Matching False (lower how)
+  ("likeop ::= NOT LIKE_KW|MATCH", [_, Word-of how]) -> Matching True (lower how)
+  ("between_op ::= BETWEEN", _) -> Flag False
+  ("between_op ::= NOT BETWEEN", _) -> Flag True
+  ("in_op ::= IN", _) -> Flag False
+  ("in_op ::= NOT IN", _) -> Flag True
+  ("distinct ::=", _) -> Flag False
+  ("distinct ::= ALL", _) -> Flag False
+  ("distinct ::= DISTINCT", _) -> Flag True
+  ("case_operand ::=", _) -> Exprs []
+  ("case_operand ::= expr", [one]) -> one
+  ("case_exprlist ::= WHEN expr THEN expr", [_, Exprs [when], _, Exprs [then-give]]) -> Branches [(when, then-give)]
+  ("case_exprlist ::= case_exprlist WHEN expr THEN expr", [Branches front, _, Exprs [when], _, Exprs [then-give]]) -> Branches (front <> [(when, then-give)])
+  ("case_else ::=", _) -> Exprs []
+  ("case_else ::= ELSE expr", [_, one]) -> one
+
+  ("filter_over ::= filter_clause over_clause", [Rest filter _, Rest _ over]) -> Rest filter over
+  ("filter_over ::= over_clause", [over]) -> over
+  ("filter_over ::= filter_clause", [filter]) -> filter
+  ("filter_clause ::= FILTER LP WHERE expr RP", [_, _, _, Exprs filter, _]) -> Rest filter []
+  ("over_clause ::= OVER nm", [_, Names base]) -> Rest [] [{ ..no-window, base }]
+  ("over_clause ::= OVER LP window RP", [_, _, Windowed window, _]) -> Rest [] [window]
+  ("window_clause ::= WINDOW windowdefn_list", [_, all]) -> all
+  ("windowdefn_list ::= windowdefn_list COMMA windowdefn", [Windows front, _, Windows back]) -> Windows (front <> back)
+  ("windowdefn ::= nm AS LP window RP", [Names [name], _, _, Windowed window, _]) -> Windows [(name, window)]
+  ("window ::= PARTITION BY nexprlist orderby_opt frame_opt", [_, _, Exprs partition, Exprs order, Windowed frame]) -> Windowed ({ ..frame, partition, order })
+  ("window ::= nm PARTITION BY nexprlist orderby_opt frame_opt", [Names base, _, _, Exprs partition, Exprs order, Windowed frame]) -> Windowed ({ ..frame, base, partition, order })
+  ("window ::= ORDER BY sortlist frame_opt", [_, _, Exprs order, Windowed frame]) -> Windowed ({ ..frame, order })
+  ("window ::= nm ORDER BY sortlist frame_opt", [Names base, _, _, Exprs order, Windowed frame]) -> Windowed ({ ..frame, base, order })
+  ("window ::= nm frame_opt", [Names base, Windowed frame]) -> Windowed ({ ..frame, base })
+  ("frame_opt ::=", _) -> Windowed no-window
+  ("frame_opt ::= range_or_rows frame_bound_s frame_exclude_opt", [_, Exprs bounds, _]) -> Windowed ({ ..no-window, bounds, framed = True })
+  ("frame_opt ::= range_or_rows BETWEEN frame_bound_s AND frame_bound_e frame_exclude_opt", [_, _, Exprs start, _, Exprs end, _]) ->
+    Windowed ({ ..no-window, bounds = start <> end, framed = True })
+  ("frame_bound_s ::= frame_bound", [one]) -> one
+  ("frame_bound_e ::= frame_bound", [one]) -> one
+  ("frame_bound_s ::= UNBOUNDED PRECEDING", _) -> Exprs []
+  ("frame_bound_e ::= UNBOUNDED FOLLOWING", _) -> Exprs []
+  ("frame_bound ::= CURRENT ROW", _) -> Exprs []
+  ("frame_bound ::= expr PRECEDING|FOLLOWING", [one, _]) -> one
+
+  ("select ::= selectnowith", [whole]) -> whole
+  ("select ::= WITH wqlist selectnowith", [_, Withs withs, Selected rows]) -> Selected ({ ..rows, withs })
+  ("select ::= WITH RECURSIVE wqlist selectnowith", [_, _, Withs withs, Selected rows]) -> Selected ({ ..rows, withs })
+  ("selectnowith ::= selectnowith multiselect_op oneselect", [Selected front, Combined how, Selected back]) ->
+    Selected ({ ..back, arms = front.arms <> map (\(_, arm) -> (how, arm)) back.arms })
+  ("multiselect_op ::= UNION", _) -> Combined Union
+  ("multiselect_op ::= UNION ALL", _) -> Combined UnionAll
+  ("multiselect_op ::= EXCEPT|INTERSECT", [Word-of how]) -> Combined (if lower how == "except" then Except else Intersect)
+  ("oneselect ::= SELECT distinct selcollist from where_opt groupby_opt having_opt orderby_opt limit_opt"
+    , [_, Flag distinct, Items items, Sources from, Exprs filter, Exprs groups, Exprs having, Exprs order, Exprs limit]) ->
+    Selected ({ ..arm-alone ({ ..no-arm, distinct, items, from, filter, groups, having }), order, limit })
+  ("oneselect ::= SELECT distinct selcollist from where_opt groupby_opt having_opt window_clause orderby_opt limit_opt"
+    , [_, Flag distinct, Items items, Sources from, Exprs filter, Exprs groups, Exprs having, Windows windows, Exprs order, Exprs limit]) ->
+    Selected ({ ..arm-alone ({ ..no-arm, distinct, items, from, filter, groups, having, windows }), order, limit })
+  ("oneselect ::= values", [Values values]) -> Selected (arm-alone ({ ..no-arm, values }))
+  ("oneselect ::= mvalues", [Values values]) -> Selected (arm-alone ({ ..no-arm, values }))
+  ("values ::= VALUES LP nexprlist RP", [_, _, Exprs row, _]) -> Values [row]
+  ("mvalues ::= values COMMA LP nexprlist RP", [Values front, _, _, Exprs row, _]) -> Values (front <> [row])
+  ("mvalues ::= mvalues COMMA LP nexprlist RP", [Values front, _, _, Exprs row, _]) -> Values (front <> [row])
+  ("sclp ::=", _) -> Items []
+  ("sclp ::= selcollist COMMA", [all, _]) -> all
+  ("selcollist ::= sclp scanpt expr scanpt as", [Items front, _, Exprs [one], _, Names name]) -> Items (front <> [Single one name])
+  ("selcollist ::= sclp scanpt STAR", Items front : _) -> Items (front <> [All])
+  ("selcollist ::= sclp scanpt nm DOT STAR", Items front : _ : Names [table] : _) -> Items (front <> [AllOf table])
+
+  ("from ::=", _) -> Sources []
+  ("from ::= FROM seltablist", [_, all]) -> all
+  ("stl_prefix ::=", _) -> Joining [] plain-join
+  ("stl_prefix ::= seltablist joinop", [Sources front, Joining _ join]) -> Joining front join
+  ("joinop ::= COMMA|JOIN", _) -> Joining [] plain-join
+  ("joinop ::= JOIN_KW JOIN", [Word-of one, _]) -> Joining [] (join-like [lower one])
+  ("joinop ::= JOIN_KW nm JOIN", [Word-of one, Names more, _]) -> Joining [] (join-like (lower one : more))
+  ("joinop ::= JOIN_KW nm nm JOIN", [Word-of one, Names more, Names most, _]) -> Joining [] (join-like (lower one : more <> most))
+  ("on_using ::=", _) -> Matched [] []
+  ("on_using ::= ON expr", [_, Exprs on]) -> Matched on []
+  ("on_using ::= USING LP idlist RP", [_, _, Names using, _]) -> Matched [] using
+  ("seltablist ::= stl_prefix nm dbnm as on_using", [Joining front join, Names first, Names second, Names name, Matched on using]) ->
+    Sources (front <> [({ ..join, on, using }, Table (first <> second) name)])
+  ("seltablist ::= stl_prefix nm dbnm as indexed_by on_using", [Joining front join, Names first, Names second, Names name, _, Matched on using]) ->
+    Sources (front <> [({ ..join, on, using }, Table (first <> second) name)])
+  ("seltablist ::= stl_prefix nm dbnm LP exprlist RP as on_using", [Joining front join, Names first, Names second, _, Exprs arguments, _, Names name, Matched on using]) ->
+    Sources (front <> [({ ..join, on, using }, Function (first <> second) arguments name)])
+  ("seltablist ::= stl_prefix LP select RP as on_using", [Joining front join, _, Selected rows, _, Names name, Matched on using]) ->
+    Sources (front <> [({ ..join, on, using }, Rows rows name)])
+  ("seltablist ::= stl_prefix LP seltablist RP as on_using", [Joining front join, _, Sources group, _, Names name, Matched on using]) ->
+    Sources (front <> [({ ..join, on, using }, Group group name)])
+
+  ("with ::=", _) -> Withs []
+  ("with ::= WITH wqlist", [_, all]) -> all
+  ("with ::= WITH RECURSIVE wqlist", [_, _, all]) -> all
+  ("wqlist ::= wqitem", [one]) -> one
+  ("wqlist ::= wqlist COMMA wqitem", [Withs front, _, Withs back]) -> Withs (front <> back)
+  ("withnm ::= nm", [name]) -> name
+  ("wqitem ::= withnm eidlist_opt wqas LP select RP", [Names [name], Names columns, _, _, Selected rows, _]) -> Withs [(With { name, columns }, rows)]
+
+  ("xfullname ::= nm", [name]) -> aimed name []
+  ("xfullname ::= nm DOT nm", [Names first, _, Names second]) -> Aimed (first <> second) []
+  ("xfullname ::= nm AS nm", [name, _, Names alias]) -> aimed name alias
+  ("xfullname ::= nm DOT nm AS nm", [Names first, _, Names second, _, Names alias]) -> Aimed (first <> second) alias
+  ("insert_cmd ::= INSERT orconf", [_, how]) -> how
+  ("insert_cmd ::= REPLACE", _) -> Names ["replace"]
+  ("orconf ::=", _) -> Names []
+  ("orconf ::= OR resolvetype", [_, how]) -> how
+  ("resolvetype ::= IGNORE", _) -> Names ["ignore"]
+  ("resolvetype ::= REPLACE", _) -> Names ["replace"]
+  ("raisetype ::= ROLLBACK", _) -> Names ["rollback"]
+  ("raisetype ::= ABORT", _) -> Names ["abort"]
+  ("raisetype ::= FAIL", _) -> Names ["fail"]
+  ("setlist ::= nm EQ expr", [Names columns, _, Exprs [value]]) -> Settings [(columns, value)]
+  ("setlist ::= LP idlist RP EQ expr", [_, Names columns, _, _, Exprs [value]]) -> Settings [(columns, value)]
+  ("setlist ::= setlist COMMA nm EQ expr", [Settings front, _, Names columns, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
+  ("setlist ::= setlist COMMA LP idlist RP EQ expr", [Settings front, _, _, Names columns, _, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
+  ("returning ::=", _) -> Items []
+  ("returning ::= RETURNING selcollist", [_, all]) -> all
+  ("where_opt_ret ::=", _) -> Filtered [] []
+  ("where_opt_ret ::= WHERE expr", [_, Exprs filter]) -> Filtered filter []
+  ("where_opt_ret ::= RETURNING selcollist", [_, Items returning]) -> Filtered [] returning
+  ("where_opt_ret ::= WHERE expr RETURNING selcollist", [_, Exprs filter, _, Items returning]) -> Filtered filter returning
+  ("upsert ::=", _) -> Upserts [] []
+  ("upsert ::= RETURNING selcollist", [_, Items returning]) -> Upserts [] returning
+  ("upsert ::= ON CONFLICT LP sortlist RP where_opt DO UPDATE SET setlist where_opt upsert"
+    , [_, _, _, Exprs target, _, Exprs target-filter, _, _, _, Settings settings, Exprs filter, Upserts more returning]) ->
+    Upserts (Upsert { target, target-filter, settings, filter } : more) returning
+  ("upsert ::= ON CONFLICT LP sortlist RP where_opt DO NOTHING upsert", [_, _, _, Exprs target, _, Exprs target-filter, _, _, Upserts more returning]) ->
+    Upserts (Upsert { target, target-filter, settings = [], filter = [] } : more) returning
+  ("upsert ::= ON CONFLICT DO NOTHING returning", [_, _, _, _, Items returning]) ->
+    Upserts [Upsert { target = [], target-filter = [], settings = [], filter = [] }] returning
+  ("upsert ::= ON CONFLICT DO UPDATE SET setlist where_opt returning", [_, _, _, _, _, Settings settings, Exprs filter, Items returning]) ->
+    Upserts [Upsert { target = [], target-filter = [], settings, filter }] returning
+  _ -> Other
+
+aimed: Part -> List String -> Part
+aimed name alias = case name of
+  Names table -> Aimed table alias
+  _ -> Other
+
+-- | A join with some of NATURAL, LEFT, RIGHT, FULL, OUTER, INNER and CROSS.
+join-like: List String -> Join
+join-like words =
+  let is-in = \all -> list/any (\word -> list/elem word all) words
+  in Join { natural = is-in ["natural"], pads-left = is-in ["right", "full"], pads-right = is-in ["left", "full"], on = [], using = [] }
+
+statement: String -> List Part -> Part
+statement rule parts = case (rule, parts) of
+  ("cmd ::= select", [Selected rows]) -> Stated (Reads rows)
+  ("cmd ::= with DELETE FROM xfullname indexed_opt where_opt_ret", [Withs withs, _, _, Aimed table alias, _, Filtered filter returning]) ->
+    Stated (Changes (Change { withs, table, alias, conflict = [], what = Delete filter, returning }))
+  ("cmd ::= with UPDATE orconf xfullname indexed_opt SET setlist from where_opt_ret"
+    , [Withs withs, _, Names conflict, Aimed table alias, _, _, Settings settings, Sources from, Filtered filter returning]) ->
+    Stated (Changes (Change { withs, table, alias, conflict, what = Update settings from filter, returning }))
+  ("cmd ::= with insert_cmd INTO xfullname idlist_opt select upsert"
+    , [Withs withs, Names conflict, _, Aimed table alias, Names columns, Selected rows, Upserts upserts returning]) ->
+    Stated (Changes (Change { withs, table, alias, conflict, what = Insert columns [rows] upserts, returning }))
+  ("cmd ::= with insert_cmd INTO xfullname idlist_opt DEFAULT VALUES returning", [Withs withs, Names conflict, _, Aimed table alias, Names columns, _, _, Items returning]) ->
+    Stated (Changes (Change { withs, table, alias, conflict, what = Insert columns [] [], returning }))
+  ("cmd ::= createkw temp VIEW ifnotexists nm dbnm eidlist_opt AS select", [_, _, _, _, _, _, Names columns, _, Selected rows]) -> Stated (View columns rows)
+  ("cmdx ::= cmd", [whole]) -> whole
+  ("ecmd ::= cmdx SEMI", [whole, _]) -> whole
+  ("input ::= cmdlist", [whole]) -> whole
+  -- A semicolon at the end makes an empty statement after the first
+  ("cmdlist ::= cmdlist ecmd", [whole, Other]) -> whole
+  _ -> Other

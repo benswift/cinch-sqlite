@@ -1,0 +1,210 @@
+-- What statements say, written out again from their trees. Each expression with an operator gets
+-- brackets, and each clause its place, so that a part in the wrong place shows.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import effect/test (Case, assert-eq)
+import text/scan as scan
+
+import checker/parse (grammar)
+import checker/syntax (
+  All, AllOf, Arm, Between, Binary, Call, Calls, Cast, Change, Changes, Choice, Collate, Combining,
+  Delete, Except, Exists, Expr, Function, Group, In, InRows, Insert, Intersect, Is, Item, Join,
+  Like, Literal, Named, Now, Null, Placeholder, Reads, Rows, Scalar, Select, Single, Source,
+  Statement, Strange, Table, Unary, Union, UnionAll, Update, Upsert, Vector, View, Window, With,
+  read
+)
+import checker/tokens (Blob, Text, tokens)
+import support/check (run-cases)
+
+main: [IO] Int
+main = do
+  let
+    table = grammar ()
+    said sql = option/maybe "none" statement (read table (tokens sql))
+  run-cases (map (\(sql, expected) -> Case sql (\_ -> [assert-eq "written out" expected (said sql)])) (same <> changed))
+
+-- | Statements that come out as they went in.
+same: List (String, String)
+same = map (\sql -> (sql, sql))
+  ["SELECT a, t.b, main.t.c FROM t", "SELECT 1, 1.5, 'it''s', x'00ff', NULL, CURRENT_TIMESTAMP, ?1, :a"
+  , "SELECT (a + b), (- a), (NOT a), (~ a), (a || b), (a -> 'x'), (a ->> 'x'), (a <> b), (a << b)"
+  , "SELECT ((a OR (b AND c)) = d), ((a OR b) AND c)"
+  , "SELECT (a IS b), (a IS NOT b), (a IS NULL), (a IS NOT NULL)"
+  , "SELECT (a LIKE b), (a NOT LIKE b ESCAPE c), (a GLOB b), (a NOT REGEXP b), (a MATCH b)"
+  , "SELECT (a BETWEEN b AND c), (a NOT BETWEEN b AND (c AND d))"
+  , "SELECT (a IN (b, 2)), (a NOT IN ()), (a IN (SELECT b FROM t)), (a NOT IN (SELECT * FROM t))"
+  , "SELECT EXISTS (SELECT 1), (SELECT 1), ((a, b) = (1, 2)), ((a, b, c) = (SELECT 1, 2, 3))"
+  , "SELECT CASE WHEN a THEN b END, CASE a WHEN b THEN c WHEN d THEN e ELSE f END"
+  , "SELECT CAST(a AS integer), CAST(a AS long name), (a COLLATE nocase)"
+  , "SELECT f(), f(a, b), f(DISTINCT a), f(*), f(a ORDER BY b, c)"
+  , "SELECT f(a) FILTER (WHERE b), f(a, b) FILTER (WHERE c) OVER (), f(*) OVER (), f(a ORDER BY b) OVER ()"
+  , "SELECT f() OVER (w), f() OVER (PARTITION BY a, b), f() OVER (w PARTITION BY a ORDER BY b), f() OVER (ORDER BY a), f() OVER (w ORDER BY a)"
+  , "SELECT DISTINCT a AS x, *, t.* FROM t WHERE a GROUP BY b, c HAVING d ORDER BY e, f LIMIT 1 OFFSET 2"
+  , "SELECT f() OVER (w) FROM t WINDOW w AS (ORDER BY a), v AS (w) ORDER BY 1"
+  , "SELECT 1 UNION SELECT 2 UNION ALL VALUES (3), (4), (5) INTERSECT SELECT 6 EXCEPT SELECT 7 ORDER BY 1 LIMIT 8"
+  , "VALUES (1, 2)", "VALUES (1), (2)"
+  , "WITH a (x, y) AS (SELECT 1, 2), b AS (WITH c AS (SELECT 3) SELECT * FROM c) SELECT * FROM a JOIN b"
+  , "SELECT * FROM t JOIN main.u AS v ON a LEFT JOIN w USING (a, b) RIGHT JOIN x ON c FULL JOIN y NATURAL JOIN z NATURAL LEFT JOIN t"
+  , "SELECT * FROM (SELECT 1) AS a JOIN (t JOIN u ON b) AS c JOIN f(1, b) AS g JOIN main.f(1) ON d"
+  , "INSERT INTO t (a, b) SELECT 1, 2", "INSERT OR replace INTO main.t AS u VALUES (1) RETURNING *, a AS b"
+  , "INSERT INTO t DEFAULT VALUES RETURNING a", "INSERT OR ignore INTO t DEFAULT VALUES", "WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a"
+  , "INSERT INTO t VALUES (1) ON CONFLICT (a, b) WHERE c DO UPDATE SET a = 1, (b, c) = (1, 2) WHERE d ON CONFLICT (e) DO NOTHING ON CONFLICT DO UPDATE SET a = 2 WHERE f RETURNING g"
+  , "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING RETURNING a", "INSERT INTO t VALUES (1) ON CONFLICT (a) DO NOTHING RETURNING a"
+  , "UPDATE t SET a = 1", "UPDATE OR abort main.t AS u SET (a, b) = (SELECT 1, 2), c = 3 FROM v JOIN w ON d WHERE e RETURNING f"
+  , "WITH a AS (SELECT 1) UPDATE OR fail t SET a = 1 WHERE b", "UPDATE OR rollback t SET a = 1 RETURNING a"
+  , "DELETE FROM t", "DELETE FROM main.t WHERE a RETURNING b", "DELETE FROM t AS u RETURNING b", "WITH a AS (SELECT 1) DELETE FROM t WHERE b"]
+
+-- | Those that don't, because the tree has one form for what SQL can say in several, or leaves
+-- out what doesn't matter for types.
+changed: List (String, String)
+changed =
+  [("select A, \"B\", [c d], `e` from T as 'U';", "SELECT a, b, c d, e FROM t AS u")
+  , ("SELECT ((a)), 1_000, 0xFF, a == b, a != b", "SELECT a, 1000, 0xFF, (a == b), (a != b)")
+  , ("SELECT CURRENT_DATE, CURRENT_TIME, a ISNULL, a NOTNULL, a NOT NULL", "SELECT CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, (a IS NULL), (a IS NOT NULL), (a IS NOT NULL)")
+  , ("SELECT a IS DISTINCT FROM b, a IS NOT DISTINCT FROM b", "SELECT (a IS NOT b), (a IS b)")
+  , ("SELECT a IN t, a NOT IN main.t, a IN f(1, 2)", "SELECT (a IN (SELECT * FROM t)), (a NOT IN (SELECT * FROM main.t)), (a IN (SELECT * FROM f(1, 2)))")
+  , ("SELECT CAST(a AS VARCHAR(30)), CAST(a AS DECIMAL(10, -2)), CAST(a AS)", "SELECT CAST(a AS varchar), CAST(a AS decimal), CAST(a AS )")
+  , ("SELECT ALL a b FROM t c, u NOT INDEXED, v INDEXED BY i", "SELECT a AS b FROM t AS c JOIN u JOIN v")
+  , ("SELECT a FROM t ORDER BY a DESC, b ASC NULLS LAST, c NULLS FIRST LIMIT 1, 2", "SELECT a FROM t ORDER BY a, b, c LIMIT 2 OFFSET 1")
+  , ("SELECT * FROM t LEFT OUTER JOIN u NATURAL FULL OUTER JOIN v CROSS JOIN w INNER JOIN x", "SELECT * FROM t LEFT JOIN u NATURAL FULL JOIN v JOIN w JOIN x")
+  , ("WITH RECURSIVE a AS MATERIALIZED (SELECT 1), b AS NOT MATERIALIZED (SELECT 2) SELECT 3", "WITH a AS (SELECT 1), b AS (SELECT 2) SELECT 3")
+  , ("SELECT f() OVER (ROWS UNBOUNDED PRECEDING), f() OVER (GROUPS a PRECEDING EXCLUDE GROUP), f() OVER (RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS), f() OVER (ROWS BETWEEN a PRECEDING AND b FOLLOWING)"
+    , "SELECT f() OVER (FRAME), f() OVER (FRAME a), f() OVER (FRAME), f() OVER (FRAME a, b)")
+  , ("SELECT f() OVER (w ROWS CURRENT ROW), f() OVER (w PARTITION BY a ORDER BY b RANGE 1 PRECEDING)", "SELECT f() OVER (w FRAME), f() OVER (w PARTITION BY a ORDER BY b FRAME 1)")
+  , ("SELECT f(a) OVER w, f(*) FILTER (WHERE b) OVER w", "SELECT f(a) OVER (w), f(*) FILTER (WHERE b) OVER (w)")
+  , ("REPLACE INTO t VALUES (1)", "INSERT OR replace INTO t VALUES (1)")
+  , ("WITH RECURSIVE a AS (SELECT 1) UPDATE t INDEXED BY i SET a = 1, b = 2, (c, d) = (3, 4)", "WITH a AS (SELECT 1) UPDATE t SET a = 1, b = 2, (c, d) = (3, 4)")
+  , ("CREATE VIEW v AS SELECT 1", "CREATE VIEW AS SELECT 1")
+  , ("CREATE TEMP VIEW IF NOT EXISTS main.v (a COLLATE NOCASE DESC, b) AS SELECT 1, 2", "CREATE VIEW (a, b) AS SELECT 1, 2")
+  , ("SELECT RAISE(IGNORE)", "SELECT strange"), ("SELECT RAISE(ABORT, 'a')", "SELECT strange")
+  , ("SELECT 1; SELECT 2", "none"), ("EXPLAIN SELECT 1", "none"), ("DROP TABLE t", "none"), ("SELECT", "none"), ("", "none")]
+
+statement: Statement -> String
+statement one = case one of
+  Reads rows -> select rows
+  View columns rows -> string/concat-all ["CREATE VIEW ", if list/is-empty columns then "" else string/concat-all ["(", commas columns, ") "], "AS ", select rows]
+  Changes change ->
+    let
+      target = string/join change.table "." <> clause " AS " change.alias
+      or-else = clause " OR " change.conflict
+      body = case change.what of
+        Delete filter -> string/concat-all ["DELETE FROM ", target, clause " WHERE " (map expr filter)]
+        Update settings from filter ->
+          string/concat-all ["UPDATE", or-else, " ", target, " SET ", set-to settings, if list/is-empty from then "" else " FROM " <> sources from, clause " WHERE " (map expr filter)]
+        Insert columns rows upserts ->
+          string/concat-all ["INSERT", or-else, " INTO ", target, if list/is-empty columns then "" else string/concat-all [" (", commas columns, ")"], " "
+            , if list/is-empty rows then "DEFAULT VALUES" else string/concat-all (map select rows), string/concat-all (map upsert upserts)]
+    in string/concat-all [withs change.withs, body, clause " RETURNING " (map item change.returning)]
+
+upsert: Upsert -> String
+upsert one = string/concat-all
+  [" ON CONFLICT", if list/is-empty one.target then "" else string/concat-all [" (", commas (map expr one.target), ")"], clause " WHERE " (map expr one.target-filter)
+  , if list/is-empty one.settings then " DO NOTHING" else string/concat-all [" DO UPDATE SET ", set-to one.settings, clause " WHERE " (map expr one.filter)]]
+
+set-to: List (List String, Expr) -> String
+set-to settings = commas (map (\(columns, value) -> string/concat-all [if list/length columns == 1 then commas columns else string/concat-all ["(", commas columns, ")"], " = ", expr value]) settings)
+
+commas: List String -> String
+commas all = string/join all ", "
+
+-- | What a clause has, after its keyword, if there's anything.
+clause: String -> List String -> String
+clause keyword all = if list/is-empty all then "" else keyword <> commas all
+
+expr: Expr -> String
+expr one = case one of
+  Named names -> string/join names "."
+  Literal kind text -> if kind == Text then string/concat-all ["'", string/join (scan/string-split-on "'" text) "''", "'"] else if kind == Blob then string/concat-all ["x'", text, "'"] else text
+  Null -> "NULL"
+  Now -> "CURRENT_TIMESTAMP"
+  Placeholder name -> name
+  Unary sign a -> string/concat-all ["(", scan/string-upcase-ascii sign, " ", expr a, ")"]
+  Binary sign a b -> string/concat-all ["(", expr a, " ", scan/string-upcase-ascii sign, " ", expr b, ")"]
+  Is negated a b -> string/concat-all ["(", expr a, if negated then " IS NOT " else " IS ", expr b, ")"]
+  Like negated how a b escape ->
+    string/concat-all ["(", expr a, unless negated, " ", scan/string-upcase-ascii how, " ", expr b, clause " ESCAPE " (list/map (\c -> expr c) escape), ")"]
+  Between negated a b c -> string/concat-all ["(", expr a, unless negated, " BETWEEN ", expr b, " AND ", expr c, ")"]
+  In negated a all -> string/concat-all ["(", expr a, unless negated, " IN (", commas (list/map (\b -> expr b) all), "))"]
+  InRows negated a rows -> string/concat-all ["(", expr a, unless negated, " IN (", select rows, "))"]
+  Exists rows -> string/concat-all ["EXISTS (", select rows, ")"]
+  Scalar rows -> string/concat-all ["(", select rows, ")"]
+  Choice operand branches otherwise -> string/concat-all
+    ["CASE", clause " " (list/map (\a -> expr a) operand), string/concat-all (list/map (\(a, b) -> string/concat-all [" WHEN ", expr a, " THEN ", expr b]) branches), clause " ELSE " (list/map (\a -> expr a) otherwise), " END"]
+  Cast a holds -> string/concat-all ["CAST(", expr a, " AS ", holds, ")"]
+  Collate a name -> string/concat-all ["(", expr a, " COLLATE ", name, ")"]
+  Calls called -> call called
+  Vector all -> string/concat-all ["(", commas (list/map (\a -> expr a) all), ")"]
+  Strange -> "strange"
+
+unless: Bool -> String
+unless negated = if negated then " NOT" else ""
+
+call: Call -> String
+call one = string/concat-all
+  [one.function, "(", if one.distinct then "DISTINCT " else "", if one.star then "*" else "", commas (list/map (\a -> expr a) one.arguments), clause " ORDER BY " (list/map (\a -> expr a) one.order), ")"
+  , if list/is-empty one.filter then "" else string/concat-all [" FILTER (WHERE ", string/concat-all (list/map (\a -> expr a) one.filter), ")"], string/concat-all (list/map (\over -> string/concat-all [" OVER (", window over, ")"]) one.over)]
+
+window: Window -> String
+window one = spaced
+  [string/concat-all one.base, clause "PARTITION BY " (list/map (\a -> expr a) one.partition), clause "ORDER BY " (list/map (\a -> expr a) one.order)
+  , if one.framed then "FRAME" else "", clause "" (list/map (\a -> expr a) one.bounds)]
+
+spaced: List String -> String
+spaced parts = string/join (list/filter (\part -> part /= "") parts) " "
+
+select: Select -> String
+select one = string/concat-all
+  [withs one.withs, arms one.arms
+  , clause " ORDER BY " (list/map (\a -> expr a) one.order), case list/map (\a -> expr a) one.limit of
+      [] -> ""
+      count : offset -> string/concat-all [" LIMIT ", count, clause " OFFSET " offset]]
+
+arms: List (Combining, Arm) -> String
+arms all = case all of
+  [] -> ""
+  (_, first) : rest -> arm first <> string/concat-all (list/map (\(how, each) -> combined how <> arm each) rest)
+
+withs: List (With, Select) -> String
+withs all = if list/is-empty all then "" else string/concat-all
+  ["WITH ", commas (list/map (\(with-name, rows) -> string/concat-all [with-name.name, if list/is-empty with-name.columns then "" else string/concat-all [" (", commas with-name.columns, ")"], " AS (", select rows, ")"]) all), " "]
+
+combined: Combining -> String
+combined how = case how of
+  Union -> " UNION "
+  UnionAll -> " UNION ALL "
+  Intersect -> " INTERSECT "
+  Except -> " EXCEPT "
+
+arm: Arm -> String
+arm one = if not (list/is-empty one.values) then clause "VALUES " (list/map (\row -> string/concat-all ["(", commas (list/map (\a -> expr a) row), ")"]) one.values) else string/concat-all
+  ["SELECT ", if one.distinct then "DISTINCT " else "", commas (list/map (\each -> item each) one.items), if list/is-empty one.from then "" else " FROM " <> sources one.from
+  , clause " WHERE " (list/map (\a -> expr a) one.filter), clause " GROUP BY " (list/map (\a -> expr a) one.groups), clause " HAVING " (list/map (\a -> expr a) one.having)
+  , clause " WINDOW " (list/map (\(name, each) -> string/concat-all [name, " AS (", window each, ")"]) one.windows)]
+
+item: Item -> String
+item one = case one of
+  All -> "*"
+  AllOf table -> table <> ".*"
+  Single a name -> expr a <> clause " AS " name
+
+sources: List (Join, Source) -> String
+sources all = case all of
+  [] -> ""
+  (_, first) : rest -> source first <> string/concat-all (list/map (\(how, each) -> joined-to how each) rest)
+
+joined-to: Join -> Source -> String
+joined-to how one = string/concat-all
+  [joined how, source one, clause " ON " (list/map (\a -> expr a) how.on), if list/is-empty how.using then "" else string/concat-all [" USING (", commas how.using, ")"]]
+
+joined: Join -> String
+joined how = string/concat-all [" ", if how.natural then "NATURAL " else "", if how.pads-left && how.pads-right then "FULL " else if how.pads-left then "RIGHT " else if how.pads-right then "LEFT " else "", "JOIN "]
+
+source: Source -> String
+source one = case one of
+  Table names alias -> string/join names "." <> clause " AS " alias
+  Function names arguments alias -> string/concat-all [string/join names ".", "(", commas (list/map (\a -> expr a) arguments), ")", clause " AS " alias]
+  Rows rows alias -> string/concat-all ["(", select rows, ")", clause " AS " alias]
+  Group all alias -> string/concat-all ["(", sources all, ")", clause " AS " alias]

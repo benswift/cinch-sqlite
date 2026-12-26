@@ -107,6 +107,7 @@ view keeps it inside the function that reads the row.
 | `tokens`     | tells the words of a statement from its texts and comments                                                    |
 | `grammar`    | SQLite's grammar, as tables for a parser                                                                      |
 | `parse`      | makes a tree of a statement with that grammar                                                                 |
+| `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `parameters` | works out what each parameter holds                                                                           |
 | `results`    | works out what each column of the result holds                                                                |
 | `names`      | makes the names in Cinch                                                                                      |
@@ -126,8 +127,8 @@ for two questions that SQLite doesn't answer:
   two stand beside each other.
 
 Types of expressions need more than the words. `parse` reads a statement with
-[SQLite's own grammar](decisions/sqlites-grammar.md), and nothing uses its tree
-yet.
+[SQLite's own grammar](decisions/sqlites-grammar.md), `syntax` makes a tree of
+it that has a type for each kind of part, and nothing uses that yet.
 
 If neither SQLite nor these rules give a type, the tool reports it and says what
 to write. [sql-support.md](sql-support.md) lists the rules.
