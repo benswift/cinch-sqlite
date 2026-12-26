@@ -1,0 +1,144 @@
+-- Connections.
+--
+-- A connection is linear, so the type checker makes every path close it once. Its type says
+-- whether it can write. A statement that writes doesn't fit one that can't, and SQLite
+-- enforces the same for the statements whose text the compiler doesn't know.
+import data/bytes as bytes
+import data/machine
+import data/option as option
+import data/string as string
+import foreign/managed (with-alive)
+
+import sqlite/cache as cache
+import sqlite/error (Error, Failed, Failure, failure, coded)
+import sqlite/ffi as ffi
+
+export Conn, ReadOnly, ReadWrite
+export open, open-existing, open-read-only, open-in-memory, close
+export busy-timeout, pragma, exec-script, interrupt, changes, last-insert-rowid, in-transaction
+export version, raw, statements, settle
+
+-- | The access of a connection that can only read.
+data ReadOnly
+
+-- | The access of a connection that can write as well.
+data ReadWrite
+
+-- | An open database: its address, and that of its compiled statements.
+data %1 Conn access
+  | MkConn I64 I64
+
+-- | Open a database file, and make it if it isn't there.
+--
+-- Every connection waits up to five seconds for a lock and enforces foreign keys, which
+-- SQLite doesn't do by itself. A name that starts with `file:` is a URI.
+open: String -> [IO] Result Error (Conn ReadWrite)
+open path = open-with path 6
+
+-- | The same, but it's an error if the file isn't there.
+open-existing: String -> [IO] Result Error (Conn ReadWrite)
+open-existing path = open-with path 2
+
+open-read-only: String -> [IO] Result Error (Conn ReadOnly)
+open-read-only path = open-with path 1
+
+-- | A new database that's gone when it's closed.
+open-in-memory: [IO] Result Error (Conn ReadWrite)
+open-in-memory = open-with ":memory:" 6
+
+open-with: forall access. String -> I32 -> [IO] Result Error (Conn access)
+open-with path access = if ffi/has-zero path then
+    Err (Failed (Failure { code = 14, extended = 14, message = "a file's name can't have a zero byte in it", sql = "", offset = None }))
+  else do
+    let slot = bytes/new 8
+    -- 64 lets a name be a URI
+    code <- ffi/with-text path (\address _ -> with-alive slot (ffi/open-v2 address (bytes-data slot) (bit-or-i32 access 64) 0))
+    let connection = ffi/address-in slot
+    if code /= 0 then do
+        failed <- failure connection ""
+        _ <- ffi/close-v2 connection
+        Err failed
+      else do
+        _ <- ffi/busy-timeout connection 5000
+        table <- cache/create
+        if table == 0 then do
+            _ <- ffi/close-v2 connection
+            failed <- coded 7
+            Err failed
+          else do
+            prepared <- run-script connection table "PRAGMA foreign_keys = ON"
+            case prepared of
+              Ok _ -> Ok (MkConn connection table)
+              Err failed -> do
+                cache/destroy table
+                _ <- ffi/close-v2 connection
+                Err failed
+
+-- | Close a connection. Nothing can still be using it, because statements borrow it.
+close: forall access. Conn access %1 -> [IO] Unit
+close (MkConn connection table) = do
+  cache/destroy table
+  _ <- ffi/close-v2 connection
+  ()
+
+-- | The address of a connection, for calls that this library lacks. Don't close it, and
+-- don't keep it.
+raw: forall access. Ref (Conn access) -> I64
+raw conn = case conn of
+  MkConn connection _ -> copyOut connection
+
+-- | The address of its compiled statements.
+statements: forall access. Ref (Conn access) -> I64
+statements conn = case conn of
+  MkConn _ table -> copyOut table
+
+-- | How many milliseconds to wait for another connection's lock, before the call fails.
+busy-timeout: forall access. Ref (Conn access) -> I32 -> [IO] Unit
+busy-timeout conn milliseconds = do
+  _ <- ffi/busy-timeout (raw conn) milliseconds
+  ()
+
+-- | Run statements that take no values, and drop the rows that they give. It stops at the
+-- first that fails, and those before it stay done unless they are in a transaction.
+exec-script: Ref (Conn ReadWrite) -> String -> [IO] Result Error Unit
+exec-script conn sql = run-script (raw conn) (statements conn) sql
+
+-- | The same on any connection, for the statements that begin and end a transaction.
+settle: forall access. Ref (Conn access) -> String -> [IO] Result Error Unit
+settle conn sql = run-script (raw conn) (statements conn) sql
+
+-- | Change a setting of the connection, as in `pragma conn "temp_store = MEMORY"`. SQLite
+-- ignores a name that it doesn't know.
+pragma: forall access. Ref (Conn access) -> String -> [IO] Result Error Unit
+pragma conn setting = run-script (raw conn) (statements conn) (string/concat "PRAGMA " setting)
+
+run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
+run-script connection table sql = do
+  _ <-? cache/check-transaction connection table sql
+  code <- ffi/with-text sql (\address _ -> ffi/exec connection address 0 0 0)
+  if code == 0 then Ok () else do
+    failed <- failure connection sql
+    Err failed
+
+-- | Stop the statement that's running on this connection. Its next step fails.
+interrupt: forall access. Ref (Conn access) -> [IO] Unit
+interrupt conn = ffi/interrupt (raw conn)
+
+-- | How many rows the last INSERT, UPDATE or DELETE changed by itself, without triggers.
+changes: forall access. Ref (Conn access) -> [IO] I64
+changes conn = ffi/changes (raw conn)
+
+last-insert-rowid: forall access. Ref (Conn access) -> [IO] I64
+last-insert-rowid conn = ffi/last-insert-rowid (raw conn)
+
+in-transaction: forall access. Ref (Conn access) -> [IO] Bool
+in-transaction conn = do
+  committing <- ffi/get-autocommit (raw conn)
+  committing == 0
+
+-- | SQLite's version, as in `3.55.0`.
+version: [IO] String
+version = do
+  address <- ffi/libversion
+  said <- ffi/text-at address
+  option/from "" said

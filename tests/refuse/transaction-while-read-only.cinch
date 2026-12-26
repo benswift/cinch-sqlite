@@ -1,0 +1,10 @@
+-- Nor a transaction for writing.
+-- refuse: type mismatch: expected ReadOnly, got ReadWrite
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadOnly) -> [IO] Result Error Unit
+work db = sqlite/transaction db (\_ -> Ok ())
+
+main: [IO] Int
+main = 0

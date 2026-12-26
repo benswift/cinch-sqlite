@@ -1,0 +1,173 @@
+-- Reading the current row of a statement.
+--
+-- A row is only lent to the function that reads it, because the next step of the statement
+-- replaces it. Each reader checks the storage class first. SQLite would convert the value
+-- without a word, and a database can come from elsewhere.
+import data/machine
+import data/nat as nat
+import data/result (map)
+import data/string as string
+
+import sqlite/error (Error, Mismatched, Mismatch)
+import sqlite/ffi as ffi
+import sqlite/value (Value, Null, Integer, Real, Text, Blob, class-name)
+
+export Row (..), integer, real, text, blob, value, nullable
+export View, text-view, blob-view, view-length, view-byte, view-copy
+
+-- | The current row of a statement in use. Only `sqlite/statement` makes one.
+data Row
+  | MkRow I64
+
+-- | The columns of a row count from zero.
+integer: Ref Row -> I32 -> [IO] Result Error I64
+integer row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 1 then do
+      found <- ffi/column-int64 statement column
+      Ok found
+    else mismatch statement column kind "INTEGER"
+
+-- | A whole number that a REAL holds exactly is accepted too. SQLite's sums and the like can
+-- give either.
+real: Ref Row -> I32 -> [IO] Result Error F64
+real row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 2 then do
+      found <- ffi/column-double statement column
+      Ok found
+    else if kind == 1 then do
+      whole <- ffi/column-int64 statement column
+      found <- ffi/column-double statement column
+      if whole <= 9007199254740992 && whole >= (-9007199254740992) then Ok found
+        else mismatch statement column kind "REAL"
+    else mismatch statement column kind "REAL"
+
+text: Ref Row -> I32 -> [IO] Result Error String
+text row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 3 then do
+      raw <- text-bytes statement column
+      case string/from-bytes raw of
+        Some words -> Ok words
+        None -> mismatched statement column "TEXT" "text that isn't UTF-8"
+    else mismatch statement column kind "TEXT"
+
+blob: Ref Row -> I32 -> [IO] Result Error Bytes
+blob row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 4 then do
+      raw <- blob-bytes statement column
+      Ok raw
+    else mismatch statement column kind "BLOB"
+
+-- | Whatever a column holds.
+value: Ref Row -> I32 -> [IO] Result Error Value
+value row column = do
+  kind <- ffi/column-type (statement-of row) column
+  if kind == 1 then do
+      found <- integer row column
+      map (\number -> Integer number) found
+    else if kind == 2 then do
+      found <- real row column
+      map (\number -> Real number) found
+    else if kind == 3 then do
+      found <- text row column
+      map (\words -> Text words) found
+    else if kind == 4 then do
+      found <- blob row column
+      map (\raw -> Blob raw) found
+    else Ok Null
+
+-- | What a column holds unless that's NULL, as in `nullable text row 2`.
+nullable: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (Option a)
+nullable read row column = do
+  kind <- ffi/column-type (statement-of row) column
+  if kind == 5 then Ok None else do
+    found <- read row column
+    map (\known -> Some known) found
+
+statement-of: Ref Row -> I64
+statement-of row = case row of
+  MkRow statement -> copyOut statement
+
+-- SQLite says how long a text or a blob is in the form that the call before asked for, so the
+-- address comes first.
+
+text-bytes: I64 -> I32 -> [IO] Bytes
+text-bytes statement column = do
+  address <- ffi/column-text statement column
+  size <- ffi/column-bytes statement column
+  ffi/copy-from address (length size)
+
+blob-bytes: I64 -> I32 -> [IO] Bytes
+blob-bytes statement column = do
+  address <- ffi/column-blob statement column
+  size <- ffi/column-bytes statement column
+  ffi/copy-from address (length size)
+
+length: I32 -> Nat
+length size = case nat/checked-from-i64 (i32-to-i64 size) of
+  Some known -> known
+  None -> 0
+
+mismatch: forall a. I64 -> I32 -> I32 -> String -> [IO] Result Error a
+mismatch statement column kind wanted = mismatched statement column wanted (class-name kind)
+
+mismatched: forall a. I64 -> I32 -> String -> String -> [IO] Result Error a
+mismatched statement column wanted found = do
+  address <- ffi/column-name statement column
+  name <- ffi/text-at address
+  Err (Mismatched (Mismatch
+    { wanted, found
+    , column = case name of
+        Some known -> known
+        None -> string/from-i64 (i32-to-i64 column) }))
+
+-- Reading in place
+
+-- | A text or a blob where SQLite has it. The region is that of the row, so it can't be kept
+-- for longer.
+data View (r: Region)
+  | MkView I64 I64
+
+text-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
+text-view row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 3 then do
+      address <- ffi/column-text statement column
+      size <- ffi/column-bytes statement column
+      Ok (MkView address (i32-to-i64 size))
+    else mismatch statement column kind "TEXT"
+
+blob-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
+blob-view row column = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  if kind == 4 then do
+      address <- ffi/column-blob statement column
+      size <- ffi/column-bytes statement column
+      Ok (MkView address (i32-to-i64 size))
+    else mismatch statement column kind "BLOB"
+
+-- | How many bytes there are.
+view-length: forall (r: Region). View r -> I64
+view-length (MkView _ size) = size
+
+-- | One byte, or none beyond the end.
+view-byte: forall (r: Region). View r -> I64 -> [IO] Option I64
+view-byte (MkView address size) at =
+  if 0 <= at && at < size then do
+      found <- ffi/load-byte (wrapping-add-i64 address at)
+      Some found
+    else None
+
+view-copy: forall (r: Region). View r -> [IO] Bytes
+view-copy (MkView address size) = ffi/copy-from address (case nat/checked-from-i64 size of
+  Some known -> known
+  None -> 0)

@@ -1,0 +1,11 @@
+-- A connection has to be closed.
+-- refuse: db must be used exactly once on every path, but is never used
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+main: [IO] Int
+main = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Ok db -> 0
+    Err _ -> 1

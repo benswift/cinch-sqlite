@@ -1,0 +1,29 @@
+-- Copying a database while it's in use.
+import data/machine
+
+import sqlite/conn (Conn, ReadWrite)
+import sqlite/conn as conn
+import sqlite/error (Error, failure, coded)
+import sqlite/ffi as ffi
+
+export backup
+
+-- | Copy a whole database over another one, which loses what it had. It's how to save a
+-- database in memory to a file, or to copy a file that others are writing to.
+backup: forall access. (from: Ref (Conn access)) -> (to: Ref (Conn ReadWrite)) -> [IO] Result Error Unit
+backup from to = do
+  let target = conn/raw to
+  copying <- ffi/with-text "main" (\main _ -> ffi/backup-init target main (conn/raw from) main)
+  if copying == 0 then do
+      failed <- failure target ""
+      Err failed
+    else do
+      copied <- ffi/backup-step copying (-1)
+      finished <- ffi/backup-finish copying
+      if copied == 101 && finished == 0 then Ok () else if finished /= 0 then do
+          failed <- failure target ""
+          Err failed
+        else do
+          -- A lock on either database isn't reported by the end
+          failed <- coded copied
+          Err failed

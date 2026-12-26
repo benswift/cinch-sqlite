@@ -1,0 +1,10 @@
+-- A statement that gives rows is not for exec.
+-- refuse: type mismatch: expected I64, got Unit
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadWrite) -> Statement ReadWrite I64 I64 -> [IO] Result Error Unit
+work db by-number = sqlite/exec db by-number 7
+
+main: [IO] Int
+main = 0

@@ -1,0 +1,18 @@
+-- Nor borrow one at the same time.
+-- refuse: db is shared across tasks without shareable evidence
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+count: Ref (Conn ReadWrite) -> [IO r] Result LoadError I64
+count db = do
+  changed <- sqlite/changes db
+  Ok changed
+
+work: Ref (Conn ReadWrite) -> [Async r, IO r, Cancel r] Result LoadError (I64, I64)
+work db = withScope (\s -> do
+  one <- spawn s (count db)
+  other <- spawn s (count db)
+  joinAllOrCancel s one other)
+
+main: [IO] Int
+main = 0

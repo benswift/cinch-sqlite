@@ -1,0 +1,230 @@
+-- What a connection remembers: the statements that it has compiled, so that each is compiled
+-- once, and whether it's in a transaction.
+--
+-- A slot in use isn't given out again, so a statement can run inside itself. The table is
+-- divided into sets of four slots, and a new statement takes the place of the one in its set
+-- that was used longest ago. It's memory of SQLite's, because a linear value can only lend
+-- out machine words.
+import data/bytes as bytes
+import data/machine
+import data/string as string
+import foreign/managed (with-alive)
+
+import sqlite/error (Error, Unsuitable, Unfit, failure)
+import sqlite/ffi as ffi
+
+export Compiled, address-of, is-new, create, destroy, acquire, release, prepare
+export set-transaction, check-transaction
+
+-- | A statement in use: its address, its slot or 0 if it has none, and whether it was
+-- compiled just now.
+data %1 Compiled
+  | MkCompiled I64 I64 Bool
+
+address-of: Ref Compiled -> I64
+address-of compiled = case compiled of
+  MkCompiled statement _ _ -> copyOut statement
+
+is-new: Ref Compiled -> Bool
+is-new compiled = case compiled of
+  MkCompiled _ _ fresh -> copyOut fresh
+
+-- The table is a clock, whether a transaction has begun, and then 32 sets of four slots. A
+-- slot has five words: the statement, the hash and the length of its text, when it was last
+-- used, and whether it's in use.
+
+-- | Where the slots begin.
+slots: I64
+slots = 16
+
+slot-size: I64
+slot-size = 40
+
+set-size: I64
+set-size = 160
+
+-- | An empty table, or 0 if there's no memory for one.
+create: [IO] I64
+create = do
+  let words = 642
+  table <- ffi/malloc64 (wrapping-mul-i64 words 8)
+  if table == 0 then 0 else do
+    clear table words 0
+    table
+
+clear: I64 -> I64 -> I64 -> [IO] Unit
+clear table words at = if at < words then do
+    _ <- ffi/store (wrapping-add-i64 table (wrapping-mul-i64 at 8)) 0
+    clear table words (wrapping-add-i64 at 1)
+  else ()
+
+-- | Finalise every statement. None can be in use, because each borrows the connection.
+destroy: I64 -> [IO] Unit
+destroy table = do
+  finalize-from table 0
+  ffi/free table
+
+finalize-from: I64 -> I64 -> [IO] Unit
+finalize-from table at = if at < 128 then do
+    statement <- ffi/load (wrapping-add-i64 table (wrapping-add-i64 slots (wrapping-mul-i64 at slot-size)))
+    _ <- ffi/finalize statement
+    finalize-from table (wrapping-add-i64 at 1)
+  else ()
+
+-- | Say whether a transaction has begun, and get what it was before.
+set-transaction: (table: I64) -> I64 -> [IO] I64
+set-transaction table begun = do
+  before <- ffi/load (wrapping-add-i64 table 8)
+  _ <- ffi/store (wrapping-add-i64 table 8) begun
+  before
+
+-- | After some errors, such as a full disk, SQLite undoes a whole transaction by itself.
+-- Anything that the program did next would be outside it and stay, so it fails instead.
+check-transaction: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
+check-transaction connection table sql = do
+  begun <- ffi/load (wrapping-add-i64 table 8)
+  if begun == 0 then Ok () else do
+    committing <- ffi/get-autocommit connection
+    if committing == 0 then Ok () else unfit sql "an earlier error undid the transaction that it's in"
+
+-- | Find a statement that isn't in use, or compile it.
+acquire: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Compiled
+acquire connection table sql = do
+  _ <-? check-transaction connection table sql
+  let
+    size = string/byte-length-i64 sql
+    key = hash sql size
+    set = wrapping-add-i64 table (wrapping-add-i64 slots (wrapping-mul-i64 (bit-and-i64 key 31) set-size))
+  slot <- find set key size sql 0
+  if slot /= 0 then do
+      occupy table slot
+      statement <- ffi/load slot
+      Ok (MkCompiled statement slot False)
+    else do
+      statement <-? prepare connection sql
+      free <- oldest set 0 0 9223372036854775807
+      (if free == 0 then () else do
+        before <- ffi/load free
+        _ <- ffi/finalize before
+        _ <- ffi/store free statement
+        _ <- ffi/store (wrapping-add-i64 free 8) key
+        _ <- ffi/store (wrapping-add-i64 free 16) size
+        occupy table free)
+      Ok (MkCompiled statement free True)
+
+occupy: I64 -> I64 -> [IO] Unit
+occupy table slot = do
+  now <- ffi/load table
+  _ <- ffi/store table (wrapping-add-i64 now 1)
+  _ <- ffi/store (wrapping-add-i64 slot 24) now
+  _ <- ffi/store (wrapping-add-i64 slot 32) 1
+  ()
+
+-- | Give a statement back. The values that it was given are dropped.
+release: Compiled %1 -> [IO] Unit
+release (MkCompiled statement slot _) =
+  if slot == 0 then do
+      _ <- ffi/finalize statement
+      ()
+    else do
+      _ <- ffi/reset statement
+      _ <- ffi/clear-bindings statement
+      _ <- ffi/store (wrapping-add-i64 slot 32) 0
+      ()
+
+-- | The slot in a set that holds a statement and isn't in use, or 0.
+find: I64 -> I64 -> I64 -> String -> I64 -> [IO] I64
+find set key size sql way = if way < 4 then do
+    let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
+    statement <- ffi/load slot
+    its-key <- ffi/load (wrapping-add-i64 slot 8)
+    its-size <- ffi/load (wrapping-add-i64 slot 16)
+    busy <- ffi/load (wrapping-add-i64 slot 32)
+    same <- (if statement /= 0 && its-key == key && its-size == size && busy == 0 then do
+        address <- ffi/sql statement
+        is-same address sql size (wrapping-shr-i64 size 3) 0
+      else False)
+    if same then slot else find set key size sql (wrapping-add-i64 way 1)
+  else 0
+
+-- | The slot in a set that was used longest ago and isn't in use now, or 0.
+oldest: I64 -> I64 -> I64 -> I64 -> [IO] I64
+oldest set way best since = if way < 4 then do
+    let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
+    used <- ffi/load (wrapping-add-i64 slot 24)
+    busy <- ffi/load (wrapping-add-i64 slot 32)
+    if busy == 0 && used < since then oldest set (wrapping-add-i64 way 1) slot used
+      else oldest set (wrapping-add-i64 way 1) best since
+  else best
+
+-- | Whether the text at an address is the same, eight bytes at a time and then one.
+is-same: I64 -> String -> I64 -> I64 -> I64 -> [IO] Bool
+is-same address sql size words word =
+  let at = wrapping-mul-i64 word 8
+  in if word < words then do
+      there <- ffi/load (wrapping-add-i64 address at)
+      if there == wrapping-u64-to-i64 (string/load-le64-at sql at) then is-same address sql size words (wrapping-add-i64 word 1) else False
+    else same-end address sql size at
+
+same-end: I64 -> String -> I64 -> I64 -> [IO] Bool
+same-end address sql size at = if at < size then do
+    there <- ffi/load-byte (wrapping-add-i64 address at)
+    if there == u8-to-i64 (string/get-u8-at sql at) then same-end address sql size (wrapping-add-i64 at 1) else False
+  else True
+
+hash: String -> I64 -> I64
+hash sql size = mix (end-of sql size (wrapping-mul-i64 (wrapping-shr-i64 size 3) 8) (words-of sql (wrapping-shr-i64 size 3) 0 size))
+
+words-of: String -> I64 -> I64 -> I64 -> I64
+words-of sql count word so-far =
+  if word < count then words-of sql count (wrapping-add-i64 word 1) (mix (bit-xor-i64 so-far (wrapping-u64-to-i64 (string/load-le64-at sql (wrapping-mul-i64 word 8)))))
+  else so-far
+
+end-of: String -> I64 -> I64 -> I64 -> I64
+end-of sql size at so-far =
+  if at < size then end-of sql size (wrapping-add-i64 at 1) (wrapping-add-i64 (wrapping-mul-i64 so-far 257) (u8-to-i64 (string/get-u8-at sql at)))
+  else so-far
+
+mix: I64 -> I64
+mix word =
+  let spread = wrapping-mul-i64 word (-7046029254386353131)
+  in bit-xor-i64 spread (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 spread) 32))
+
+-- | Compile one statement. SQLite would ignore a second one, and whatever follows a zero.
+prepare: (connection: I64) -> String -> [IO] Result Error I64
+prepare connection sql =
+  if ffi/has-zero sql then unfit sql "the statement has a zero byte in it" else do
+    outcome <- ffi/with-text sql (\address length -> compile connection sql address (wrapping-add-i64 address length))
+    statement <-? outcome
+    if statement == 0 then unfit sql "there is no statement" else Ok statement
+
+compile: I64 -> String -> I64 -> I64 -> [IO] Result Error I64
+compile connection sql from end = do
+  let
+    slot = bytes/new 8
+    rest-slot = bytes/new 8
+  code <- compile-raw connection from end slot rest-slot
+  let
+    statement = ffi/address-in slot
+    rest = ffi/address-in rest-slot
+  if code /= 0 then do
+      failed <- failure connection sql
+      Err failed
+    else if rest /= 0 && rest < end then do
+      again <- compile-raw connection rest end slot rest-slot
+      let other = ffi/address-in slot
+      if again == 0 && other == 0 then Ok statement else do
+        _ <- ffi/finalize other
+        _ <- ffi/finalize statement
+        unfit sql "there is more than one statement"
+    else Ok statement
+
+-- | Compile the first statement between two addresses, with a zero at the second. The 1 tells
+-- SQLite that the statement will be kept for long.
+compile-raw: I64 -> I64 -> I64 -> Bytes -> Bytes -> [IO] I32
+compile-raw connection from end slot rest-slot =
+  with-alive slot (with-alive rest-slot
+    (ffi/prepare-v3 connection from (wrapping-i64-to-i32 (wrapping-add-i64 (wrapping-sub-i64 end from) 1)) 1 (bytes-data slot) (bytes-data rest-slot)))
+
+unfit: forall a. String -> String -> [IO] Result Error a
+unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))

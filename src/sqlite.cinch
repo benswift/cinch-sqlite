@@ -1,0 +1,39 @@
+-- SQLite for Cinch: connections, typed statements, transactions and backup.
+--
+-- Import it as `sqlite`, and the types and constructors that you name without that:
+--
+--   import sqlite as sqlite
+--   import sqlite (Conn, ReadWrite, Error, Integer, Text)
+import sqlite/backup as backup
+import sqlite/conn as conn
+import sqlite/conn (Conn, ReadOnly, ReadWrite)
+import sqlite/error as error
+import sqlite/error (Error, Failure, Unfit, Mismatch, FromError, Failed, Unsuitable, Mismatched, NoRow, SeveralRows)
+import sqlite/row as row
+import sqlite/row (Row, View)
+import sqlite/statement as statement
+import sqlite/statement (Statement, Values, Cursor, Step, Positional, Named, Next, End, Broken)
+import sqlite/transaction as transaction
+import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
+
+export Conn, ReadOnly, ReadWrite
+export conn/open, conn/open-existing, conn/open-read-only, conn/open-in-memory, conn/close
+export conn/busy-timeout, conn/pragma, conn/exec-script, conn/interrupt, conn/changes
+export conn/last-insert-rowid, conn/in-transaction, conn/version, conn/raw
+
+export Error (..), Failure (..), Unfit (..), Mismatch (..), FromError, error/from-error
+export error/message, error/explain
+export error/is-busy, error/is-constraint, error/is-interrupted, error/is-read-only, error/is-unique
+
+export Value (..)
+export Statement (..), Values (..)
+export statement/dynamic, statement/dynamic-named, statement/command, statement/command-named
+export statement/query, statement/query-opt, statement/query-one, statement/query-unique
+export statement/query-fold, statement/query-each, statement/exec, statement/exec-each
+export Cursor, Step (..), statement/open-cursor, statement/next, statement/close-cursor
+
+export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable
+export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
+
+export transaction/transaction, transaction/read-transaction, transaction/savepoint
+export backup/backup

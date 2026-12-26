@@ -1,0 +1,134 @@
+-- What can go wrong with a database.
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+import text/show (Show, show)
+
+import sqlite/ffi as ffi
+
+export Error (..), Failure (..), Unfit (..), Mismatch (..)
+export message, explain, failure, coded
+export FromError, from-error
+export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
+
+data Error
+  | Failed Failure
+  -- ^ SQLite reported an error
+  | Unsuitable Unfit
+  -- ^ a statement isn't what the program says it is
+  | Mismatched Mismatch
+  -- ^ a column holds something else than the program says
+  | NoRow
+  | SeveralRows
+  deriving (Eq)
+
+-- | An error of SQLite.
+data Failure =
+  { code: I32
+  -- ^ the result code, such as 19 for a constraint
+  , extended: I32
+  -- ^ the extended result code, such as 2067 for a UNIQUE constraint
+  , message: String
+  , sql: String
+  -- ^ empty if the call had no statement
+  , offset: Option Nat
+  -- ^ the byte of `sql` that the error is about, if SQLite knows
+  }
+  deriving (Eq)
+
+data Unfit = { sql: String, reason: String }
+  deriving (Eq)
+
+data Mismatch = { column: String, wanted: String, found: String }
+  deriving (Eq)
+
+-- | An error type that can hold one of these. A transaction can then fail with the program's
+-- own error.
+signature FromError e
+  from-error: Error -> e
+
+instance FromError Error
+  from-error failed = failed
+
+instance Show Error
+  show failed = explain failed
+
+-- | What went wrong, in one line and without the statement.
+message: Error -> String
+message failed = case failed of
+  Failed known -> known.message
+  Unsuitable known -> known.reason
+  Mismatched known -> string/concat-all ["column ", known.column, " should hold ", known.wanted, ", and holds ", known.found]
+  NoRow -> "there is no such row"
+  SeveralRows -> "there are several such rows"
+
+-- | The same with the result code and the statement, for whoever wrote the program. A
+-- statement that a program assembled can have data in it.
+explain: Error -> String
+explain failed = case failed of
+  Failed known -> string/concat-all
+    [ known.message, " (SQLite's error ", string/from-i64 (i32-to-i64 known.extended), ")"
+    , if known.sql == "" then "" else string/concat "\n  in: " known.sql
+    , case known.offset of
+        Some at -> string/concat "\n  at byte " (show at)
+        None -> "" ]
+  Unsuitable known -> string/concat-all [known.reason, "\n  in: ", known.sql]
+  _ -> message failed
+
+-- | Another connection had the database locked, for longer than the busy timeout.
+is-busy: Error -> Bool
+is-busy failed = has-code 5 failed
+
+is-constraint: Error -> Bool
+is-constraint failed = has-code 19 failed
+
+-- | A UNIQUE or PRIMARY KEY constraint, or a rowid that's taken.
+is-unique: Error -> Bool
+is-unique failed = case failed of
+  Failed known -> known.extended == 2067 || known.extended == 1555 || known.extended == 2579
+  _ -> False
+
+is-interrupted: Error -> Bool
+is-interrupted failed = has-code 9 failed
+
+is-read-only: Error -> Bool
+is-read-only failed = has-code 8 failed
+
+has-code: I32 -> Error -> Bool
+has-code code failed = case failed of
+  Failed known -> known.code == code
+  _ -> False
+
+-- | The error of the last call on a connection. Nothing else may use the connection in
+-- between.
+failure: (connection: I64) -> (sql: String) -> [IO] Error
+failure connection sql = do
+  extended <- ffi/extended-errcode connection
+  address <- ffi/errmsg connection
+  said <- ffi/text-at address
+  at <- ffi/error-offset connection
+  number <- ffi/system-errno connection
+  let code = bit-and-i32 extended 255
+  -- 10 is an error of the file system, and 14 a file that can't be opened
+  reason <- (if number /= 0 && (code == 10 || code == 14) then do
+      why <- ffi/strerror number
+      ffi/text-at why
+    else None)
+  Failed (Failure
+    { code, extended, sql
+    , message = string/concat-all
+        [ case said of
+            Some words -> words
+            None -> "SQLite is out of memory"
+        , case reason of
+            Some words -> string/concat ": " words
+            None -> "" ]
+    , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) })
+
+-- | The error of a call that gives only a result code.
+coded: I32 -> [IO] Error
+coded extended = do
+  address <- ffi/errstr extended
+  said <- ffi/text-at address
+  Failed (Failure { code = bit-and-i32 extended 255, extended, message = option/from "unknown error" said, sql = "", offset = None })

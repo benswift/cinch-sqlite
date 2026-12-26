@@ -1,0 +1,18 @@
+-- A step takes the cursor and gives another.
+-- refuse: cursor must be used exactly once on every path, but is used 2 time(s)
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadWrite) -> Statement ReadWrite Unit I64 -> [IO] Result Error Unit
+work db numbers = do
+  cursor <-? sqlite/open-cursor db numbers ()
+  sqlite/close-cursor cursor
+  step <- sqlite/next cursor
+  case step of
+    sqlite/Next _ rest -> sqlite/close-cursor rest
+    sqlite/End -> ()
+    sqlite/Broken _ -> ()
+  Ok ()
+
+main: [IO] Int
+main = 0

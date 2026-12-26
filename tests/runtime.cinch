@@ -1,0 +1,453 @@
+-- The runtime: values, statements, cursors, transactions and connections.
+import data/bytes as bytes
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Null, Integer, Real, Text, Blob, Utf8, Next, End, Broken)
+import support/check (run-cases, in-memory, failing, because)
+
+main: [IO] Int
+main = do
+  values <- in-memory "values keep their storage class" storage
+  strict <- in-memory "a column has to hold what the program says" classes
+  counted <- in-memory "every parameter gets a value" parameters
+  shapes <- in-memory "a statement has to be what the program says" shape
+  results <- in-memory "how many rows" results
+  nested <- in-memory "a statement inside itself" nesting
+  many <- in-memory "more statements than the cache holds" crowd
+  again <- in-memory "a statement after an error" recovery
+  cursors <- in-memory "cursors" cursors
+  views <- in-memory "reading in place" views
+  kept <- in-memory "transactions" transactions
+  lost <- in-memory "a transaction that SQLite has undone" gone
+  late <- in-memory "a transaction that can't be committed" late-failure
+  stopped <- in-memory "interrupting" interruption
+  files <- in-file
+  run-cases [values, strict, counted, shapes, results, nested, many, again, cursors, views, kept, lost, late, stopped, files]
+
+one-value: Ref Row -> [IO] Result Error Value
+one-value row = sqlite/value row 0
+
+count: Ref (Conn ReadWrite) -> String -> [IO] Result Error I64
+count db table = sqlite/query-one db (sqlite/dynamic (string/concat "SELECT count(*) FROM " table) (\row -> sqlite/integer row 0)) []
+
+storage: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+storage db = do
+  let
+    given =
+      [ Null, Integer 0, Integer 9223372036854775807, Integer (-9223372036854775808)
+      , Real 0.5, Real 1.0e300, Text "", Text "naïve 日本語 🦆", Text "a\u{0}b", Blob (bytes/new 0), Blob (string/to-bytes "\u{0}\u{1}") ]
+  _ <-? sqlite/exec-script db "CREATE TABLE thing (at INTEGER PRIMARY KEY, what ANY) STRICT"
+  _ <-? sqlite/exec-each db (sqlite/command "INSERT INTO thing (what) VALUES (?)") (list/map (\one -> [one]) given)
+  found <-? sqlite/query db (sqlite/dynamic "SELECT what FROM thing ORDER BY at" (\row -> one-value row)) []
+  classes <-? sqlite/query db (sqlite/dynamic "SELECT typeof(what) FROM thing ORDER BY at" (\row -> sqlite/text row 0)) []
+  bytes <-? sqlite/query-one db (sqlite/dynamic "SELECT typeof(?1), length(?1)" (\row -> do
+    class <-? sqlite/text row 0
+    size <-? sqlite/integer row 1
+    Ok (class, size))) [Utf8 (string/to-bytes "né")]
+  nothing <-? sqlite/query-one db (sqlite/dynamic "SELECT typeof(?)" (\row -> sqlite/text row 0)) [Utf8 (bytes/new 0)]
+  Ok [ assert-eq "what was stored" given found
+     , assert-eq "its classes" ["null", "integer", "integer", "integer", "real", "real", "text", "text", "text", "blob", "blob"] classes
+     , assert-eq "bytes as text" ("text", 2) bytes
+     , assert-eq "no bytes as text" "text" nothing ]
+
+ask: forall a. Ref (Conn ReadWrite) -> String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> [IO] Result Error a
+ask db sql read = sqlite/query-one db (sqlite/dynamic sql read) []
+
+classes: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+classes db = do
+  words <- ask db "SELECT 'seven' AS n" (\row -> sqlite/integer row 0)
+  nothing <- ask db "SELECT NULL AS n" (\row -> sqlite/text row 0)
+  fraction <- ask db "SELECT 1.5 AS n" (\row -> sqlite/integer row 0)
+  broken <- ask db "SELECT CAST(x'ff41' AS TEXT) AS n" (\row -> sqlite/text row 0)
+  digits <- ask db "SELECT 7 AS n" (\row -> sqlite/text row 0)
+  letters <- ask db "SELECT 'x' AS n" (\row -> sqlite/blob row 0)
+  whole <- ask db "SELECT 3 AS n" (\row -> sqlite/real row 0)
+  huge <- ask db "SELECT 9007199254740993 AS n" (\row -> sqlite/real row 0)
+  missing <- ask db "SELECT 1" (\row -> sqlite/integer row 4)
+  some <- ask db "SELECT 7" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
+  none <- ask db "SELECT NULL" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
+  wrong <- ask db "SELECT 'x' AS n" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
+  Ok [ because "text for a number" "column n should hold INTEGER, and holds TEXT" words
+     , because "NULL for text" "column n should hold TEXT, and holds NULL" nothing
+     , because "a fraction for a number" "column n should hold INTEGER, and holds REAL" fraction
+     , because "bytes that aren't UTF-8" "column n should hold TEXT, and holds text that isn't UTF-8" broken
+     , because "a number for text" "column n should hold TEXT, and holds INTEGER" digits
+     , because "text for a blob" "column n should hold BLOB, and holds TEXT" letters
+     , assert "a whole number for a fraction" (case whole of
+         Ok found -> feq-f64 found 3.0
+         Err _ -> False)
+     , because "one that a fraction can't hold" "column n should hold REAL, and holds INTEGER" huge
+     , because "a column that isn't there" "column 4 should hold INTEGER, and holds NULL" missing
+     , assert "a value that could be missing" (case some of
+         Ok (Some 7) -> True
+         _ -> False)
+     , assert "a missing one" (case none of
+         Ok None -> True
+         _ -> False)
+     , because "another class where NULL is allowed" "column n should hold INTEGER, and holds TEXT" wrong ]
+
+parameters: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+parameters db = do
+  let
+    both = sqlite/dynamic "SELECT ?1 || ?2" (\row -> sqlite/text row 0)
+    named = sqlite/dynamic-named "SELECT :one || $other || :one" (\row -> sqlite/text row 0)
+  few <- sqlite/query-one db both [Text "a"]
+  many <- sqlite/query-one db both [Text "a", Text "b", Text "c", Text "d"]
+  right <-? sqlite/query-one db both [Text "a", Text "b"]
+  joined <-? sqlite/query-one db named [("$other", Text "-"), (":one", Text "x")]
+  forgotten <- sqlite/query-one db named [(":one", Text "x")]
+  unknown <- sqlite/query-one db named [(":one", Text "x"), (":two", Text "y")]
+  Ok [ because "too few" "it has 2 parameters, and got 1 values" few
+     , because "too many" "it has 2 parameters, and got 4 values" many
+     , assert-eq "enough" "ab" right
+     , assert-eq "by name, in any order" "x-x" joined
+     , because "a name left out" "it has 2 parameters, and got 1 values" forgotten
+     , because "a name that isn't there" "it has no parameter :two" unknown ]
+
+shape: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+shape db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT"
+  let ask sql = sqlite/exec db (sqlite/command sql) []
+  two <- ask "DELETE FROM person; DROP TABLE person"
+  none <- ask " -- nothing"
+  zero <- ask "DELETE FROM person\u{0} WHERE id = 1"
+  ended <-? ask "DELETE FROM person; -- all of them\n ; "
+  mistaken <- ask "DELETE FROM persons"
+  left <-? count db "person"
+  let
+    expecting columns = Statement { sql = "SELECT * FROM person", columns, encode = \_ -> sqlite/Positional [], decode = \_ -> Ok () }
+  _ <-? sqlite/query db (expecting ["id", "name"]) ()
+  _ <-? sqlite/exec-script db "ALTER TABLE person ADD COLUMN nick TEXT"
+  more <- sqlite/query db ({ ..(expecting ["id", "name"]), sql = "SELECT * FROM person WHERE 1" }) ()
+  other <- sqlite/query db ({ ..(expecting ["id", "nick", "name"]), sql = "SELECT * FROM person WHERE 2" }) ()
+  fewer <- sqlite/query db ({ ..(expecting ["id", "name", "nick", "age"]), sql = "SELECT * FROM person WHERE 3" }) ()
+  Ok [ because "two statements" "there is more than one statement" two
+     , because "none" "there is no statement" none
+     , because "a zero byte" "the statement has a zero byte in it" zero
+     , assert "a comment after the end" (ended == ())
+     , because "a table that isn't there" "no such table: persons" mistaken
+     , assert-eq "none of them ran by halves" 0 left
+     , because "another column" "it gives 3 columns, and the program expects 2" more
+     , because "columns in another order" "its column 1 is \"name\", and the program expects \"nick\"" other
+     , because "a column too few" "it has no column \"age\"" fewer ]
+
+results: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+results db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1), (2), (3)"
+  let from = sqlite/dynamic "SELECT i FROM n WHERE i >= ? ORDER BY i" (\row -> sqlite/integer row 0)
+  all <-? sqlite/query db from [Integer 2]
+  nobody <-? sqlite/query db from [Integer 9]
+  first <-? sqlite/query-opt db from [Integer 2]
+  no-first <-? sqlite/query-opt db from [Integer 9]
+  one <-? sqlite/query-one db from [Integer 1]
+  no-one <- sqlite/query-one db from [Integer 9]
+  only <-? sqlite/query-unique db from [Integer 3]
+  several <- sqlite/query-unique db from [Integer 2]
+  none <- sqlite/query-unique db from [Integer 9]
+  each <-? sqlite/query-each db from [[Integer 3], [Integer 9], [Integer 1]]
+  sum <-? sqlite/query-fold db from [Integer 1] 0 (\total i -> wrapping-add-i64 total i)
+  _ <-? sqlite/exec db (sqlite/command "UPDATE n SET i = i + 10 WHERE i > ?") [Integer 1]
+  changed <- sqlite/changes db
+  _ <-? sqlite/exec db (sqlite/command "INSERT INTO n DEFAULT VALUES") []
+  added <- sqlite/last-insert-rowid db
+  Ok [ assert-eq "all" [2, 3] all
+     , assert-eq "none" [] nobody
+     , assert-eq "the first" (Some 2) first
+     , assert-eq "no first" None no-first
+     , assert-eq "one" 1 one
+     , because "not one" "there is no such row" no-one
+     , assert-eq "the only one" 3 only
+     , because "several" "there are several such rows" several
+     , because "none at all" "there is no such row" none
+     , assert-eq "the first for each" [Some 3, None, Some 1] each
+     , assert-eq "a fold" 6 sum
+     , assert-eq "rows changed" 2 changed
+     , assert-eq "the row added" 14 added ]
+
+nesting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+nesting db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1), (2), (3)"
+  pairs <-? after db 0 3
+  Ok [assert-eq "each row's own rows" [(1, 2), (1, 3), (2, 3)] pairs]
+
+-- | Pairs of a number and a later one, with the same statement at both levels.
+after: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error (List (I64, I64))
+after db start most = do
+  let from = sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> sqlite/integer row 0)
+  outer <-? sqlite/query-fold db (sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> do
+    i <-? sqlite/integer row 0
+    inner <-? sqlite/query db from [Integer i]
+    Ok (list/map (\j -> (i, j)) inner))) [Integer start] [] (\found some -> some : found)
+  Ok (list/concat (list/reverse outer))
+
+crowd: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+crowd db = do
+  first <-? sums db 0 0
+  second <-? sums db 0 0
+  Ok [assert-eq "each gives its own number" (124750, 124750) (first, second)]
+
+sums: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error I64
+sums db at total = if at < 500 then do
+    found <-? sqlite/query-one db (sqlite/dynamic (string/concat "SELECT " (string/from-i64 at)) (\row -> sqlite/integer row 0)) []
+    sums db (wrapping-add-i64 at 1) (wrapping-add-i64 total found)
+  else Ok total
+
+recovery: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+recovery db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, CHECK (name <> '')) STRICT"
+  let add = sqlite/command "INSERT INTO person (name) VALUES (?)"
+  _ <-? sqlite/exec db add [Text "Ada"]
+  twice <- sqlite/exec db add [Text "Ada"]
+  empty <- sqlite/exec db add [Text ""]
+  halfway <- sqlite/exec-each db add [[Text "Grace"], [Text "Ada"], [Text "Mary"]]
+  _ <-? sqlite/exec db add [Text "Kay"]
+  names <-? sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/text row 0)) []
+  unread <- sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/integer row 0)) []
+  again <-? sqlite/query db (sqlite/dynamic "SELECT name FROM person ORDER BY id" (\row -> sqlite/text row 0)) []
+  Ok [ failing "the same name twice" (\failed -> sqlite/is-unique failed && sqlite/is-constraint failed) twice
+     , failing "an empty name" (\failed -> sqlite/is-constraint failed && not (sqlite/is-unique failed)) empty
+     , failing "one of several" (\failed -> sqlite/is-unique failed) halfway
+     , assert-eq "those that were added" ["Ada", "Grace", "Kay"] names
+     , because "a row that can't be read" "column name should hold INTEGER, and holds TEXT" unread
+     , assert-eq "the same statement afterwards" names again ]
+
+cursors: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+cursors db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1), (2), (3), (4)"
+  let from = sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> sqlite/integer row 0)
+  pairs <-? side-by-side db from
+  begun <-? beginning db from
+  again <-? sqlite/query db from [Integer 0]
+  refused <- sqlite/open-cursor db (sqlite/dynamic "SELECT i FROM nowhere" (\row -> sqlite/integer row 0)) []
+  no-table <- (case refused of
+    Ok cursor -> do
+      sqlite/close-cursor cursor
+      "opened"
+    Err failed -> sqlite/message failed)
+  Ok [ assert-eq "two at a time" [(1, 3), (2, 4)] pairs
+     , assert-eq "the first, and closed" (Some 1) begun
+     , assert-eq "the statement afterwards" [1, 2, 3, 4] again
+     , assert-eq "one that can't be opened" "no such table: nowhere" no-table ]
+
+beginning: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error (Option I64)
+beginning db from = do
+  cursor <-? sqlite/open-cursor db from [Integer 0]
+  step <- sqlite/next cursor
+  case step of
+    Next one rest -> do
+      sqlite/close-cursor rest
+      Ok (Some one)
+    End -> Ok None
+    Broken failed -> Err failed
+
+-- | The rows of one statement twice, from different places.
+side-by-side: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64 -> [IO] Result Error (List (I64, I64))
+side-by-side db from = do
+  every <-? sqlite/open-cursor db from [Integer 0]
+  opened <- sqlite/open-cursor db from [Integer 2]
+  case opened of
+    Err failed -> do
+      sqlite/close-cursor every
+      Err failed
+    Ok later -> in-step every later []
+
+#[diverges]
+in-step: forall (r: Region) (s: Region). sqlite/Cursor r I64 %1 -> sqlite/Cursor s I64 %1 -> List (I64, I64) -> [IO] Result Error (List (I64, I64))
+in-step one other found = do
+  left <- sqlite/next one
+  right <- sqlite/next other
+  case left of
+    Next a more -> case right of
+      Next b others -> in-step more others ((a, b) : found)
+      End -> do
+        sqlite/close-cursor more
+        Ok (list/reverse found)
+      Broken failed -> do
+        sqlite/close-cursor more
+        Err failed
+    End -> do
+      finish right
+      Ok (list/reverse found)
+    Broken failed -> do
+      finish right
+      Err failed
+
+finish: forall (r: Region). sqlite/Step r I64 %1 -> [IO] Unit
+finish step = case step of
+  Next _ rest -> sqlite/close-cursor rest
+  End -> ()
+  Broken _ -> ()
+
+views: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+views db = do
+  found <-? sqlite/query-one db (sqlite/dynamic "SELECT 'naïve', x'0102', 7" (\row -> do
+    words <-? sqlite/text-view row 0
+    raw <-? sqlite/blob-view row 1
+    wrong <- sqlite/text-view row 2
+    third <- sqlite/view-byte words 3
+    beyond <- sqlite/view-byte raw 2
+    copy <- sqlite/view-copy raw
+    Ok ((sqlite/view-length words, third), (beyond, case wrong of
+      Ok _ -> "read"
+      Err failed -> sqlite/message failed), Blob copy))) []
+  let (first, second, copy) = found
+  Ok [ assert-eq "a text's length and a byte" (6, Some 175) first
+     , assert-eq "beyond the end, and another class" (None, "column 7 should hold TEXT, and holds INTEGER") second
+     , assert-eq "a copy" (Blob (string/to-bytes "\u{1}\u{2}")) copy ]
+
+transactions: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+transactions db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT"
+  let add number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]
+  before <- sqlite/in-transaction db
+  during <-? sqlite/transaction db (\_ -> do
+    _ <-? add 1
+    inside <- sqlite/in-transaction db
+    Ok inside)
+  undone <- sqlite/transaction db (\_ -> do
+    _ <-? add 2
+    add 1)
+  after <- sqlite/in-transaction db
+  nested <- sqlite/transaction db (\_ -> sqlite/transaction db (\_ -> add 3))
+  _ <-? sqlite/transaction db (\_ -> do
+    _ <-? add 4
+    part <- sqlite/savepoint db (\_ -> do
+      _ <-? add 5
+      add 4)
+    ignore part
+    sqlite/savepoint db (\_ -> add 6))
+  alone <- sqlite/savepoint db (\_ -> do
+    _ <-? add 7
+    add 7)
+  numbers <-? sqlite/query db (sqlite/dynamic "SELECT i FROM n ORDER BY i" (\row -> sqlite/integer row 0)) []
+  ended <- sqlite/in-transaction db
+  Ok [ assert-eq "only inside" [False, True, False, False] [before, during, after, ended]
+     , failing "undone" (\failed -> sqlite/is-unique failed) undone
+     , because "one inside another" "cannot start a transaction within a transaction" nested
+     , failing "a savepoint alone" (\failed -> sqlite/is-unique failed) alone
+     , assert-eq "what stayed" [1, 4, 6] numbers ]
+
+-- | After some errors SQLite undoes the whole transaction, not only the statement. What the
+-- body does next mustn't stay.
+gone: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+gone db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1)"
+  let
+    add number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]
+    undo-all _ = sqlite/exec db (sqlite/command "INSERT OR ROLLBACK INTO n VALUES (1)") []
+    reason = "an earlier error undid the transaction that it's in"
+  statement <- sqlite/transaction db (\_ -> do
+    _ <-? add 2
+    part <- sqlite/savepoint db undo-all
+    ignore part
+    add 3)
+  script <- sqlite/transaction db (\_ -> do
+    part <- undo-all ()
+    ignore part
+    sqlite/exec-script db "INSERT INTO n VALUES (4)")
+  part <- sqlite/transaction db (\_ -> do
+    first <- undo-all ()
+    ignore first
+    sqlite/savepoint db (\_ -> add 5))
+  nothing <- sqlite/transaction db (\_ -> do
+    _ <-? add 6
+    last <- undo-all ()
+    ignore last
+    Ok ())
+  numbers <-? sqlite/query db (sqlite/dynamic "SELECT i FROM n ORDER BY i" (\row -> sqlite/integer row 0)) []
+  _ <-? sqlite/transaction db (\_ -> add 7)
+  after <-? count db "n"
+  Ok [ assert-eq "what stayed" [1] numbers
+     , because "another statement" reason statement
+     , because "a script" reason script
+     , because "a savepoint" reason part
+     , because "nothing more" reason nothing
+     , assert-eq "the next transaction" 2 after ]
+
+-- | A constraint that SQLite only checks at the end.
+late-failure: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+late-failure db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE owner (id INTEGER PRIMARY KEY) STRICT; CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INTEGER REFERENCES owner (id) DEFERRABLE INITIALLY DEFERRED) STRICT"
+  orphan <- sqlite/transaction db (\_ -> sqlite/exec db (sqlite/command "INSERT INTO pet (owner) VALUES (5)") [])
+  open <- sqlite/in-transaction db
+  pets <-? count db "pet"
+  Ok [ failing "a pet without an owner" (\failed -> sqlite/is-constraint failed) orphan
+     , assert-eq "nothing stays open" False open
+     , assert-eq "nothing stays" 0 pets ]
+
+interruption: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+interruption db = do
+  let endless = sqlite/dynamic "WITH RECURSIVE up (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM up) SELECT i FROM up" (\row -> sqlite/integer row 0)
+  stopped <- sqlite/query-fold db endless [] 0 (\_ i -> do
+    (if i == 1000 then sqlite/interrupt db else ())
+    i)
+  after <-? sqlite/query-one db (sqlite/dynamic "SELECT 1" (\row -> sqlite/integer row 0)) []
+  Ok [ failing "an endless query" (\failed -> sqlite/is-interrupted failed) stopped
+     , assert-eq "the connection afterwards" 1 after ]
+
+-- Files
+
+-- | The program runs in an empty folder of its own.
+in-file: [IO] Case
+in-file = do
+  outcome <- on-disk "runtime-test.db"
+  case outcome of
+    Ok checks -> Case "files" (\_ -> checks)
+    Err failed -> Case "files" (\_ -> [assert (sqlite/explain failed) False])
+
+on-disk: String -> [IO] Result Error (List Check)
+on-disk file = do
+  absent <- opening (\_ -> sqlite/open-existing file)
+  db <-? sqlite/open file
+  first <- filled (borrow db) file
+  sqlite/close db
+  again <- sqlite/open-read-only (string/concat-all ["file:", file, "?mode=ro"])
+  case again of
+    Err failed -> Err failed
+    Ok reader -> do
+      second <- reading (borrow reader)
+      sqlite/close reader
+      checks <-? first
+      others <-? second
+      Ok (assert-eq "a file that isn't there" "unable to open database file: No such file or directory" absent : list/append checks others)
+
+opening: (Unit -> [IO] Result Error (Conn ReadWrite)) -> [IO] String
+opening open = do
+  opened <- open ()
+  case opened of
+    Err failed -> sqlite/message failed
+    Ok db -> do
+      sqlite/close db
+      "opened"
+
+filled: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Check)
+filled db file = do
+  _ <-? sqlite/pragma db "journal_mode = WAL"
+  mode <-? sqlite/query-one db (sqlite/dynamic "PRAGMA journal_mode" (\row -> sqlite/text row 0)) []
+  keys <-? sqlite/query-one db (sqlite/dynamic "PRAGMA foreign_keys" (\row -> sqlite/integer row 0)) []
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1)"
+  other <-? sqlite/open-existing file
+  sqlite/busy-timeout other 0
+  blocked <- two-writers db (borrow other)
+  sqlite/close other
+  blocked <-? blocked
+  Ok [ assert-eq "the journal" "wal" mode
+     , assert-eq "foreign keys" 1 keys
+     , failing "a second writer" (\failed -> sqlite/is-busy failed) blocked ]
+
+-- | What a second writer gets while the first is at work.
+two-writers: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> [IO] Result Error (Result Error Unit)
+two-writers one other = sqlite/transaction one (\_ -> do
+  second <- sqlite/transaction other (\_ -> Ok ())
+  Ok second)
+
+reading: Ref (Conn ReadOnly) -> [IO] Result Error (List Check)
+reading db = do
+  found <-? sqlite/read-transaction db (\_ -> sqlite/query db (sqlite/dynamic "SELECT i FROM n" (\row -> sqlite/integer row 0)) [])
+  written <- sqlite/query db (sqlite/dynamic "INSERT INTO n VALUES (2) RETURNING i" (\row -> sqlite/integer row 0)) []
+  Ok [ assert-eq "what was written" [1] found
+     , failing "writing with a connection for reading" (\failed -> sqlite/is-read-only failed) written ]

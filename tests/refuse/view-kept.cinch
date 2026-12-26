@@ -1,0 +1,9 @@
+-- So is a view of a text.
+-- refuse: would escape its `forall` (through View s
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+main: [IO] Int
+main = do
+  let keep = sqlite/dynamic "SELECT 1" (\row -> sqlite/text-view row 0)
+  0

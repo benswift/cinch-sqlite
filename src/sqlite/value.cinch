@@ -1,0 +1,48 @@
+-- What SQLite can store.
+import data/bytes as bytes
+import data/machine
+import data/option as option
+import data/string as string
+import text/show (Show, show)
+
+export Value (..), class-name
+
+-- | A value in one of SQLite's five storage classes.
+data Value
+  | Null
+  | Integer I64
+  | Real F64
+  | Text String
+  | Blob Bytes
+  | Utf8 Bytes
+  -- ^ text as bytes, for writing only, which saves a copy. SQLite doesn't check that it's
+  -- UTF-8, and gives it back as `Text`.
+
+instance Eq Value
+  (==) one other = case (one, other) of
+    (Null, Null) -> True
+    (Integer a, Integer b) -> a == b
+    (Real a, Real b) -> feq-f64 a b
+    (Text a, Text b) -> a == b
+    (Blob a, Blob b) -> bytes/content-eq a b
+    (Utf8 a, Utf8 b) -> bytes/content-eq a b
+    _ -> False
+  (/=) one other = not (one == other)
+
+instance Show Value
+  show value = case value of
+    Null -> "NULL"
+    Integer number -> string/from-i64 number
+    Real number -> option/from "" (string/from-bytes (f64-to-decimal number))
+    Text words -> show words
+    Blob raw -> string/concat-all ["a blob of ", show (bytes/len raw), " bytes"]
+    Utf8 raw -> string/concat-all ["a text of ", show (bytes/len raw), " bytes"]
+
+-- | The name of a storage class, from the number that SQLite gives it.
+class-name: I32 -> String
+class-name kind =
+  if kind == 1 then "INTEGER"
+  else if kind == 2 then "REAL"
+  else if kind == 3 then "TEXT"
+  else if kind == 4 then "BLOB"
+  else "NULL"

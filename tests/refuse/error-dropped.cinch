@@ -1,0 +1,12 @@
+-- A failure cannot be ignored by accident.
+-- refuse: discarding a `Result`-typed expression
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadWrite) -> [IO] Unit
+work db = do
+  sqlite/exec-script db "DROP TABLE n"
+  ()
+
+main: [IO] Int
+main = 0

@@ -1,0 +1,17 @@
+schema = 2
+name = "benswift/sqlite"
+version = "0.1.0"
+link = { libs = ["sqlite3"] }
+
+modules = [
+  { name = "sqlite/ffi", path = "src/sqlite/ffi.cinch" },
+  { name = "sqlite/error", path = "src/sqlite/error.cinch" },
+  { name = "sqlite/value", path = "src/sqlite/value.cinch" },
+  { name = "sqlite/row", path = "src/sqlite/row.cinch" },
+  { name = "sqlite/cache", path = "src/sqlite/cache.cinch" },
+  { name = "sqlite/conn", path = "src/sqlite/conn.cinch" },
+  { name = "sqlite/statement", path = "src/sqlite/statement.cinch" },
+  { name = "sqlite/transaction", path = "src/sqlite/transaction.cinch" },
+  { name = "sqlite/backup", path = "src/sqlite/backup.cinch" },
+  { name = "sqlite", path = "src/sqlite.cinch", facade = true },
+]

@@ -1,0 +1,55 @@
+-- What the tests share: running their cases, and showing what they compare.
+import algebra/semigroup
+import data/list as list
+import data/string as string
+import effect/test as test
+import text/show (Show, show)
+
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error)
+
+export run-cases, in-memory, failing, because
+
+-- | Print what happened, and give the process its exit code.
+run-cases: List test/Case -> [IO] Int
+run-cases cases = do
+  report <- test/run-suite cases
+  ioWrite (string/to-bytes (test/render-report report))
+  if test/report-ok report then 0 else 1
+
+-- | A case whose checks need an empty database. An error fails it.
+in-memory: String -> (Ref (Conn ReadWrite) -> [IO] Result Error (List test/Check)) -> [IO] test/Case
+in-memory name exercise = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> test/Case name (\_ -> [test/assert (sqlite/explain failed) False])
+    Ok db -> do
+      outcome <- exercise (borrow db)
+      sqlite/close db
+      case outcome of
+        Ok checks -> test/Case name (\_ -> checks)
+        Err failed -> test/Case name (\_ -> [test/assert (sqlite/explain failed) False])
+
+-- | Whether a call failed for a reason.
+failing: forall a. String -> (Error -> Bool) -> Result Error a -> test/Check
+failing label expected outcome = case outcome of
+  Ok _ -> test/assert (string/concat label ": it didn't fail") False
+  Err failed -> test/assert (string/concat-all [label, ": ", sqlite/message failed]) (expected failed)
+
+-- | Whether it failed with this message.
+because: forall a. String -> String -> Result Error a -> test/Check
+because label expected outcome = case outcome of
+  Ok _ -> test/assert (string/concat label ": it didn't fail") False
+  Err failed -> test/assert-eq label expected (sqlite/message failed)
+
+instance (Show a) => Show (List a)
+  show items = string/concat-all ["[", string/join (list/map (\one -> show one) items) ", ", "]"]
+
+instance (Show a) => Show (Option a)
+  show item = case item of
+    Some one -> string/concat-all ["Some (", show one, ")"]
+    None -> "None"
+
+instance (Show a, Show b) => Show (a, b)
+  show pair = case pair of
+    (one, other) -> string/concat-all ["(", show one, ", ", show other, ")"]

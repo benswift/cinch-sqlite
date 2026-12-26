@@ -1,0 +1,12 @@
+-- A cursor has to be read to its end or closed.
+-- refuse: cursor must be used exactly once on every path, but is never used
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadWrite) -> Statement ReadWrite Unit I64 -> [IO] Result Error Unit
+work db numbers = do
+  cursor <-? sqlite/open-cursor db numbers ()
+  Ok ()
+
+main: [IO] Int
+main = 0

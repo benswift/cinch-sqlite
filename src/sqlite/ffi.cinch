@@ -1,0 +1,153 @@
+-- SQLite's C interface, as Cinch sees it.
+--
+-- Nothing here is safe. A connection, a statement and a buffer are all bare addresses, and a
+-- wrong one crashes the program. The other modules wrap these calls, and programs use those.
+import data/bytes as bytes
+import data/nat as nat
+import data/string as string
+import foreign/managed (with-alive)
+
+export open-v2, close-v2, busy-timeout, exec, interrupt, get-autocommit
+export errmsg, errstr, extended-errcode, error-offset, system-errno, strerror, libversion
+export changes, last-insert-rowid
+export prepare-v3, finalize, reset, clear-bindings, step, sql, stmt-readonly, db-handle
+export bind-parameter-count, bind-parameter-index, bind-parameter-name
+export bind-null, bind-int64, bind-double, bind-text64, bind-blob64, bind-zeroblob
+export column-count, column-name, column-decltype, column-table-name, column-origin-name
+export column-type, column-int64, column-double, column-text, column-blob, column-bytes
+export backup-init, backup-step, backup-finish
+export malloc64, free, load, store, load-byte, copy-from, text-at, with-text, has-zero, address-in
+
+-- Connections
+
+foreign import ccall "sqlite3_open_v2" open-v2: I64 -> I64 -> I32 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_close_v2" close-v2: I64 -> [IO] I32
+foreign import ccall "sqlite3_busy_timeout" busy-timeout: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_exec" exec: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_interrupt" interrupt: I64 -> [IO] Unit
+foreign import ccall "sqlite3_get_autocommit" get-autocommit: I64 -> [IO] I32
+foreign import ccall "sqlite3_changes64" changes: I64 -> [IO] I64
+foreign import ccall "sqlite3_last_insert_rowid" last-insert-rowid: I64 -> [IO] I64
+
+-- Errors
+
+foreign import ccall "sqlite3_errmsg" errmsg: I64 -> [IO] I64
+foreign import ccall "sqlite3_errstr" errstr: I32 -> [IO] I64
+foreign import ccall "sqlite3_extended_errcode" extended-errcode: I64 -> [IO] I32
+foreign import ccall "sqlite3_error_offset" error-offset: I64 -> [IO] I32
+foreign import ccall "sqlite3_system_errno" system-errno: I64 -> [IO] I32
+foreign import ccall "strerror" strerror: I32 -> [IO] I64
+foreign import ccall "sqlite3_libversion" libversion: [IO] I64
+
+-- Statements
+
+foreign import ccall "sqlite3_prepare_v3" prepare-v3: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_finalize" finalize: I64 -> [IO] I32
+foreign import ccall "sqlite3_reset" reset: I64 -> [IO] I32
+foreign import ccall "sqlite3_clear_bindings" clear-bindings: I64 -> [IO] I32
+foreign import ccall "sqlite3_step" step: I64 -> [IO] I32
+foreign import ccall "sqlite3_sql" sql: I64 -> [IO] I64
+foreign import ccall "sqlite3_stmt_readonly" stmt-readonly: I64 -> [IO] I32
+foreign import ccall "sqlite3_db_handle" db-handle: I64 -> [IO] I64
+
+foreign import ccall "sqlite3_bind_parameter_count" bind-parameter-count: I64 -> [IO] I32
+foreign import ccall "sqlite3_bind_parameter_index" bind-parameter-index: I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_bind_parameter_name" bind-parameter-name: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_bind_null" bind-null: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_bind_int64" bind-int64: I64 -> I32 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_bind_double" bind-double: I64 -> I32 -> F64 -> [IO] I32
+foreign import ccall "sqlite3_bind_text64" bind-text64: I64 -> I32 -> I64 -> I64 -> I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_bind_blob64" bind-blob64: I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_bind_zeroblob" bind-zeroblob: I64 -> I32 -> I32 -> [IO] I32
+
+foreign import ccall "sqlite3_column_count" column-count: I64 -> [IO] I32
+foreign import ccall "sqlite3_column_name" column-name: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_decltype" column-decltype: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_type" column-type: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_column_int64" column-int64: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_double" column-double: I64 -> I32 -> [IO] F64
+foreign import ccall "sqlite3_column_text" column-text: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_blob" column-blob: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_bytes" column-bytes: I64 -> I32 -> [IO] I32
+
+-- Only SQLite built with SQLITE_ENABLE_COLUMN_METADATA has these two. A program that never
+-- calls them links without it.
+foreign import ccall "sqlite3_column_table_name" column-table-name: I64 -> I32 -> [IO] I64
+foreign import ccall "sqlite3_column_origin_name" column-origin-name: I64 -> I32 -> [IO] I64
+
+-- Backup
+
+foreign import ccall "sqlite3_backup_init" backup-init: I64 -> I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "sqlite3_backup_step" backup-step: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_backup_finish" backup-finish: I64 -> [IO] I32
+
+-- Memory
+
+foreign import ccall "sqlite3_malloc64" malloc64: I64 -> [IO] I64
+foreign import ccall "sqlite3_free" free: I64 -> [IO] Unit
+foreign import ccall "memmove" memmove: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "strlen" strlen: I64 -> [IO] I64
+
+-- | The machine word at an address.
+prim load: I64 -> [IO] I64
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %v = load i64, ptr %p, align 1
+    ret i64 %v
+  }
+
+prim store: I64 -> I64 -> [IO] I64
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    store i64 %1, ptr %p, align 1
+    ret i64 %1
+  }
+
+-- | The byte at an address, as a machine word.
+prim load-byte: I64 -> [IO] I64
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %b = load i8, ptr %p, align 1
+    %v = zext i8 %b to i64
+    ret i64 %v
+  }
+
+-- | Copy memory that C owns.
+copy-from: I64 -> (size: Nat) -> [IO] Bytes
+copy-from address size = do
+  let out = bytes/new size
+  _ <- with-alive out (memmove (bytes-data out) address (bytes/len-i64 out))
+  out
+
+-- | The text at an address, up to its final zero, or none if there's no address. SQLite
+-- writes these texts itself, so they are UTF-8.
+text-at: I64 -> [IO] Option String
+text-at address = if address == 0 then None else do
+  size <- strlen address
+  raw <- copy-from address (case nat/checked-from-i64 size of
+    Some known -> known
+    None -> 0)
+  string/from-bytes raw
+
+-- | Call C with the address of a text and its length in bytes. A zero follows the text.
+with-text: forall a. String -> (I64 -> I64 -> [IO] a) -> [IO] a
+with-text text call = do
+  let
+    raw = string/to-bytes text
+    size = bytes/len raw
+    ended = bytes/new (size + 1)
+    _ = bytes/copy-range ended raw 0 0 size
+  with-alive ended (call (bytes-data ended) (bytes/len-i64 raw))
+
+-- | Whether a text has a zero byte, where C would take it to end. The library's own search
+-- isn't proved to end, so tasks couldn't call it.
+has-zero: String -> Bool
+has-zero text = zero-from text (string/byte-length-i64 text) 0
+
+zero-from: String -> I64 -> I64 -> Bool
+zero-from text size at =
+  if at < size then (if string/get-u8-at text at == 0 then True else zero-from text size (wrapping-add-i64 at 1)) else False
+
+-- | The address that C stored in an eight-byte buffer.
+address-in: { slot: Bytes | bytes/len slot == 8 } -> I64
+address-in slot = wrapping-u64-to-i64 (bytes/load-le64 slot 0)

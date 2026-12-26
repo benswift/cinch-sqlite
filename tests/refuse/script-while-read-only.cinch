@@ -1,0 +1,10 @@
+-- Nor a script.
+-- refuse: type mismatch: expected ReadOnly, got ReadWrite
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: Ref (Conn ReadOnly) -> [IO] Result Error Unit
+work db = sqlite/exec-script db "DROP TABLE n"
+
+main: [IO] Int
+main = 0

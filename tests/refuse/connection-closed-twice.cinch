@@ -1,0 +1,14 @@
+-- And only once.
+-- refuse: db must be used exactly once on every path, but is used 2 time(s)
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+main: [IO] Int
+main = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Ok db -> do
+      sqlite/close db
+      sqlite/close db
+      0
+    Err _ -> 1

@@ -1,0 +1,14 @@
+-- An early exit must not skip the close.
+-- refuse: is used 0 to 1 time(s) (unused on some path)
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+work: [IO] Result Error Unit
+work = do
+  db <-? sqlite/open-in-memory
+  _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER) STRICT"
+  sqlite/close db
+  Ok ()
+
+main: [IO] Int
+main = 0

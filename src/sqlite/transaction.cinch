@@ -1,0 +1,48 @@
+-- Transactions.
+--
+-- The body of a transaction is a function, so it can't be left open: an `Ok` commits it and
+-- an `Err` undoes it. Statements in the body use the connection as usual. If SQLite undoes
+-- the transaction by itself, no more of them run.
+import sqlite/cache as cache
+import sqlite/conn (Conn, ReadWrite)
+import sqlite/conn as conn
+import sqlite/error (Error, FromError, from-error)
+
+export transaction, read-transaction, savepoint
+
+-- | Make some changes all together, or none of them. It waits for other writers before it
+-- begins, so no other can come in between. It can't be nested: use `savepoint` for that.
+transaction: forall e a. FromError e => Ref (Conn ReadWrite) -> (Unit -> [IO] Result e a) -> [IO] Result e a
+transaction conn act = within conn "BEGIN IMMEDIATE" "COMMIT" "ROLLBACK" act
+
+-- | Read several times from the same state of the database, whatever others write meanwhile.
+read-transaction: forall e access a. FromError e => Ref (Conn access) -> (Unit -> [IO] Result e a) -> [IO] Result e a
+read-transaction conn act = within conn "BEGIN" "COMMIT" "ROLLBACK" act
+
+-- | A part of a transaction that can fail by itself. The rest goes on without its changes.
+-- Outside a transaction, it's one of its own.
+savepoint: forall e a. FromError e => Ref (Conn ReadWrite) -> (Unit -> [IO] Result e a) -> [IO] Result e a
+savepoint conn act = within conn "SAVEPOINT part" "RELEASE part" "ROLLBACK TO part; RELEASE part" act
+
+within: forall e access a. FromError e => Ref (Conn access) -> String -> String -> String -> (Unit -> [IO] Result e a) -> [IO] Result e a
+within conn begin commit undo act = do
+  begun <- conn/settle conn begin
+  case begun of
+    Err failed -> Err (from-error failed)
+    Ok _ -> do
+      outer <- cache/set-transaction (conn/statements conn) 1
+      outcome <- act ()
+      ended <- (case outcome of
+        Ok _ -> conn/settle conn commit
+        Err _ -> do
+          undone <- conn/settle conn undo
+          ignore undone
+          Ok ())
+      result <- (case ended of
+        Ok _ -> outcome
+        Err failed -> do
+          undone <- conn/settle conn undo
+          ignore undone
+          Err (from-error failed))
+      _ <- cache/set-transaction (conn/statements conn) outer
+      result

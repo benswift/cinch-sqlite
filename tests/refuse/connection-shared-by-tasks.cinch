@@ -1,0 +1,19 @@
+-- Two tasks cannot have one connection.
+-- refuse: db must be used exactly once on every path, but is used 2 time(s)
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+count: Conn ReadWrite %1 -> [IO r] Result LoadError I64
+count db = do
+  changed <- sqlite/changes (borrow db)
+  sqlite/close db
+  Ok changed
+
+work: Conn ReadWrite %1 -> [Async r, IO r, Cancel r] Result LoadError (I64, I64)
+work db = withScope (\s -> do
+  one <- spawn s (count db)
+  other <- spawn s (count db)
+  joinAllOrCancel s one other)
+
+main: [IO] Int
+main = 0

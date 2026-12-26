@@ -1,0 +1,315 @@
+-- Statements with the types of what goes in and what comes out.
+--
+-- A `Statement access p a` takes a `p` and gives rows of `a`. The compiler makes them from
+-- checked SQL files (`sqlite/reflect`). `dynamic` and `command` make them from any text, for
+-- SQL that a program has to assemble. The same functions run both.
+import data/bytes as bytes
+import data/list as list
+import data/machine
+import data/string as string
+import foreign/managed (with-alive)
+
+import sqlite/cache (Compiled, acquire, release, address-of, is-new)
+import sqlite/conn (Conn, ReadWrite)
+import sqlite/conn as conn
+import sqlite/error (Error, Unsuitable, Unfit, NoRow, SeveralRows, failure)
+import sqlite/ffi as ffi
+import sqlite/row (Row, MkRow)
+import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
+
+export Statement (..), Values (..)
+export dynamic, dynamic-named, command, command-named
+export query, query-opt, query-one, query-unique, query-fold, query-each, exec, exec-each
+export Cursor, Step (..), open-cursor, next, close-cursor
+
+-- | What a statement's parameters get.
+data Values
+  | Positional (List Value)
+  | Named (List (String, Value))
+  -- ^ with the names as the statement has them, such as `:id`
+
+data Statement access p a =
+  { sql: String
+  , columns: List String
+  -- ^ the names that its columns must have, or nothing to accept any
+  , encode: p -> Values
+  , decode: forall (s: Region). Ref s Row -> [IO] Result Error a
+  }
+
+-- | SQL that the compiler hasn't checked, with a function that reads a row. It takes a value
+-- for each parameter, in order.
+dynamic: forall access a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access (List Value) a
+dynamic sql decode = Statement { sql, columns = [], encode = \values -> Positional values, decode }
+
+-- | The same with a value for each named parameter.
+dynamic-named: forall access a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access (List (String, Value)) a
+dynamic-named sql decode = Statement { sql, columns = [], encode = \values -> Named values, decode }
+
+-- | SQL without rows that the compiler hasn't checked.
+command: String -> Statement ReadWrite (List Value) Unit
+command sql = dynamic sql (\_ -> Ok ())
+
+command-named: String -> Statement ReadWrite (List (String, Value)) Unit
+command-named sql = dynamic-named sql (\_ -> Ok ())
+
+-- Running
+
+-- | Every row.
+query: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error (List a)
+query conn statement given = do
+  backwards <-? query-fold conn statement given [] (\found one -> one : found)
+  Ok (list/reverse backwards)
+
+-- | The first row, if there is one. SQLite doesn't look for more.
+query-opt: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error (Option a)
+query-opt conn statement given = with-statement conn statement.sql statement.columns (\compiled -> first compiled statement given)
+
+-- | The first row, or the error `NoRow`.
+query-one: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error a
+query-one conn statement given = do
+  found <-? query-opt conn statement given
+  case found of
+    Some one -> Ok one
+    None -> Err NoRow
+
+-- | The only row, or an error if there are none or several.
+query-unique: forall access p a. Ref (Conn access) -> Statement access p a -> p -> [IO] Result Error a
+query-unique conn statement given = with-statement conn statement.sql statement.columns (\compiled -> do
+  found <-? first compiled statement given
+  case found of
+    None -> Err NoRow
+    Some one -> do
+      more <- ffi/step compiled
+      if more == row-ready then Err SeveralRows else do
+        _ <-? checked more compiled statement.sql
+        Ok one)
+
+-- | Combine the rows in order, one at a time.
+query-fold: forall access p a b. Ref (Conn access) -> Statement access p a -> p -> b -> (b -> a -> [IO] b) -> [IO] Result Error b
+query-fold conn statement given start combine =
+  with-statement conn statement.sql statement.columns (\compiled -> do
+    _ <-? bind compiled statement.sql (statement.encode given)
+    each-row compiled statement.sql statement.decode start combine most-rows)
+
+-- | The first row for each of several inputs, if there is one.
+query-each: forall access p a. Ref (Conn access) -> Statement access p a -> List p -> [IO] Result Error (List (Option a))
+query-each conn statement all = with-statement conn statement.sql statement.columns (\compiled -> do
+  backwards <-? first-of-each compiled statement all []
+  Ok (list/reverse backwards))
+
+-- | Run a statement that gives no rows.
+exec: forall access p. Ref (Conn access) -> Statement access p Unit -> p -> [IO] Result Error Unit
+exec conn statement given = with-statement conn statement.sql statement.columns (\compiled -> do
+  _ <-? bind compiled statement.sql (statement.encode given)
+  finish compiled statement.sql most-rows)
+
+-- | Run it once for each of several inputs, up to the first that fails. In a transaction,
+-- this is the quick way to add many rows.
+exec-each: forall access p. Ref (Conn access) -> Statement access p Unit -> List p -> [IO] Result Error Unit
+exec-each conn statement all = with-statement conn statement.sql statement.columns (\compiled -> run-each compiled statement all)
+
+run-each: forall access p. I64 -> Statement access p Unit -> List p -> [IO] Result Error Unit
+run-each compiled statement all = case all of
+  [] -> Ok ()
+  given : rest -> do
+    _ <-? bind compiled statement.sql (statement.encode given)
+    _ <-? finish compiled statement.sql most-rows
+    _ <- ffi/reset compiled
+    run-each compiled statement rest
+
+first-of-each: forall access p a. I64 -> Statement access p a -> List p -> List (Option a) -> [IO] Result Error (List (Option a))
+first-of-each compiled statement all so-far = case all of
+  [] -> Ok so-far
+  given : rest -> do
+    here <-? first compiled statement given
+    _ <- ffi/reset compiled
+    first-of-each compiled statement rest (here : so-far)
+
+first: forall access p a. I64 -> Statement access p a -> p -> [IO] Result Error (Option a)
+first compiled statement given = do
+  _ <-? bind compiled statement.sql (statement.encode given)
+  code <- ffi/step compiled
+  if code == row-ready then do
+      one <-? statement.decode (borrow (MkRow compiled))
+      Ok (Some one)
+    else do
+      _ <-? checked code compiled statement.sql
+      Ok None
+
+-- | What `sqlite3_step` returns when there's a row to read.
+row-ready: I32
+row-ready = 100
+
+-- | What it returns after the last row.
+done: I32
+done = 101
+
+-- | No statement gives this many rows. The loops count down from here, so that the compiler
+-- can prove that they end and lets tasks use them.
+most-rows: I64
+most-rows = 9223372036854775807
+
+each-row: forall a b. I64 -> String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> b -> (b -> a -> [IO] b) -> I64 -> [IO] Result Error b
+each-row compiled sql decode so-far combine left = if left > 0 then do
+    code <- ffi/step compiled
+    if code == row-ready then do
+        one <-? decode (borrow (MkRow compiled))
+        next <- combine so-far one
+        each-row compiled sql decode next combine (wrapping-sub-i64 left 1)
+      else do
+        _ <-? checked code compiled sql
+        Ok so-far
+  else Ok so-far
+
+finish: I64 -> String -> I64 -> [IO] Result Error Unit
+finish compiled sql left = if left > 0 then do
+    code <- ffi/step compiled
+    if code == row-ready then finish compiled sql (wrapping-sub-i64 left 1) else checked code compiled sql
+  else Ok ()
+
+checked: I32 -> I64 -> String -> [IO] Result Error Unit
+checked code compiled sql =
+  if code == 0 || code == done || code == row-ready then Ok () else do
+    connection <- ffi/db-handle compiled
+    failed <- failure connection sql
+    Err failed
+
+-- | Compile a statement or find it compiled, use it, and give it back.
+with-statement: forall access a. Ref (Conn access) -> String -> List String -> (I64 -> [IO] Result Error a) -> [IO] Result Error a
+with-statement conn sql columns act = do
+  compiled <-? acquire (conn/raw conn) (conn/statements conn) sql
+  let
+    statement = address-of compiled
+    fresh = is-new compiled
+  fits <- (if fresh then same-columns statement sql columns 0 else Ok ())
+  outcome <- (case fits of
+    Ok _ -> act statement
+    Err failed -> Err failed)
+  release compiled
+  outcome
+
+-- | Whether a statement gives the columns that the program expects. A database that has
+-- changed since then can give others, mainly for `SELECT *`.
+same-columns: I64 -> String -> List String -> I32 -> [IO] Result Error Unit
+same-columns compiled sql expected at = case expected of
+  [] -> do
+    count <- ffi/column-count compiled
+    if at == 0 || at == count then Ok () else unfit sql (string/concat-all ["it gives ", number count, " columns, and the program expects ", number at])
+  name : rest -> do
+    address <- ffi/column-name compiled at
+    found <- ffi/text-at address
+    case found of
+      Some known | known == name -> same-columns compiled sql rest (wrapping-add-i32 at 1)
+      Some known -> unfit sql (string/concat-all ["its column ", number at, " is \"", known, "\", and the program expects \"", name, "\""])
+      None -> unfit sql (string/concat-all ["it has no column \"", name, "\""])
+
+number: I32 -> String
+number count = string/from-i64 (i32-to-i64 count)
+
+unfit: forall a. String -> String -> [IO] Result Error a
+unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
+
+-- Values
+
+-- | Give a statement its values. SQLite takes a missing one to be NULL, so this counts them.
+bind: I64 -> String -> Values -> [IO] Result Error Unit
+bind compiled sql given = do
+  wanted <- ffi/bind-parameter-count compiled
+  case given of
+    Positional values -> bind-in-order compiled sql wanted 0 values
+    Named values -> do
+      _ <-? bind-by-name compiled sql values
+      let count = list/foldl (\total _ -> wrapping-add-i32 total 1) 0 values
+      if count == wanted then Ok () else miscounted sql wanted count
+
+bind-in-order: I64 -> String -> I32 -> I32 -> List Value -> [IO] Result Error Unit
+bind-in-order compiled sql wanted at values = case values of
+  [] -> if at == wanted then Ok () else miscounted sql wanted at
+  value : rest -> do
+    let index = wrapping-add-i32 at 1
+    if index > wanted then miscounted sql wanted (wrapping-add-i32 at (list/foldl (\total _ -> wrapping-add-i32 total 1) 0 values)) else do
+      code <- bind-one compiled index value
+      _ <-? checked code compiled sql
+      bind-in-order compiled sql wanted index rest
+
+bind-by-name: I64 -> String -> List (String, Value) -> [IO] Result Error Unit
+bind-by-name compiled sql values = case values of
+  [] -> Ok ()
+  (name, value) : rest -> do
+    index <- ffi/with-text name (\address _ -> ffi/bind-parameter-index compiled address)
+    if index == 0 then unfit sql (string/concat-all ["it has no parameter ", name]) else do
+      code <- bind-one compiled index value
+      _ <-? checked code compiled sql
+      bind-by-name compiled sql rest
+
+miscounted: String -> I32 -> I32 -> [IO] Result Error Unit
+miscounted sql wanted given = unfit sql (string/concat-all ["it has ", number wanted, " parameters, and got ", number given, " values"])
+
+-- | SQLite copies a text or a blob before it returns, which is what -1 asks for. It takes a
+-- missing address to be NULL, so an empty one needs another.
+bind-one: I64 -> I32 -> Value -> [IO] I32
+bind-one compiled index value = case value of
+  Null -> ffi/bind-null compiled index
+  Integer whole -> ffi/bind-int64 compiled index whole
+  Real fraction -> ffi/bind-double compiled index fraction
+  Text words -> bind-text compiled index (string/to-bytes words)
+  Utf8 raw -> bind-text compiled index raw
+  Blob raw ->
+    if bytes/len-i64 raw == 0 then ffi/bind-zeroblob compiled index 0
+      else with-alive raw (ffi/bind-blob64 compiled index (bytes-data raw) (bytes/len-i64 raw) (-1))
+
+bind-text: I64 -> I32 -> Bytes -> [IO] I32
+bind-text compiled index raw =
+  if bytes/len-i64 raw == 0 then ffi/bind-text64 compiled index compiled 0 (-1) 1
+    else with-alive raw (ffi/bind-text64 compiled index (bytes-data raw) (bytes/len-i64 raw) (-1) 1)
+
+-- Cursors
+
+-- | A statement whose rows are taken one at a time, for when a fold doesn't fit, such as two
+-- queries side by side. It borrows its connection, and is linear, so it has to be read to
+-- the end or closed.
+data %1 Cursor (r: Region) a
+  | MkCursor Compiled String (forall (s: Region). Ref s Row -> [IO] Result Error a)
+
+-- | What the next step of a cursor gives. After `End` and `Broken` it's closed.
+data %1 Step (r: Region) a
+  | Next a (Cursor r a)
+  | End
+  | Broken Error
+
+open-cursor: forall (r: Region) access p a. Ref r (Conn access) -> Statement access p a -> p -> [IO] Result Error (Cursor r a)
+open-cursor conn statement given = do
+  compiled <-? acquire (conn/raw conn) (conn/statements conn) statement.sql
+  let
+    address = address-of compiled
+    fresh = is-new compiled
+  fits <- (if fresh then same-columns address statement.sql statement.columns 0 else Ok ())
+  bound <- (case fits of
+    Ok _ -> bind address statement.sql (statement.encode given)
+    Err failed -> Err failed)
+  case bound of
+    Ok _ -> Ok (MkCursor compiled statement.sql statement.decode)
+    Err failed -> do
+      release compiled
+      Err failed
+
+next: forall (r: Region) a. Cursor r a %1 -> [IO] Step r a
+next (MkCursor compiled sql decode) = do
+  let address = address-of compiled
+  code <- ffi/step address
+  if code == row-ready then do
+      read <- decode (borrow (MkRow address))
+      case read of
+        Ok one -> Next one (MkCursor compiled sql decode)
+        Err failed -> do
+          release compiled
+          Broken failed
+    else do
+      ended <- checked code address sql
+      release compiled
+      case ended of
+        Ok _ -> End
+        Err failed -> Broken failed
+
+close-cursor: forall (r: Region) a. Cursor r a %1 -> [IO] Unit
+close-cursor (MkCursor compiled _ _) = release compiled

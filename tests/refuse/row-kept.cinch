@@ -1,0 +1,9 @@
+-- A row is only lent to the function that reads it.
+-- refuse: would escape its `forall` (through Ref s
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+main: [IO] Int
+main = do
+  let keep = sqlite/dynamic "SELECT 1" (\row -> Ok row)
+  0
