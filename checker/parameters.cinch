@@ -37,7 +37,7 @@ data Scope =
   , made-up: List String
   -- ^ those and the names that it gives to its results
   , target: Option Table
-  -- ^ the table that it changes
+  -- ^ the table that it stores values in
   }
 
 uses: Schema -> List Tree -> List Use
@@ -65,7 +65,6 @@ target-of schema statement =
   in case list/head (leaves statement) of
     Some first | is-word "INSERT" first || is-word "REPLACE" first -> changed "INTO"
     Some first | is-word "UPDATE" first -> changed "UPDATE"
-    Some first | is-word "DELETE" first -> changed "FROM"
     _ -> None
 
 -- | Other names for tables, as in `person p` and `person AS p`.
@@ -102,8 +101,8 @@ names-given level = case level of
 
 before-names: List String
 before-names =
-  [ "SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "USING", "HAVING", "BY", "RETURNING", "LIMIT", "OFFSET"
-  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "ESCAPE", "COLLATE", "CASE", "WHEN", "THEN", "ELSE" ]
+  [ "SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "HAVING", "BY", "RETURNING"
+  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "CASE", "WHEN", "THEN", "ELSE" ]
 
 -- Columns
 
@@ -185,7 +184,7 @@ met scope parameter before rest =
       if any-symbol comparisons one then column scope parameter False (column-last further)
         else if is-word "IS" one then column scope parameter True (column-last further)
         else if is-word "NOT" one && starts-with "IS" further then column scope parameter True (column-last (list/drop 1 further))
-        else if is-word "LIMIT" one || is-word "OFFSET" one then Some (Use { parameter, holds = Whole, nullable = False, stored = False, takes-null = True, beside = scan/string-upcase-ascii one.text })
+        else if is-word "LIMIT" one || is-word "OFFSET" one then Some (Use { parameter, holds = Whole, nullable = False, stored = False, takes-null = False, beside = scan/string-upcase-ascii one.text })
         else if any-word ["LIKE", "GLOB", "MATCH", "REGEXP"] one then Some (Use { parameter, holds = Words, nullable = False, stored = False, takes-null = True, beside = scan/string-upcase-ascii one.text })
         else if is-word "BETWEEN" one then between scope parameter further
         else if is-word "AND" one then case further of
@@ -230,15 +229,15 @@ stored-in parameter (table, found) = case found.holds of
     , beside = string/concat-all [table.name, ".", found.name] })
   None -> None
 
--- | Whether the clause that these trees end in is a SET, where `=` stores a value.
+-- | Whether `column =` stores a value there: at the start of a SET, or after a comma in one.
 in-set: List Tree -> Bool
 in-set before = case before of
-  Leaf one : rest ->
-    if is-word "SET" one then True
-      else if any-word ["WHERE", "FROM", "SELECT", "BY", "VALUES", "RETURNING", "HAVING", "ON", "WHEN", "THEN", "ELSE", "AND", "OR", "NOT"] one then False
-      else in-set rest
-  Group _ : rest -> in-set rest
-  [] -> False
+  Leaf one : rest -> is-word "SET" one || (is-symbol "," one && nearest ["SET", "RETURNING", "BY"] rest == Some "SET")
+  _ -> False
+
+-- | The first of some keywords that isn't in brackets.
+nearest: List String -> List Tree -> Option String
+nearest words level = list/find-map (\one -> list/find (\word -> is-word word one) words) (leaves level)
 
 -- | `column IN (:a, :b)`
 in-list: Scope -> List Tree -> List Tree -> List Use
@@ -264,20 +263,25 @@ starts-with word level = case level of
   _ -> False
 
 -- | Whether nothing before a comparison belongs to its first part. The trees are backwards.
+-- `a BETWEEN 1 AND b = 2` and `a IS NOT b = 2` compare what comes before the `=`.
 begins: List Tree -> Bool
 begins before = case before of
-  [] -> True
-  Leaf one : _ -> is-symbol "," one || any-word ["WHERE", "AND", "OR", "NOT", "ON", "HAVING", "CASE", "WHEN", "THEN", "ELSE", "SET", "SELECT", "DISTINCT", "BY", "RETURNING"] one
-  Group _ : _ -> False
+  Leaf one : rest | is-word "AND" one -> nearest ["AND", "BETWEEN"] rest /= Some "BETWEEN"
+  Leaf one : rest | is-word "NOT" one -> not (starts-with "IS" rest)
+  _ -> is-edge ["WHERE", "OR", "ON", "HAVING", "CASE", "WHEN", "THEN", "ELSE", "SET", "SELECT", "DISTINCT", "BY", "RETURNING"] before
 
 -- | Whether nothing after a comparison belongs to its second part.
 ends: List Tree -> Bool
-ends rest = case rest of
+ends rest = is-edge
+  [ "AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
+  , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE" ] rest
+
+-- | Whether some trees are none, or start with a comma or one of these keywords.
+is-edge: List String -> List Tree -> Bool
+is-edge words level = case level of
   [] -> True
-  Leaf one : _ -> is-symbol "," one || any-word
-    [ "AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
-    , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE" ] one
-  Group _ : _ -> False
+  Leaf one : _ -> is-symbol "," one || any-word words one
+  _ -> False
 
 -- Storing
 
@@ -294,7 +298,7 @@ inserted table statement = case statement of
   [] -> []
 
 settable: Table -> Column -> Option (Option (Table, Column))
-settable table found = if found.generated || found.hidden then None else Some (Some (table, found))
+settable table found = if found.generated then None else Some (Some (table, found))
 
 rows: List Tree -> List (List Tree)
 rows level = case level of

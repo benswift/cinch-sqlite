@@ -103,7 +103,7 @@ complete db table = do
     default <-? sqlite/nullable sqlite/text row 4
     hidden <-? sqlite/integer row 5
     size <-? sqlite/integer row 6
-    let numbers-rows = key == 1 && size == 1 && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
+    let numbers-rows = key == 1 && size == 1 && table.shape == Ordinary && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
     Ok (Column
       { name, declared, key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
       , holds = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
