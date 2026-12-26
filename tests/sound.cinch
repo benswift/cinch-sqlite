@@ -1,4 +1,5 @@
--- What the checker claims of the columns of some statements. A dash is what the file has to say.
+-- What the checker claims of the parameters and the columns of some statements. A dash is what
+-- the file has to say.
 
 import effect/test (Case, Check, assert, assert-eq)
 
@@ -275,4 +276,26 @@ statements =
   , ("SELECT id, CASE WHEN id < 2 THEN 0 ELSE id END FROM person WHERE NOT id < 2", "id INTEGER, CASE WHEN id < 2 THEN 0 ELSE id END INTEGER")
   , ("SELECT age FROM person WHERE age NOT IN ()", "age INTEGER?")
   , ("SELECT pet.id, other.id FROM person LEFT JOIN pet ON pet.owner = person.id LEFT JOIN other ON other.name = person.id WHERE pet.id IS NOT NULL"
-    , "id INTEGER, id TEXT?")]
+    , "id INTEGER, id TEXT?")
+  -- Parameters, which come before the columns
+  , ("SELECT :id AS id, name FROM person WHERE id = :id", ":id INTEGER, id INTEGER, name TEXT")
+  , ("SELECT :age AS age, :age + 1 AS next, person.age AS its FROM person WHERE age = :age", ":age INTEGER, age INTEGER, next -, its INTEGER")
+  , ("SELECT weight FROM pet WHERE weight > :least", ":least REAL, weight REAL")
+  , ("SELECT extra FROM person WHERE extra = :extra", ":extra ANY, extra ANY")
+  , ("SELECT :factor * height AS scaled, height / :by AS part FROM person", ":factor REAL, :by REAL, scaled REAL?, part REAL?")
+  , ("SELECT coalesce(:name, 'x') AS name, :name AS maybe FROM person", ":name TEXT?, name TEXT, maybe TEXT?")
+  , ("SELECT coalesce(:age, age) AS age, :age AS given FROM person WHERE :age IS NULL OR age = :age", ":age INTEGER?, age INTEGER?, given INTEGER?")
+  , ("SELECT :name || 'y' AS both, length(:name) AS size, :n % 10 AS digit, -:n AS less FROM person WHERE name = :name"
+    , ":name TEXT, :n INTEGER, both TEXT, size INTEGER, digit INTEGER, less -")
+  , ("SELECT CASE WHEN :is THEN id ELSE :other END AS it, iif(:is, 1, 2) AS which FROM person", ":is INTEGER, :other INTEGER, it INTEGER, which INTEGER")
+  , ("SELECT min(:a, 1) AS a, max(:b, height) AS b, max(:b) AS c, sum(:a % 5) AS d FROM person", ":a INTEGER, :b REAL, a INTEGER, b REAL?, c REAL?, d INTEGER?")
+  , ("SELECT id FROM person ORDER BY id LIMIT :size OFFSET :from", ":size INTEGER, :from INTEGER, id INTEGER")
+  , ("SELECT json_valid(:json) AS valid, typeof(:x) AS kind, :x IS NULL AS none, quote(:x) AS words FROM pet"
+    , ":json TEXT, :x -, valid INTEGER, kind TEXT, none INTEGER, words TEXT")
+  , ("WITH RECURSIVE count (n) AS (SELECT CAST(:first AS INTEGER) UNION ALL SELECT n + 1 FROM count WHERE n < :last LIMIT 5) SELECT n FROM count"
+    , ":first INTEGER, :last INTEGER, n INTEGER")
+  , ("SELECT id FROM person WHERE id = :x UNION SELECT :x", ":x INTEGER, id INTEGER")
+  , ("INSERT INTO pet (owner, name, weight) VALUES (:owner, :name, :weight) RETURNING owner, name, weight, :weight * 2 AS double, :owner AS given"
+    , ":owner INTEGER, :name TEXT, :weight REAL?, owner INTEGER, name TEXT, weight REAL?, double REAL?, given INTEGER")
+  , ("UPDATE person SET age = :age, height = :height WHERE id = :id RETURNING age, height, :age AS given, :height AS other"
+    , ":age INTEGER?, :height REAL, :id INTEGER, age INTEGER?, height REAL, given INTEGER?, other REAL")]

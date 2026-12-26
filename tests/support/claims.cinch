@@ -1,23 +1,28 @@
 -- What the checker claims of the columns of statements, and whether it's true. Each statement
 -- runs on databases with different rows, and every value has to be one of those that are
--- possible for its column.
+-- possible for its column. Its parameters get values of the types that the checker finds for
+-- them.
 
 import algebra/semigroup
+import data/bytes as bytes
 import data/list as list
+import data/nat as nat
 import data/option as option
 import data/string as string
 
-import checker/describe (describe)
+import checker/describe (Description, describe)
 import checker/infer (outermost)
+import checker/parameters (Use, types-of, uses, with-types)
 import checker/parse (Grammar, grammar)
 import checker/possible (claimed)
 import checker/results (Known, known)
 import checker/schema as schema
 import checker/scope (Scope)
-import checker/syntax (read)
+import checker/source (Given)
+import checker/syntax (Statement, read)
 import checker/tokens (tokens)
-import checker/values (class-name)
-import sqlite (Conn, Error, ReadWrite, Row, Value)
+import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, class-name)
+import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Utf8, Value)
 import sqlite as sqlite
 import support/edges (exact, fits, shown)
 
@@ -51,7 +56,7 @@ on-database table statements fill = do
       ready <- filled table (borrow db) fill
       outcomes <- (case ready of
         Err failed -> map (\_ -> Err (sqlite/explain failed)) statements
-        Ok scope -> each-undone table scope (borrow db) statements)
+        Ok scope -> each-compared table scope (borrow db) statements)
       sqlite/close db
       outcomes
 
@@ -62,35 +67,113 @@ filled table db fill = do
   known-schema <-? schema/read db
   Ok (outermost table known-schema)
 
-each-undone: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String (List String, List String))
-each-undone table scope db statements = case statements of
+each-compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String (List String, List String))
+each-compared table scope db statements = case statements of
   [] -> []
   sql : rest -> do
-    here <- undone table scope db sql
-    others <- each-undone table scope db rest
-    here : others
-
--- | The next statement finds the same rows.
-undone: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result String (List String, List String)
-undone table scope db sql = do
-  begun <- sqlite/exec-script db "BEGIN"
-  outcome <- compared table scope db sql
-  ended <- sqlite/exec-script db "ROLLBACK"
-  case (begun, outcome, ended) of
-    (Ok _, Ok found, Ok _) -> Ok found
-    (Err failed, _, _) -> Err (sqlite/explain failed)
-    (_, Err failed, _) -> Err (sqlite/explain failed)
-    (_, _, Err failed) -> Err (sqlite/explain failed)
+    outcome <- compared table scope db sql
+    others <- each-compared table scope db rest
+    (case outcome of
+      Ok found -> Ok found
+      Err failed -> Err (sqlite/explain failed)) : others
 
 compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String, List String)
 compared table scope db sql = do
   described <-? describe db sql
   let
     statement = read table (tokens sql)
-    claims = known scope statement described
-    unread = if option/is-none statement then ["the tool can't read it"] else []
-  rows <-? sqlite/query db (sqlite/dynamic sql (\row -> values row (list/length claims) 0)) []
-  Ok (map claim claims, unread <> list/nub (list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows))
+    names = map (\one -> option/from "?" one) described.parameters
+    found = types-of scope statement (map (\name -> (name, None)) names)
+    used = map name-of (option/maybe [] (uses scope) statement)
+    unread = (if option/is-none statement then ["the tool can't read it"] else [])
+      <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["the tool doesn't see ", name])) names
+  (claims, wrong) <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
+  Ok (list/zip-with typed names found <> claims, list/nub (unread <> wrong))
+
+name-of: Use -> String
+name-of one = one.parameter
+
+-- | Run a statement with other values in each turn. The claims are those of the first.
+each-turn: Scope -> Option Statement -> Description -> Ref (Conn ReadWrite) -> String -> List String -> List Int -> [IO] Result Error (List String, List String)
+each-turn scope statement described db sql names turns = case turns of
+  [] -> Ok ([], [])
+  turn : rest -> do
+    let
+      -- Other statements begin with other values
+      start = nat/to-int (string/length sql) + 3 * turn
+      types = chosen scope statement names start
+      claims = known (with-types scope types) statement described
+      given = map (\(at, (name, (holds, nullable))) -> (name, if nullable && turn == 1 then Null else value-for holds (start + 5 * nat/to-int at))) (list/indexed types)
+    rows <-? undone db sql (list/length claims) given
+    (_, others) <-? each-turn scope statement described db sql names rest
+    Ok (map claim claims, list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows <> others)
+
+-- | The rows that a statement gives. What it changes is undone, so that the next one finds
+-- the same.
+undone: Ref (Conn ReadWrite) -> String -> Int -> List (String, Value) -> [IO] Result Error (List (List Value))
+undone db sql width given = do
+  _ <-? sqlite/exec-script db "BEGIN"
+  outcome <- sqlite/query db (sqlite/dynamic-named sql (\row -> values row width 0)) given
+  ended <- sqlite/exec-script db "ROLLBACK"
+  rows <-? outcome
+  _ <-? ended
+  Ok rows
+
+-- | The types that the checker finds. If one isn't clear, it's as if the file said something,
+-- and if that doesn't fit the others, as if it said ANY.
+chosen: Scope -> Option Statement -> List String -> Int -> List (String, (Class, Bool))
+chosen scope statement names start =
+  let
+    types given = list/zip-with (\(name, one) found -> (name, one, found)) given (types-of scope statement given)
+    first = types (map (\name -> (name, None)) names)
+    second = types (map (\(at, one) -> instead (one-of Whole classes (start + nat/to-int at)) one) (list/indexed first))
+    third = types (map (\one -> instead Anything one) second)
+  in map (\(name, _, found) -> case found of
+    Ok (holds, nullable) -> (name, (holds, nullable))
+    Err _ -> (name, (Anything, True))) third
+
+instead: Class -> (String, Option Given, Result String (Class, Bool)) -> (String, Option Given)
+instead holds (name, given, found) = case found of
+  Ok _ -> (name, given)
+  Err _ -> (name, Some (Given { name = Some name, holds, nullable = True }))
+
+classes: List Class
+classes = [Whole, Words, Fraction, Raw, Anything, RawWords, Whole, Fraction]
+
+value-for: Class -> Int -> Value
+value-for holds at = one-of Null (case holds of
+  Whole -> whole-numbers
+  Fraction -> fractions
+  Words -> texts
+  RawWords -> map (\one -> bytes-of one) texts
+  Raw -> blobs <> blobs
+  Anything -> [Null, Integer 5, Real 2.5, Text "x", Blob (string/to-bytes "5"), Text "5", Integer 1, Real 0.0]) at
+
+-- | One of eight values.
+one-of: forall a. a -> List a -> Int -> a
+one-of other all at = nth-or other all (at % 8)
+
+nth-or: forall a. a -> List a -> Int -> a
+nth-or other all at = case all of
+  [] -> other
+  one : rest -> if at <= 0 then one else nth-or other rest (at - 1)
+
+whole-numbers: List Value
+whole-numbers = [Integer 1, Integer 5, Integer 0, Integer (-1), Integer 9223372036854775807, Integer 2, Integer (-9223372036854775808), Integer 10]
+
+fractions: List Value
+fractions = [Real 1.0, Real 2.5, Real 0.0, Real (mul-f64 1.0e300 1.0e300), Real 5.0, Real 1.0e300, Real (mul-f64 1.0e300 (-1.0e300)), Real 5.0e-324]
+
+blobs: List Value
+blobs = [Blob (bytes/new 0), Blob (string/to-bytes "5"), Blob (string/to-bytes "\u{1}"), Blob (string/to-bytes "x")]
+
+texts: List Value
+texts = [Text "5", Text "x", Text "", Text "Rex", Text "-7", Text "$.a", Text "1e5", Text "unixepoch"]
+
+bytes-of: Value -> Value
+bytes-of one = case one of
+  Text words -> Utf8 (string/to-bytes words)
+  _ -> one
 
 values: Ref Row -> Int -> I32 -> [IO] Result Error (List Value)
 values row left column = if left <= 0 then Ok [] else do
@@ -101,6 +184,12 @@ values row left column = if left <= 0 then Ok [] else do
 -- | What's wrong with a claim, if a value shows it.
 broken: (Known, Value) -> Option String
 broken (one, found) = if fits one.value found then None else Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
+
+-- | What the checker finds for a parameter. It asks about one with a dash.
+typed: String -> Result String (Class, Bool) -> String
+typed name found = case found of
+  Ok (holds, nullable) -> string/concat-all [name, " ", class-name holds, if nullable then "?" else ""]
+  Err _ -> name <> " -"
 
 claim: Known -> String
 claim one = case claimed one.value of

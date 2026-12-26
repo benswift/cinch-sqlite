@@ -151,5 +151,6 @@ constraint allows.
 thousand random statements, runs each on four small databases, and compares
 every value with what the tool found for its column: the type, whether it's
 NULL, and the least and the greatest INTEGER. One of the databases has extreme
-values. A statement that SQLite can read and `parse` can't is a failure there
-too.
+values. Parameters get three sets of values, of the types that the tool finds
+for them. A statement that SQLite can read and `parse` can't is a failure there
+too, and so is a parameter that `parameters` doesn't see.

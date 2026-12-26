@@ -7,8 +7,8 @@
     statements.py SEED COUNT
 
 They have what the checker has to be careful with: conditions that say something of a column,
-outer joins, aggregates, windows, subqueries, recursion, views, compound statements, and names
-that are also keywords. SQLite reports a mistake in about a third of them.
+outer joins, aggregates, windows, subqueries, recursion, views, compound statements, parameters,
+and names that are also keywords. SQLite reports a mistake in about a third of them.
 """
 
 import random
@@ -109,6 +109,8 @@ EXCLUDED = ["CURRENT ROW", "GROUP", "TIES", "NO OTHERS"]
 CASTS = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC", "VARCHAR(5)", "DECIMAL"]
 
 R = random.Random()
+# How many parameters the statement has so far, and how likely another one is
+PARAMETERS = {"made": 0, "chance": 0.0}
 
 
 @dataclass
@@ -120,7 +122,7 @@ class Source:
     numbered: bool = False
 
 
-def one(*some: str) -> str:
+def one[T](*some: T) -> T:
     return R.choice(some)
 
 
@@ -153,12 +155,24 @@ def column(scope: list[Source]) -> str:
     )
 
 
+def parameter() -> str:
+    """A new one, or now and then one that the statement has already."""
+    if not PARAMETERS["made"] or chance(0.8):
+        PARAMETERS["made"] += 1
+        return f":p{PARAMETERS['made']}"
+    return f":p{R.randint(1, PARAMETERS['made'])}"
+
+
 def literal() -> str:
+    if chance(PARAMETERS["chance"]):
+        return parameter()
     return one(R.choice(NUMBERS), R.choice(NUMBERS), R.choice(WORDS), R.choice(OTHERS))
 
 
 def familiar(name: str) -> str:
     """A literal to compare a column with."""
+    if chance(PARAMETERS["chance"]):
+        return parameter()
     some = FAMILIAR.get(re.sub(r"\W", "", name.split(".")[-1]).lower())
     return R.choice(some) if some and chance(0.7) else literal()
 
@@ -394,6 +408,7 @@ def joined(
 
 def ending() -> str:
     limits = [
+        f"LIMIT {literal()}" if chance(PARAMETERS["chance"]) else "LIMIT 2",
         "LIMIT 1",
         "LIMIT 1",
         "LIMIT 0",
@@ -580,6 +595,7 @@ if __name__ == "__main__":
     R.seed(int(sys.argv[1]))
     for _ in range(int(sys.argv[2])):
         kind = R.random()
+        PARAMETERS.update(made=0, chance=one(0.0, 0.0, 0.1, 0.4))
         if kind < 0.2:
             print(change())
         elif kind < 0.4:

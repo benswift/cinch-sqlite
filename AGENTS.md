@@ -8,8 +8,8 @@ built. Read [README.md](README.md) for how it's used,
 - Run project commands with `mise exec --` or `mise run`: `setup` once, then
   `lint` and `test`. Before a commit that changes Cinch code, run `test:memory`,
   `test:optimised` and, if there's a `.work/cinch/build`, `test:stage3` too, and
-  after a change to what `checker` claims of columns, `test:random`.
-  `tools/module.sh check|run FILE` covers one file.
+  after a change to what `checker` claims of columns or parameters,
+  `test:random`. `tools/module.sh check|run FILE` covers one file.
 - Look for working syntax and library functions in `.work/cinch/packages/stdlib`
   and `.work/cinch/seed/tests/cinch`, and follow
   `.work/cinch/design/coding-style.md`. Cinch is too new to write from memory.
