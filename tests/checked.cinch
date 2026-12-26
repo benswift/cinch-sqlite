@@ -73,6 +73,10 @@ statements db = do
   friendly <-? sqlite/query-one db has-friends 1
   alone <-? sqlite/query-one db has-friends 2
   further <-? sqlite/query db friends-of-friends 1
+  anybody <-? sqlite/query db named-page (NamedPageParams { name = None, size = 2, page = 2 })
+  somebody <-? sqlite/query db named-page (NamedPageParams { name = Some "Cy", size = 2, page = 1 })
+  _ <-? sqlite/query-one db add-thing full
+  result <-? sqlite/query-one db calculated (CalculatedParams { words = "hey", factor = 2.0, whole = 47, id = 1 })
   numbers <-? sqlite/query db small-numbers ()
   _ <-? sqlite/exec db name-language (NameLanguageParams { code = "de", name = "Deutsch" })
   german <-? sqlite/find db language-table "de"
@@ -91,6 +95,9 @@ statements db = do
      , assert-list "and one that isn't" [3] nicked
      , assert-list "EXISTS" [1, 0] [friendly, alone]
      , assert-list "a WITH" ["Ada"] further
+     , assert-list "a NULL that stands for any name, on the second page" [3] anybody
+     , assert-list "a name" [3] somebody
+     , assert-eq "results that parameters decide" "hey! 3e0 7" (string/join [result.loud, option/maybe "-" fraction result.scaled, string/from-i64 result.digit] " ")
      , assert-list "VALUES" [1, 2, 3] numbers
      , assert-eq "REPLACE" (Some "Deutsch") (option/map (\one -> one.name) german)
      , assert-list "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)

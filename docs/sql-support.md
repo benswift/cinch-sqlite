@@ -19,10 +19,10 @@ FTS5, only the row's number has one.
 A statement begins with a comment that names it and ends at the next name:
 
 ```sql
--- name: busiest
--- takes: least INTEGER, since INTEGER?
--- gives: messages INTEGER
-SELECT person.name, count(*) AS messages FROM …
+-- name: sizes
+-- takes: factor INTEGER
+-- gives: size INTEGER, note TEXT?
+SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file;
 ```
 
 | comment     | what it says                                                                                                |
@@ -96,23 +96,44 @@ write, and reading a row fails if it isn't true.
 
 ## Types of parameters
 
-| the parameter                                                                           | its type     | can it be NULL       |
-| --------------------------------------------------------------------------------------- | ------------ | -------------------- |
-| is compared with a column by `=`, `<>`, `<`, `>=` and so on, `BETWEEN` or `IN (:a, :b)` | the column's | no                   |
-| is compared by `IS` or `IS NOT`                                                         | the column's | yes                  |
-| is stored in a column, in `VALUES (…)` or `SET column = :x`                             | the column's | if the column can be |
-| follows `LIKE`, `GLOB`, `MATCH` or `REGEXP`                                             | `TEXT`       | no                   |
-| follows `LIMIT` or `OFFSET`                                                             | `INTEGER`    | no                   |
+SQLite doesn't say what a parameter holds. The tool gives it the type of what
+it's for:
 
-The parameter and the column have to stand there by themselves. In
-`id = :id + 1` or `lower(name) = :name` you have to say the type, and also for
-every parameter of a statement with a `WITH`. A parameter that's used twice
-needs the same type in both places.
+| the parameter                                                                            | its type                                                                         |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| is stored in a column, by an `INSERT` or an `UPDATE`                                     | the column's                                                                     |
+| is compared by `=`, `<`, `IS`, `BETWEEN`, `IN (…)` and so on                             | that of the other side, such as `name`, `length(name)` or a subquery             |
+| is one of several values, as in `coalesce(:name, name)`, `max(size, :least)` or a `CASE` | that of the others                                                               |
+| is an argument of a function, as in `substr(name, :from, :size)`                         | what the function takes there                                                    |
+| is in a calculation, as in `price < :most * 1.1` or `year - :years`                      | `REAL` or `INTEGER`: what the result has to be, or else that of the other number |
+| stands beside `LIKE`, `GLOB`, `MATCH` or `\|\|`                                          | `TEXT`                                                                           |
+| follows `LIMIT` or `OFFSET`, or is a condition, as in `WHERE :all OR year > 1990`        | `INTEGER`                                                                        |
+| is in a `CAST`                                                                           | the type that the `CAST` names                                                   |
 
-`-- takes:` can allow NULL in a comparison, where it matches nothing. For
-`LIMIT` and `OFFSET` it can't, because SQLite reports an error there. It can
-also ask for another type that SQLite takes there: `REAL` to compare with an
-`INTEGER` column, `INTEGER` for a `REAL` column, `UTF8` for `TEXT`, and `ANY`.
+For a column of a table that isn't `STRICT`, the declared type counts.
+
+A parameter that's used in several places needs the same type in all of them.
+Functions and calculations only count if there's nothing else, because SQLite
+turns any value into what they take.
+
+A parameter can be NULL if the statement stores it in a column that can be, or
+if it looks for a NULL, as in `nick IS :nick`, `:name IS NULL OR name = :name`
+or `coalesce(:name, name)`. With `=` a NULL matches nothing, so there it can't
+be.
+
+You have to say the type if nothing in the statement does:
+
+| the parameter                                        | why its type isn't clear                                                      |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `year * :factor` or `year / :by`                     | it can be an INTEGER or a REAL. The same goes for `:page + 1` as a column     |
+| `length(:x)`, `date(:at)` or `json_object('at', :x)` | the function takes several types. In `date(:at, 'unixepoch')` it's an INTEGER |
+| `SELECT :x`, or only `:x IS NULL`                    | nothing says what it's for                                                    |
+
+`-- takes:` can also change what the tool finds. It can allow a NULL, as in
+`-- takes: name TEXT?`, except where SQLite reports an error: for `LIMIT`,
+`OFFSET` and a column that's `NOT NULL`. And it can ask for another type that
+SQLite takes there: `REAL` to compare with an `INTEGER` column, `INTEGER` for a
+`REAL` column, `UTF8` for `TEXT`, and `ANY`.
 
 Several parameters all need names, as in `:id`. One can be a `?`.
 
@@ -120,7 +141,6 @@ A parameter is one value. To pass a list, encode it as JSON:
 
 ```sql
 -- name: books-with
--- takes: ids TEXT
 SELECT title FROM book WHERE id IN (SELECT value FROM json_each(:ids));
 ```
 

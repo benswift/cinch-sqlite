@@ -2,10 +2,10 @@
 --
 -- A statement begins with a comment that names it. More comments say what SQLite can't:
 --
---   -- name: busiest
---   -- takes: least INTEGER, since INTEGER?
---   -- gives: messages INTEGER
---   SELECT person.name, count(*) AS messages FROM …
+--   -- name: sizes
+--   -- takes: factor INTEGER
+--   -- gives: size INTEGER, note TEXT?
+--   SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file
 --
 -- A type is one of a STRICT table's, and a question mark allows NULL. `-- row: person` gives
 -- the record of a row another name than the statement's, so that several can share it, and

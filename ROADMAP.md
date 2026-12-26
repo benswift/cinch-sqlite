@@ -13,6 +13,9 @@ done.
   file or in a call stops the build, without a database at hand.
 - **M3, migrations.** The tool checks numbered SQL files against the schema and
   tries them with rows, and `migrate` runs what a database lacks.
+- **M5, types.** The tool works out what a column or a parameter holds from the
+  calculations, functions, joins, conditions and `WITH` of a statement. Few
+  types have to be written down.
 - **postie on the library.** Its fixed statements are checked. It passes its
   tests on Linux and macOS, and makes a full index and searches as fast as
   before.
@@ -29,9 +32,8 @@ done.
   `cinch-sqlite` doesn't build with it yet, because it can't tell the type of a
   record in some of the tool's lambdas. Done when it does, and CI runs both
   compilers.
-- **M5, analysis.** Types of expressions, more parameters, columns that an outer
-  join leaves alone, and how many rows a statement can give, so that fewer of
-  them have to be written down.
+- **M5, how many rows** a statement can give, so that `query-one` can't be
+  called for one that gives several.
 - **M6, a typed query builder** for SQL that depends on the input.
 - **M7, codecs** for a program's own types, and types from CHECK constraints.
 - **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in

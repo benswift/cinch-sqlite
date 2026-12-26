@@ -54,11 +54,18 @@ UPDATE person SET name = :name, nick = :nick WHERE id = :id;
 -- name: name-language
 REPLACE INTO language (code, name) VALUES (:code, :name);
 
+-- A NULL stands for any name. The first page is 1.
+-- name: named-page
+SELECT id FROM person WHERE :name IS NULL OR name = :name ORDER BY id LIMIT :size OFFSET (:page - 1) * :size;
+
+-- What the parameters hold says what the columns do.
+-- name: calculated
+SELECT :words || '!' AS loud, fraction * :factor AS scaled, :whole % 10 AS digit FROM thing WHERE id = :id;
+
 -- name: small-numbers
 VALUES (1), (2), (3);
 
 -- name: friends-of-friends
--- takes: person INTEGER
 WITH near (id) AS (SELECT friend FROM friendship WHERE person = :person)
 SELECT DISTINCT person.name FROM near JOIN friendship ON friendship.person = near.id JOIN person ON person.id = friend ORDER BY 1;
 
@@ -71,7 +78,6 @@ DELETE FROM person;
 INSERT INTO loose (what) VALUES (:what) RETURNING id, what;
 
 -- name: average-age
--- takes: now INTEGER
 SELECT avg(:now - born) FROM person;
 
 -- name: add-page

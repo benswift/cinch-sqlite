@@ -47,6 +47,10 @@ last two are tested with every function and with random statements, and not
 proved. You have to write down the type of the other columns, and the tool
 checks that it's possible there.
 
+The type of a parameter is a guess at what you mean, because SQLite takes any
+value almost everywhere. If you write down another one, it has to suit the
+columns that the parameter is stored in or compared with.
+
 It runs the migrations on an empty database, and what they make has to have the
 same SQL as the schema files, apart from comments, spaces, and the case and
 quotes of names. It rejects a change to a migration that an earlier snapshot
@@ -97,8 +101,9 @@ something, in a database that has others.
   how it computes a generated column or a default, and what its views and
   triggers do. `migrate` doesn't compare them. `cinch-sqlite --try` compares the
   words of their SQL.
-- What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
-  only when it's stored in a STRICT table.
+- What `-- takes:` says of a parameter that isn't stored in a column or compared
+  with one. SQLite reports a value of the wrong type only when it's stored in a
+  STRICT table.
 - What `-- gives:` says of a column, until a row is read that has something
   else.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when

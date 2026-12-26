@@ -109,7 +109,7 @@ view keeps it inside the function that reads the row.
 | `parse`      | makes a tree of a statement with that grammar                                                                 |
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
-| `functions`  | knows what SQLite's functions give                                                                            |
+| `functions`  | knows what SQLite's functions take and give                                                                   |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |
 | `infer`      | works out what each expression and query gives                                                                |
 | `parameters` | works out what each parameter holds                                                                           |
@@ -134,8 +134,11 @@ SQLite still has the last word. It says how many columns there are, and for many
 of them which table's column it is. If `infer` has found something else, the
 tool takes nothing from it.
 
-For a parameter, `parameters` looks at the words beside it, and only answers if
-one of them is a column.
+`parameters` goes down the same tree, with what each expression is for: the
+column that it's stored in, what it's compared with, or what a function takes.
+Where that leads to a parameter, it says
+[what the parameter holds](decisions/types-of-parameters.md). `infer` then uses
+the types of the parameters for the results.
 
 If these rules give no type, the tool reports it and says what to write.
 [sql-support.md](sql-support.md) lists the rules.

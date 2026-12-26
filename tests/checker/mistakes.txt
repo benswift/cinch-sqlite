@@ -11,7 +11,7 @@ tests/checker/mistakes.sql:18: computed: column "next" can be INTEGER or REAL, b
 tests/checker/mistakes.sql:21: computed-alone: column "coalesce(age, name)" can be INTEGER or TEXT, because it comes from places that hold different types. Say what it holds, as in "-- gives: INTEGER"
 tests/checker/mistakes.sql:24: always-null: column "blank" is always NULL. Say what type it has, as in "-- gives: blank TEXT?"
 tests/checker/mistakes.sql:27: from-json: column "first" can be INTEGER, REAL or TEXT, because a value in JSON can be any of these. Say what it holds, as in "-- gives: first INTEGER?"
-tests/checker/mistakes.sql:30: not-strict: column "what" could hold anything, because loose isn't STRICT. Say what it holds, as in "-- gives: what INTEGER?"
+tests/checker/mistakes.sql:30: not-strict: column "what" could hold anything, because loose isn't STRICT. Say what it holds, as in "-- gives: what TEXT?"
 tests/checker/mistakes.sql:33: several-places: column "id" can be INTEGER or TEXT, because it comes from places that hold different types. Say what it holds, as in "-- gives: id INTEGER"
 tests/checker/mistakes.sql:36: wrong-type: column "id" can't be TEXT: person.id holds INTEGER
 tests/checker/mistakes.sql:36: wrong-type: column "name" can't be REAL: person.name holds TEXT
@@ -21,10 +21,10 @@ tests/checker/mistakes.sql:44: no-such-column: there's no column "nmae" for "giv
 tests/checker/mistakes.sql:48: which-column: "gives:" has to name the column, unless there's only one
 tests/checker/mistakes.sql:52: unnamed: column "count(*)" needs a name, as in "count(*) AS total"
 tests/checker/mistakes.sql:55: same-name: two columns would be the field "id". Give one of them another name
-tests/checker/mistakes.sql:58: unknown-parameter: :size could hold anything here. Say what it holds, as in "-- takes: size INTEGER"
-tests/checker/mistakes.sql:61: wrong-parameter: :id can't be TEXT: person.id holds INTEGER
-tests/checker/mistakes.sql:65: two-kinds: :it is used with person.name, which holds TEXT, and with person.age, which holds INTEGER
-tests/checker/mistakes.sql:68: not-null: :name can't be NULL: person.name never is
+tests/checker/mistakes.sql:58: unknown-parameter: :factor could hold anything here. Say what it holds, as in "-- takes: factor INTEGER"
+tests/checker/mistakes.sql:61: wrong-parameter: :id can't be TEXT: person.id takes INTEGER
+tests/checker/mistakes.sql:65: two-kinds: :it is used with person.name, which takes TEXT, and with person.age, which takes INTEGER
+tests/checker/mistakes.sql:68: not-null: :name can't be NULL: person.name doesn't take it
 tests/checker/mistakes.sql:72: no-such-parameter: there's no parameter "nmae" for "takes:"
 tests/checker/mistakes.sql:76: numbered: parameter ? needs a name, as in :id, because there are several
 tests/checker/mistakes.sql:79: told-twice: :id is described twice

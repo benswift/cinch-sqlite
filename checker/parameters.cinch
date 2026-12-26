@@ -1,8 +1,8 @@
 -- What the parameters of a statement hold.
 --
--- SQLite doesn't say. A parameter that is compared with a column, or stored in one, has the
--- type of that column. This only looks at a parameter that stands beside a column by itself,
--- and at names that can't mean two things. For any other, the file has to say it.
+-- SQLite doesn't say. What a parameter is for decides it: the column that it's stored in, what
+-- it's compared with, or the operator or the function that takes it. If none of these has one
+-- type, the file has to say it.
 
 import algebra/semigroup
 import data/list as list
@@ -10,337 +10,451 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
+import checker/functions (taken)
+import checker/infer (
+  changed, clauses-of, in-brackets, item-width, returning, value-of, values-in, width, with-tables
+)
+import checker/possible (Possible, meant, of-class)
 import checker/schema (Column, Schema, Table)
 import checker/schema as schema
+import checker/scope (Scope)
 import checker/source (Given)
-import checker/tokens (
-  Group, Leaf, Parameter, Sign, Token, Tree, after, and-then, any-word, between-commas, every, flat,
-  is-sign, is-word, leaves, named
+import checker/syntax (
+  Arm, Between, Binary, Call, Calls, Cast, Change, Changes, Choice, Collate, Delete, Exists, Expr,
+  Function, Group, In, InRows, Insert, Is, Item, Join, Like, Literal, Named, Now, Null, Placeholder,
+  Reads, Rows, Scalar, Select, Single, Source, Statement, Unary, Update, Upsert, Vector, What,
+  Window
 )
-import checker/values (Anything, Class, Fraction, RawWords, Whole, Words, class-name)
+import checker/tokens (Blob, Text, and-then)
+import checker/values (Anything, Class, Fraction, RawWords, Whole, Words, affinity, class-name)
 
-export Use (..), uses, settled, bare
+export Use (..), Slot (..), Nulls (..), types-of, uses, with-types, bare
 
--- | A place where a parameter meets a column, or something else of a known type.
-data Use =
-  { parameter: String
-  , holds: Class
-  , nullable: Bool
+-- | A parameter in one of the places where it's used.
+data Use = { parameter: String, slot: Slot }
+
+-- | What a value in some place of a statement is for.
+data Slot =
+  { holds: Option Class
+  -- ^ nothing if that isn't clear
+  , nulls: Nulls
   , stored: Bool
-  -- ^ whether it's stored there, and not only compared
-  , takes-null: Bool
+  -- ^ whether it's stored in a column, and not only compared
+  , firm: Bool
+  -- ^ whether a value of another type is a mistake here. Otherwise SQLite turns it into this one.
+  , written: Bool
+  -- ^ whether only a number in the statement says so. One like 7 can stand for 7.0 too.
   , beside: String
+  -- ^ what says so
   }
 
--- | What the names in a statement can mean.
-data Scope =
-  { schema: Schema
-  , tables: List Table
-  , aliases: List (String, Table)
-  , subqueries: List String
-  -- ^ names of things in brackets
-  , made-up: List String
-  -- ^ those and the names that it gives to its results
-  , target: Option Table
-  -- ^ the table that it stores values in
-  }
+-- | What a NULL would do in a slot.
+data Nulls
+  | Wrong String
+  -- ^ it's an error, because this doesn't take one
+  | Useless
+  -- ^ nothing much: no value is equal to it, for example
+  | Stored
+  -- ^ it's stored in a column that can be NULL
+  | Tested
+  -- ^ the statement looks for it
 
-uses: Schema -> List Tree -> List Use
-uses schema statement =
-  -- The names of a WITH could hide a table's
-  if list/any (is-word "WITH") (flat statement) then [] else
-    let
-      scope = Scope
-        { schema, target = target-of schema statement
-        , tables = list/filter-map (table-of schema) (flat statement)
-        , aliases = every (aliases-in schema) statement
-        , subqueries = every after-brackets statement
-        , made-up = every names-given statement
-        }
-    in option/maybe [] (\table -> inserted table statement) scope.target <> every (compared scope) statement
+-- | A slot that says nothing of what's in it.
+anywhere: Slot
+anywhere = Slot { holds = None, nulls = Useless, stored = False, firm = False, written = False, beside = "" }
 
-table-of: Schema -> Token -> Option Table
-table-of schema one = case named one of
-  Some name -> schema/table-named schema name
+-- | A slot for a type into which SQLite turns other values.
+takes: Class -> String -> Slot
+takes class beside = Slot { ..anywhere, holds = Some class, beside }
+
+-- | A slot for something that's true or not, which is an INTEGER in SQLite.
+condition: Slot
+condition = takes Whole "a condition"
+
+-- | What each parameter holds and whether it can be NULL, or why that isn't clear. What the
+-- file says of one can also say what another one holds.
+types-of: Scope -> Option Statement -> List (String, Option Given) -> List (Result String (Class, Bool))
+types-of scope statement given =
+  let all = option/maybe [] (uses (with-types scope (list/filter-map given-type given))) statement
+  in map (\(name, one) -> settled name (list/filter-map (\its -> slot-of name its) all) one) given
+
+given-type: (String, Option Given) -> Option (String, (Class, Bool))
+given-type (name, given) = case given of
+  Some one -> Some (name, (one.holds, one.nullable))
   None -> None
 
-target-of: Schema -> List Tree -> Option Table
-target-of schema statement =
-  let changed word = list/find-map (table-of schema) (after word (leaves statement))
-  in case list/head (leaves statement) of
-    Some first | is-word "INSERT" first || is-word "REPLACE" first -> changed "INTO"
-    Some first | is-word "UPDATE" first -> changed "UPDATE"
-    _ -> None
+slot-of: String -> Use -> Option Slot
+slot-of name one = if one.parameter == name then Some one.slot else None
 
--- | Other names for tables, as in `person p` and `person AS p`.
-aliases-in: Schema -> List Tree -> List (String, Table)
-aliases-in schema level = case level of
-  Leaf one : rest ->
-    let found = case (table-of schema one, alias rest) of
-          (Some table, Some name) -> [(name, table)]
-          _ -> []
-    in found <> aliases-in schema rest
-  Group _ : rest -> aliases-in schema rest
-  [] -> []
+uses: Scope -> Statement -> List Use
+uses scope statement = case statement of
+  Reads select -> in-select scope [] select
+  Changes change -> in-change scope change
+  _ -> []
 
-alias: List Tree -> Option String
-alias level = case level of
-  Leaf word : Leaf name : _ | is-word "AS" word -> named name
-  Leaf name : _ -> named name
-  _ -> None
+-- Queries
 
-after-brackets: List Tree -> List String
-after-brackets level = case level of
-  Group _ : rest -> option/to-list (alias rest) <> after-brackets rest
-  _ : rest -> after-brackets rest
-  [] -> []
-
--- | Names that a statement makes up, as in `a + b AS c` and `(SELECT …) c`. A name that
--- follows anything but a sign or one of these keywords is such a name.
-names-given: List Tree -> List String
-names-given level = case level of
-  Leaf one : rest ->
-    if one.kind == Sign || any-word before-names one then names-given rest else option/to-list (alias rest) <> names-given rest
-  Group _ : rest -> option/to-list (alias rest) <> names-given rest
-  [] -> []
-
-before-names: List String
-before-names =
-  ["SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "HAVING", "BY", "RETURNING"
-  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "CASE", "WHEN", "THEN", "ELSE"]
-
--- Columns
-
--- | What a column holds, and its whole name, if all of the tables that it could belong to
--- agree.
-resolved: Scope -> Option String -> String -> Option (Class, String)
-resolved scope qualifier name =
+-- | The parameters in a query. The slots are those of its columns, as far as they're known.
+in-select: Scope -> List Slot -> Select -> List Use
+in-select scope slots select =
   let
-    could-be = case qualifier of
-      Some "excluded" -> option/to-list scope.target
-      Some known ->
-        if list/elem known scope.subqueries then []
-          else option/to-list (schema/table-named scope.schema known) <> list/filter-map (\(other, table) -> if other == known then Some table else None) scope.aliases
-      None -> if list/elem name scope.made-up then [] else list/filter (has-column name) scope.tables
-    classes = map (class-in name) could-be
-  in case (could-be, classes) of
-    (table : _, Some first : others) | list/all (\one -> one == Some first) others -> Some (first, string/concat-all [table.name, ".", name])
-    _ -> None
+    inside = with-tables scope select.withs
+    is-alone = list/length select.arms == 1
+    limit = \name -> Slot { ..takes Whole name, nulls = Wrong name, firm = True }
+  in list/concat-map (\(_, one) -> in-select inside [] one) select.withs
+    <> list/concat-map (\(_, arm) -> in-arm inside slots is-alone select.order arm) select.arms
+    <> in-each inside [limit "LIMIT", limit "OFFSET"] select.limit
 
-class-in: String -> Table -> Option Class
-class-in name table = case schema/column-named table name of
-  Some column -> column.holds
-  None -> if table.rowid && is-row-number name then Some Whole else None
+in-arm: Scope -> List Slot -> Bool -> List Expr -> Arm -> List Use
+in-arm scope slots is-alone order arm =
+  let inside = clauses-of scope arm
+  in list/concat-map (\row -> in-each scope slots row) arm.values
+    <> in-items inside slots arm.items
+    <> in-from scope inside 0 arm.from
+    <> in-all inside condition arm.filter <> in-all inside anywhere arm.groups <> in-all inside condition arm.having
+    <> list/concat-map (\(_, window) -> in-window inside window) arm.windows
+    <> (if is-alone then in-all inside anywhere order else [])
 
-has-column: String -> Table -> Bool
-has-column name table = option/is-some (schema/column-named table name) || (table.rowid && is-row-number name)
-
-is-row-number: String -> Bool
-is-row-number name = list/elem name ["rowid", "_rowid_", "oid"]
-
--- | A name such as `id`, `p.id` or `main.person.id` at the start of some trees, with what
--- follows it.
-column-first: List Tree -> Option ((Option String, String), List Tree)
-column-first level = case names-first level of
-  ([name], rest) -> Some ((None, name), rest)
-  ([table, name], rest) -> Some ((Some table, name), rest)
-  ([_, table, name], rest) -> Some ((Some table, name), rest)
-  _ -> None
-
--- | The same at the end of some trees that are backwards.
-column-last: List Tree -> Option ((Option String, String), List Tree)
-column-last level = case names-first level of
-  ([name], rest) -> Some ((None, name), rest)
-  ([name, table], rest) -> Some ((Some table, name), rest)
-  ([name, table, _], rest) -> Some ((Some table, name), rest)
-  _ -> None
-
--- | Names with full stops between them.
-names-first: List Tree -> (List String, List Tree)
-names-first level = case level of
-  Leaf one : rest -> case named one of
-    None -> ([], level)
-    Some name -> case rest of
-      Leaf stop : more | is-sign "." stop ->
-        let (others, left) = names-first more
-        in (name : others, left)
-      _ -> ([name], rest)
-  _ -> ([], level)
-
--- Comparing
-
-compared: Scope -> List Tree -> List Use
-compared scope level = along scope [] level
-
--- | Go along some trees. Those before the present one are backwards.
-along: Scope -> List Tree -> List Tree -> List Use
-along scope before level = case level of
+in-items: Scope -> List Slot -> List Item -> List Use
+in-items scope slots items = case items of
   [] -> []
-  Leaf one : rest ->
-    if one.kind == Parameter then option/to-list (met scope one.text before rest) <> along scope (Leaf one : before) rest
-      else along scope (Leaf one : before) rest
-  Group inner : rest -> in-list scope before inner <> along scope (Group inner : before) rest
+  Single one _ : more -> in-expr scope (list/take 1 slots) one <> in-items scope (list/drop 1 slots) more
+  star : more -> in-items scope (option/maybe [] (\count -> list/drop count slots) (item-width scope star)) more
 
--- | What a parameter meets, from what's before and after it.
-met: Scope -> String -> List Tree -> List Tree -> Option Use
-met scope parameter before rest =
-  if not (ends rest) then backwards scope parameter before rest else case before of
-    Leaf one : further ->
-      if any-sign comparisons one then column scope parameter False (column-last further)
-        else if is-word "IS" one then column scope parameter True (column-last further)
-        else if is-word "NOT" one && starts-with "IS" further then column scope parameter True (column-last (list/drop 1 further))
-        else if is-word "LIMIT" one || is-word "OFFSET" one then Some (Use { parameter, holds = Whole, nullable = False, stored = False, takes-null = False, beside = scan/string-upcase-ascii one.text })
-        else if any-word ["LIKE", "GLOB", "MATCH", "REGEXP"] one then Some (Use { parameter, holds = Words, nullable = False, stored = False, takes-null = True, beside = scan/string-upcase-ascii one.text })
-        else if is-word "BETWEEN" one then between scope parameter further
-        else if is-word "AND" one then case further of
-          Leaf _ : Leaf two : first | is-word "BETWEEN" two -> between scope parameter first
-          _ -> None
-        else backwards scope parameter before rest
-    _ -> backwards scope parameter before rest
+in-window: Scope -> Window -> List Use
+in-window scope window = in-all scope anywhere window.partition <> in-all scope anywhere window.order <> in-all scope anywhere window.bounds
 
--- | `column BETWEEN`, with or without a NOT, backwards.
-between: Scope -> String -> List Tree -> Option Use
-between scope parameter before =
-  column scope parameter False (column-last (if starts-with "NOT" before then list/drop 1 before else before))
+-- | The parameters in a FROM. A query there can't use what's beside it, and a condition can.
+in-from: Scope -> Scope -> Nat -> List (Join, Source) -> List Use
+in-from around scope at from = case from of
+  [] -> []
+  (join, source) : more -> in-source around scope at source <> in-all scope condition join.on <> in-from around scope (at + width source) more
 
--- | A parameter with a column after it, as in `:id = person.id`.
-backwards: Scope -> String -> List Tree -> List Tree -> Option Use
-backwards scope parameter before rest = case rest of
-  Leaf one : further | begins before && any-sign comparisons one -> case column-first further of
-    Some (found, after-it) | ends after-it -> column scope parameter False (Some (found, before))
-    _ -> None
-  _ -> None
+in-source: Scope -> Scope -> Nat -> Source -> List Use
+in-source around scope at source = case source of
+  Rows select _ -> in-select around [] select
+  Group inside _ -> in-from around (in-brackets scope at inside) at inside
+  Function name arguments _ ->
+    let
+      called = option/from "" (list/last name)
+      -- The argument of a table is what a search looks for
+      is-table = option/is-some (list/lookup called scope.tables)
+    in in-each scope (if is-table then [takes Words called] else usual called arguments) arguments
+  _ -> []
 
--- | A column with what's before it. It has to be all of what the parameter is compared with.
-column: Scope -> String -> Bool -> Option ((Option String, String), List Tree) -> Option Use
-column scope parameter nullable found = case found of
-  Some ((qualifier, name), before) ->
-    if not (begins before) then None
-      else if option/is-none qualifier && in-set before then and-then (stored-in parameter) (and-then (\table -> named-in table name) scope.target)
-      else case resolved scope qualifier name of
-        Some (holds, beside) -> Some (Use { parameter, holds, nullable, stored = False, takes-null = True, beside })
-        None -> None
-  None -> None
+-- Expressions
+
+in-all: Scope -> Slot -> List Expr -> List Use
+in-all scope slot all = list/concat-map (\one -> in-expr scope [slot] one) all
+
+in-each: Scope -> List Slot -> List Expr -> List Use
+in-each scope slots all = case all of
+  [] -> []
+  one : more -> in-expr scope (list/take 1 slots) one <> in-each scope (list/drop 1 slots) more
+
+-- | The parameters in an expression. It has several slots if it's a row.
+in-expr: Scope -> List Slot -> Expr -> List Use
+in-expr scope slots expr =
+  let slot = option/from anywhere (list/head slots)
+  in case expr of
+    Placeholder parameter -> [Use { parameter, slot }]
+    Unary sign one -> in-expr scope [signed sign slot] one
+    Binary sign one other ->
+      let (left, right) = operands scope slot sign one other
+      in in-expr scope left one <> in-expr scope right other
+    Is _ one other -> in-expr scope (matching scope Tested other) one <> in-expr scope (matching scope Tested one) other
+    Like _ how one pattern escape ->
+      let text = Slot { ..takes Words (scan/string-upcase-ascii how), firm = True }
+      in in-expr scope [text] one <> in-expr scope [text] pattern <> in-all scope text escape
+    Between _ one low high ->
+      let its = matching scope Useless one
+      in in-expr scope [shared scope anywhere [low, high]] one <> in-expr scope its low <> in-expr scope its high
+    In _ one all ->
+      in-expr scope [shared scope anywhere all] one <> in-all scope (option/from anywhere (list/head (matching scope Useless one))) all
+    InRows _ one select ->
+      in-expr scope (map (\value -> holding scope Useless "a subquery" value) (values-in scope select)) one <> in-select scope (matching scope Useless one) select
+    Exists select -> in-select scope [] select
+    Scalar select -> in-select scope slots select
+    Choice operand branches otherwise ->
+      let
+        its = shared scope slot (map (\(_, one) -> one) branches <> otherwise)
+        tested = case operand of
+          one : _ -> matching scope Useless one
+          [] -> [condition]
+      in in-all scope (shared scope anywhere (map (\(one, _) -> one) branches)) operand <> in-branches scope tested its branches <> in-all scope its otherwise
+    Cast one name -> in-expr scope [Slot { ..anywhere, holds = affinity name, nulls = slot.nulls, beside = "CAST" }] one
+    Collate one _ -> in-expr scope [if option/is-some slot.holds then slot else takes Words "COLLATE"] one
+    Calls call ->
+      in-each scope (argument-slots scope slot call) call.arguments <> in-all scope condition call.filter <> in-all scope anywhere call.order
+        <> list/concat-map (\window -> in-window scope window) call.over
+    Vector all -> in-each scope slots all
+    _ -> []
+
+in-branches: Scope -> List Slot -> Slot -> List (Expr, Expr) -> List Use
+in-branches scope tested slot branches = case branches of
+  [] -> []
+  (one, result) : more -> in-expr scope tested one <> in-expr scope [slot] result <> in-branches scope tested slot more
+
+-- | What each column of an expression takes to be compared with.
+matching: Scope -> Nulls -> Expr -> List Slot
+matching scope nulls expr = case expr of
+  Vector all -> map (\one -> like scope nulls one) all
+  Scalar select -> map (\value -> holding scope nulls "a subquery" value) (values-in scope select)
+  _ -> [like scope nulls expr]
+
+-- | A slot for the same as an expression.
+like: Scope -> Nulls -> Expr -> Slot
+like scope nulls expr = Slot { ..holding scope nulls (called expr) (value-of scope expr), written = is-written expr }
+
+-- | A slot for the same as some value. What a column of a table that isn't STRICT has could
+-- be anything, and its declaration says what it's for.
+holding: Scope -> Nulls -> String -> Possible -> Slot
+holding scope nulls name value =
+  let
+    known = meant value
+    column = and-then (column-at scope.schema) value.origin
+  in Slot
+    { ..anywhere, holds = option/or-else known (and-then (\(table, one) -> schema/meant-for table one) column), nulls, firm = option/is-some known
+    , beside = case (column, value.origin) of
+        (Some found, _) -> full-name found
+        (_, Some (table, one)) -> string/concat-all [table, ".", one]
+        _ -> name }
+
+column-at: Schema -> (String, String) -> Option (Table, Column)
+column-at known (table, column) = and-then (\found -> named-in found column) (schema/table-named known table)
 
 named-in: Table -> String -> Option (Table, Column)
-named-in table name = map (\found -> (table, found)) (schema/column-named table name)
+named-in table name = option/map (\column -> (table, column)) (schema/column-named table name)
 
-stored-in: String -> (Table, Column) -> Option Use
-stored-in parameter (table, found) = case found.holds of
-  Some holds -> Some (Use
-    { parameter, holds, nullable = found.nullable, stored = True
-    -- SQLite puts another value there: the next number, or for an OR REPLACE the default
-    , takes-null = found.nullable || found.numbers-rows || option/is-some found.default
-    , beside = string/concat-all [table.name, ".", found.name] })
-  None -> None
+full-name: (Table, Column) -> String
+full-name (table, column) = string/concat-all [table.name, ".", column.name]
 
--- | Whether `column =` stores a value there: at the start of a SET, or after a comma in one.
-in-set: List Tree -> Bool
-in-set before = case before of
-  Leaf one : rest -> is-word "SET" one || (is-sign "," one && nearest ["SET", "RETURNING", "BY"] rest == Some "SET")
+-- | The slot of something that others can be in as well, such as a branch of a CASE. What all
+-- of them are for says what it takes, and otherwise the others do if they agree.
+shared: Scope -> Slot -> List Expr -> Slot
+shared scope slot all = if option/is-some slot.holds then slot else
+  case list/concat-map (\one -> if is-open one then [] else matching scope slot.nulls one) all of
+    first : more | list/all (\one -> one.holds == first.holds) more -> first
+    _ -> slot
+
+is-open: Expr -> Bool
+is-open expr = case expr of
+  Placeholder _ -> True
+  Null -> True
   _ -> False
 
--- | The first of some keywords that isn't in brackets.
-nearest: List String -> List Tree -> Option String
-nearest words level = list/find-map (\one -> list/find (\word -> is-word word one) words) (leaves level)
+signed: String -> Slot -> Slot
+signed sign slot = case sign of
+  "not" -> condition
+  "~" -> takes Whole "~"
+  "-" -> if slot.holds == Some Whole || slot.holds == Some Fraction then slot else anywhere
+  _ -> slot
 
--- | `column IN (:a, :b)`
-in-list: Scope -> List Tree -> List Tree -> List Use
-in-list scope before inner = case before of
-  Leaf one : further | is-word "IN" one ->
-    let
-      found = column-last (if starts-with "NOT" further then list/drop 1 further else further)
-      single each = case each of
-        [Leaf token] | token.kind == Parameter -> column scope token.text False found
-        _ -> None
-    in list/filter-map single (between-commas inner)
-  _ -> []
+-- | The operators whose results are true or not.
+joining: List String
+joining = ["and", "or"]
 
-comparisons: List String
-comparisons = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
+comparing: List String
+comparing = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
 
-any-sign: List String -> Token -> Bool
-any-sign texts one = list/any (\text -> is-sign text one) texts
+-- | The slots on the two sides of an operator.
+operands: Scope -> Slot -> String -> Expr -> Expr -> (List Slot, List Slot)
+operands scope slot sign one other =
+  let is-one-of = \all -> list/elem sign all
+  in if is-one-of joining then ([condition], [condition])
+    else if is-one-of comparing then (matching scope Useless other, matching scope Useless one)
+    else if sign == "||" then ([takes Words "||"], [takes Words "||"])
+    else if is-one-of ["->", "->>"] then ([takes Words sign], [])
+    else if is-one-of ["+", "-", "*", "/"] then ([calculated scope slot sign other], [calculated scope slot sign one])
+    else ([takes Whole sign], [takes Whole sign])
 
-starts-with: String -> List Tree -> Bool
-starts-with word level = case level of
-  Leaf one : _ -> is-word word one
+-- | The slot of a number beside another one. If the result has to be an INTEGER, so do both,
+-- and for a REAL one that's a REAL will do. An INTEGER can also be multiplied by a REAL, so if
+-- the result can be anything, that isn't clear.
+calculated: Scope -> Slot -> String -> Expr -> Slot
+calculated scope slot sign other =
+  let
+    its = like scope Useless other
+    nulls = case slot.nulls of
+      Wrong what -> Wrong what
+      _ -> Useless
+    number class one = Slot { ..takes class one.beside, nulls }
+    unclear = Slot { ..anywhere, nulls }
+  in case (slot.holds, its.holds) of
+    (Some Fraction, _) -> number Fraction slot
+    (Some Whole, Some Fraction) | not slot.written -> unclear
+    (Some Whole, _) | not slot.written -> number Whole slot
+    (_, Some Fraction) -> number Fraction its
+    (_, Some Whole) | not (its.written || sign == "*" || sign == "/") -> number Whole its
+    _ -> unclear
+
+is-written: Expr -> Bool
+is-written expr = case expr of
+  Literal _ _ -> True
+  Unary _ (Literal _ _) -> True
   _ -> False
 
--- | Whether nothing before a comparison belongs to its first part. The trees are backwards.
--- `a BETWEEN 1 AND b = 2` and `a IS NOT b = 2` compare what comes before the `=`.
-begins: List Tree -> Bool
-begins before = case before of
-  Leaf one : rest | is-word "AND" one -> nearest ["AND", "BETWEEN"] rest /= Some "BETWEEN"
-  Leaf one : rest | is-word "NOT" one -> not (starts-with "IS" rest)
-  _ -> is-edge ["WHERE", "OR", "ON", "HAVING", "CASE", "WHEN", "THEN", "ELSE", "SET", "SELECT", "DISTINCT", "BY", "RETURNING"] before
+argument-slots: Scope -> Slot -> Call -> List Slot
+argument-slots scope slot call =
+  let
+    is names = list/elem call.function (scan/string-words names)
+    first = list/take 1 call.arguments
+    others = list/drop 1 call.arguments
+    number = takes Whole (call.function <> "(…)")
+  in if is "coalesce ifnull" then
+      let its = shared scope slot call.arguments in map (\_ -> Slot { ..its, nulls = Tested }) others <> [its]
+    else if is "max min" then map (\_ -> shared scope slot call.arguments) call.arguments
+    else if is "nullif" then [shared scope slot others, shared scope anywhere first]
+    else if is "instr" then [shared scope anywhere others, shared scope anywhere first]
+    else if is "likely unlikely likelihood first_value last_value" then [slot]
+    else if is "nth_value" then [slot, number]
+    else if is "lag lead" then [slot, number, shared scope slot first]
+    else if is "abs" then [signed "-" slot]
+    else usual call.function call.arguments
 
--- | Whether nothing after a comparison belongs to its second part.
-ends: List Tree -> Bool
-ends rest = is-edge
-  ["AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
-  , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE"] rest
+-- | What a function usually takes. A time can be a text or a number, unless one of the texts
+-- after it says which.
+usual: String -> List Expr -> List Slot
+usual name arguments =
+  let
+    beside = name <> "(…)"
+    has word = list/any (is-text word) arguments
+    time = if has "unixepoch" then [takes Whole beside] else if has "julianday" then [takes Fraction beside] else [anywhere]
+    others = map (\(at, _) -> option/maybe anywhere (\class -> takes class beside) (taken name at)) (list/indexed arguments)
+  in if list/elem name ["date", "time", "datetime", "julianday", "unixepoch"] then time <> list/drop 1 others
+    else if name == "strftime" then list/take 1 others <> time <> list/drop 2 others
+    else others
 
--- | Whether some trees are none, or start with a comma or one of these keywords.
-is-edge: List String -> List Tree -> Bool
-is-edge words level = case level of
-  [] -> True
-  Leaf one : _ -> is-sign "," one || any-word words one
+is-text: String -> Expr -> Bool
+is-text word expr = case expr of
+  Literal kind written -> kind == Text && scan/string-downcase-ascii written == word
   _ -> False
 
--- Storing
+-- | What a message calls an expression.
+called: Expr -> String
+called expr = case expr of
+  Named path -> string/join path "."
+  Literal kind written -> case kind of
+    Text -> "a text"
+    Blob -> "a blob"
+    _ -> written
+  Placeholder parameter -> parameter
+  Calls call -> call.function <> "(…)"
+  Cast _ _ -> "a CAST"
+  Choice _ _ _ -> "a CASE"
+  Scalar _ -> "a subquery"
+  Collate one _ -> called one
+  Now -> "the time"
+  Unary sign _ -> if sign == "not" then "a condition" else "a calculation"
+  Binary sign _ _ -> if list/elem sign (joining <> comparing) then "a condition" else "a calculation"
+  _ -> "a condition"
 
--- | The parameters that an INSERT stores in columns.
-inserted: Table -> List Tree -> List Use
-inserted table statement = case statement of
-  Leaf one : rest | is-word "VALUES" one -> list/concat-map (stored-row (list/filter-map (settable table) table.columns)) (rows rest)
-  Group names : Leaf one : rest | is-word "VALUES" one ->
-    list/concat-map (stored-row (map (\each -> case each of
-      [Leaf token] -> and-then (\name -> named-in table name) (named token)
-      _ -> None) (between-commas names))) (rows rest)
-  Leaf one : _ | is-word "SELECT" one -> []
-  _ : rest -> inserted table rest
+-- Changes
+
+in-change: Scope -> Change -> List Use
+in-change scope change =
+  let inside = with-tables scope change.withs
+  in list/concat-map (\(_, one) -> in-select inside [] one) change.withs
+    <> in-what inside (changed inside change) change.table change.what
+    <> in-items (returning inside change True) [] change.returning
+
+in-what: Scope -> Scope -> List String -> What -> List Use
+in-what around scope table what = case what of
+  Insert names rows upserts ->
+    list/concat-map (\one -> in-select around (stored-slots scope.schema table names) one) rows <> list/concat-map (\one -> in-upsert scope table one) upserts
+  Update settings from filter -> in-settings scope table settings <> in-from around scope 1 from <> in-all scope condition filter
+  Delete filter -> in-all scope condition filter
+
+in-upsert: Scope -> List String -> Upsert -> List Use
+in-upsert scope table one = in-all scope condition one.target-filter <> in-settings scope table one.settings <> in-all scope condition one.filter
+
+in-settings: Scope -> List String -> List (List String, Expr) -> List Use
+in-settings scope table settings = case settings of
   [] -> []
+  (names, one) : more -> in-expr scope (stored-slots scope.schema table names) one <> in-settings scope table more
 
-settable: Table -> Column -> Option (Option (Table, Column))
-settable table found = if found.generated then None else Some (Some (table, found))
+-- | The slots of some columns of a table, or of all that can be set if there are no names.
+stored-slots: Schema -> List String -> List String -> List Slot
+stored-slots known table names = case and-then (\name -> schema/table-named known name) (list/last table) of
+  None -> []
+  Some found ->
+    if list/is-empty names then list/filter-map (\one -> if one.generated || one.hidden then None else Some (stored-in found one)) found.columns
+      else map (stored-by-name found) names
 
-rows: List Tree -> List (List Tree)
-rows level = case level of
-  Group row : rest -> row : rows rest
-  Leaf one : rest | is-sign "," one -> rows rest
-  _ -> []
+stored-by-name: Table -> String -> Slot
+stored-by-name table name = case schema/column-named table name of
+  Some column -> stored-in table column
+  None -> if table.rowid && list/elem name ["rowid", "_rowid_", "oid"] then Slot { ..takes Whole (string/concat-all [table.name, ".", name]), stored = True, firm = True } else anywhere
 
-stored-row: List (Option (Table, Column)) -> List Tree -> List Use
-stored-row columns row = list/filter-map (\(place, value) -> case value of
-  [Leaf token] | token.kind == Parameter -> and-then (stored-in token.text) place
-  _ -> None) (list/zip columns (between-commas row))
+stored-in: Table -> Column -> Slot
+stored-in table column = Slot
+  { ..anywhere, holds = schema/meant-for table column, stored = True, firm = option/is-some column.holds, beside = full-name (table, column)
+  -- For a NULL, SQLite can put another value there: the next number, or for an OR REPLACE the
+  -- default
+  , nulls = if column.nullable then Stored else if column.numbers-rows || option/is-some column.default then Useless else Wrong (full-name (table, column)) }
 
 -- Deciding
 
--- | What a parameter holds and whether it can be NULL, from the places where it's used and
+-- | What a parameter holds and whether it can be NULL, from the slots where it's used and
 -- what the file says of it.
-settled: String -> List Use -> Option Given -> Result String (Class, Bool)
-settled name places given = case (given, places) of
-  (Some said, _) -> case list/find-map (against name said) places of
-    Some why -> Err why
-    None -> Ok (said.holds, said.nullable)
-  (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER\""])
-  (None, first : rest) -> case list/find (\one -> one.holds /= first.holds) rest of
-    Some other -> Err (string/concat-all [name, " is used with ", first.beside, ", which holds ", class-name first.holds, ", and with ", other.beside, ", which holds ", class-name other.holds])
-    None -> Ok (first.holds, list/all (\one -> one.nullable) places)
+settled: String -> List Slot -> Option Given -> Result String (Class, Bool)
+settled name slots given =
+  let
+    clear = preferred (\one -> one.holds /= Some Anything) (list/filter (\one -> option/is-some one.holds) slots)
+    -- Whether it can be NULL, if the file doesn't say
+    nullable = list/all allows-null slots && (list/any is-tested slots || is-stored-only (if list/is-empty clear then slots else clear))
+  in case (given, preferred (\one -> one.firm) clear) of
+    (Some said, _) -> case list/find-map (against name said) slots of
+      Some why -> Err why
+      None -> Ok (said.holds, said.nullable)
+    (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
+    (None, first : rest) -> case list/find (\one -> one.holds /= first.holds) rest of
+      Some other -> Err (string/concat-all [name, " is used with ", what-it-takes first, ", and with ", what-it-takes other])
+      None -> Ok (option/from Anything first.holds, nullable)
 
--- | Why what the file says of a parameter doesn't fit a place where it's used.
-against: String -> Given -> Use -> Option String
-against name said place =
-  if not (suits said.holds place) then Some (string/concat-all [name, " can't be ", class-name said.holds, ": ", place.beside, " holds ", class-name place.holds])
-    else if said.nullable && not place.takes-null then Some (string/concat-all [name, " can't be NULL: ", place.beside, " never is"])
-    else None
+-- | Those that something is true of, or all if there are none.
+preferred: (Slot -> Bool) -> List Slot -> List Slot
+preferred is-better slots = case list/filter is-better slots of
+  [] -> slots
+  better -> better
 
-suits: Class -> Use -> Bool
-suits said place =
-  said == place.holds || said == Anything || place.holds == Anything || (said == RawWords && place.holds == Words)
-    || (said == Whole && place.holds == Fraction) || (said == Fraction && place.holds == Whole && not place.stored)
+allows-null: Slot -> Bool
+allows-null slot = case slot.nulls of
+  Wrong _ -> False
+  _ -> True
+
+is-tested: Slot -> Bool
+is-tested slot = case slot.nulls of
+  Tested -> True
+  _ -> False
+
+is-stored-only: List Slot -> Bool
+is-stored-only slots = not (list/is-empty slots) && list/all (\slot -> is-stored slot) slots
+
+is-stored: Slot -> Bool
+is-stored slot = case slot.nulls of
+  Stored -> True
+  _ -> False
+
+what-it-takes: Slot -> String
+what-it-takes slot = string/concat-all [slot.beside, ", which takes ", option/maybe "anything" class-name slot.holds]
+
+-- | Why what the file says of a parameter doesn't fit a slot where it's used.
+against: String -> Given -> Slot -> Option String
+against name said slot = case (slot.holds, slot.nulls) of
+  (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", class-name said.holds, ": ", slot.beside, " takes ", class-name holds])
+  (_, Wrong what) | said.nullable -> Some (string/concat-all [name, " can't be NULL: ", what, " doesn't take it"])
+  _ -> None
+
+suits: Class -> Bool -> Class -> Bool
+suits said is-stored holds =
+  said == holds || said == Anything || holds == Anything || (said == RawWords && holds == Words)
+    || (said == Whole && holds == Fraction) || (said == Fraction && holds == Whole && not is-stored)
+
+-- | What's known in a statement whose parameters have types. A program can give a `Value`,
+-- which is what ANY stands for, that is NULL.
+with-types: Scope -> List (String, (Class, Bool)) -> Scope
+with-types scope types = Scope { ..scope, parameters = map (\(name, (holds, nullable)) -> (name, Possible { ..of-class holds, null = nullable || holds == Anything })) types }
 
 -- | A parameter's name without its sign.
 bare: String -> String

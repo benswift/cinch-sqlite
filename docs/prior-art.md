@@ -30,9 +30,10 @@ asks the real database about each statement at compile time.
   [types that it can't find](https://github.com/transact-rs/sqlx/issues/3286).
 - **Different:** SQLx knows only
   [how many parameters](https://github.com/transact-rs/sqlx/blob/b509740f5f65c31547f9565ffbb69809926abdda/sqlx-sqlite/src/connection/describe.rs#L27-L98)
-  a SQLite statement has. Here a parameter has the type of the column that it's
-  compared with or stored in, or the one that a comment gives it. SQLx's files
-  leave out the schema, and a snapshot here has all of it.
+  a SQLite statement has. Here a parameter has the type of
+  [what it's for](decisions/types-of-parameters.md), or the one that a comment
+  gives it. SQLx's files leave out the schema, and a snapshot here has all of
+  it.
 
 ## SQLDelight
 
@@ -46,12 +47,12 @@ has its own SQL parser and makes Kotlin from named queries in files.
 - **Different:** it verifies the migrations from database files of old versions,
   which somebody has to save. Here they start from nothing, so every version
   between is tried.
-- **Left out:** its own grammar of SQL, which has to follow SQLite's for ever. The
-  tool here [takes SQLite's](decisions/sqlites-grammar.md).
+- **Left out:** its own grammar of SQL, which has to follow SQLite's for ever.
+  The tool here [takes SQLite's](decisions/sqlites-grammar.md).
 - **A warning:** the type of a `CASE` is
   [that of its first branch](https://github.com/sqldelight/sqldelight/blob/20a8d09f703e9bf9764e8be1b87ddebf34d948e4/sqldelight-compiler/src/main/kotlin/app/cash/sqldelight/core/lang/util/ExprUtil.kt#L205).
-  Here an expression whose type SQLite doesn't give is an error that says what
-  to write.
+  Here a `CASE` has a type if all of its branches have the same one. Otherwise
+  that's an error that says what to write.
 
 ## Migration libraries for Rust
 
@@ -83,5 +84,6 @@ SQLite's own functions answer more than I expected, and less than they seem to:
 - `sqlite3_column_origin_name` and its relatives name the table and column
   behind a result, through views, subqueries and `RETURNING`.
 - For the nullable side of an outer join they name the same column, whose
-  `NOT NULL` doesn't hold there. So the origin of a column gives its type, and
-  only in simple statements its nullability.
+  `NOT NULL` doesn't hold there. So the tool
+  [works out](decisions/types-of-columns.md) what can be NULL by itself, and
+  uses these only to check that it has found the right columns.

@@ -1,211 +1,328 @@
--- What the checker can tell about parameters.
+-- What the parameters of a statement hold, going by what's around them.
 
 import algebra/semigroup
-import data/string as string
-import effect/test (Case, Check, assert-eq)
 
-import checker/parameters (Use, settled, uses)
-import checker/schema (Schema)
+import data/option as option
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+
+import checker/infer (outermost)
+import checker/parameters (Slot, Use, Useless, Wrong, types-of, uses)
+import checker/parse (Grammar, grammar)
 import checker/schema as schema
+import checker/scope (Scope)
 import checker/source (Given)
-import checker/tokens (tokens, trees)
+import checker/syntax (read)
+import checker/tokens (tokens)
 import checker/values (Anything, Fraction, RawWords, Whole, Words, class-name)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import support/check (in-memory, run-cases)
+import support/check (run-cases)
 
 main: [IO] Int
 main = do
-  compared <- in-memory "compared" compared
-  names <- in-memory "names" names
-  around <- in-memory "keywords around them" around
-  stored <- in-memory "stored" stored
-  others <- in-memory "elsewhere" others
-  decided <- in-memory "deciding" decided
-  run-cases [compared, names, around, stored, others, decided]
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> run-cases [failure failed]
+    Ok db -> do
+      outcome <- with-schema (borrow db)
+      sqlite/close db
+      run-cases (case outcome of
+        Err failed -> [failure failed]
+        Ok known -> cases known)
 
-with-schema: Ref (Conn ReadWrite) -> [IO] Result Error Schema
+cases: Known -> List Case
+cases known = map (\(sql, expected) -> used known sql expected) (compared <> compared-values <> names <> loose <> tested <> operators <> branches <> functions <> elsewhere <> inserted <> updated) <> map (\one -> decided known one) decisions
+
+failure: Error -> Case
+failure failed = Case "a schema" (\_ -> [assert (sqlite/explain failed) False])
+
+-- | A schema, and what reads statements for it.
+data Known = { syntax: Grammar, scope: Scope }
+
+with-schema: Ref (Conn ReadWrite) -> [IO] Result Error Known
 with-schema db = do
-  _ <-? sqlite/exec-script db "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, height REAL, photo BLOB, extra ANY, initial TEXT AS (substr(name, 1, 1))) STRICT; CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INT NOT NULL REFERENCES person, name TEXT, age TEXT) STRICT; CREATE TABLE word (word TEXT NOT NULL) STRICT; CREATE TABLE sized (name TEXT NOT NULL, size INT AS (length(name)), weight REAL NOT NULL DEFAULT 1) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT); CREATE VIEW grown AS SELECT * FROM person WHERE age > 17; CREATE VIRTUAL TABLE words USING fts5 (name)"
-  schema/read db
+  _ <-? sqlite/exec-script db (string/join tables "; ")
+  all <-? schema/read db
+  let syntax = grammar ()
+  Ok (Known { syntax, scope = outermost syntax all })
 
-check: Schema -> String -> List String -> Check
-check known sql expected = assert-eq sql expected (map shown (uses known (trees (tokens sql))))
+tables: List String
+tables =
+  ["CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, height REAL, photo BLOB, extra ANY, initial TEXT AS (substr(name, 1, 1))) STRICT"
+  , "CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INT NOT NULL REFERENCES person, name TEXT, age TEXT, weight REAL) STRICT"
+  , "CREATE TABLE word (word TEXT NOT NULL) STRICT"
+  , "CREATE TABLE sized (name TEXT NOT NULL, size INT AS (length(name)), weight REAL NOT NULL DEFAULT 1) STRICT"
+  , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name VARCHAR(80), size BIGINT NOT NULL, born DATE, other)"
+  , "CREATE VIEW grown AS SELECT * FROM person WHERE age > 17"
+  , "CREATE VIRTUAL TABLE words USING fts5 (name)"
+  , "CREATE TRIGGER grow INSTEAD OF INSERT ON grown BEGIN SELECT 1; END"]
 
+used-in: Known -> String -> List Use
+used-in known sql = option/maybe [] (\one -> uses known.scope one) (read known.syntax (tokens sql))
+
+used: Known -> String -> String -> Case
+used known sql expected = Case sql (\_ -> [assert-eq "uses" expected (string/join (map shown (used-in known sql)) ", ")])
+
+-- | A parameter, what it holds there and what says so. A question mark is for a NULL that's
+-- stored or looked for, and an exclamation mark for one that's an error.
 shown: Use -> String
-shown one = string/concat-all [one.parameter, " ", class-name one.holds, if one.nullable then "?" else "", if one.stored then " stored" else "", " ", one.beside]
+shown one = string/concat-all [one.parameter, " ", case one.slot.holds of
+  Some holds -> string/concat-all [class-name holds, mark one.slot, if one.slot.stored then " stored in " else " ", one.slot.beside]
+  None -> string/concat "-" (mark one.slot)]
 
-compared: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-compared db = do
-  known <-? with-schema db
-  Ok (map (\(sql, expected) -> check known sql expected)
-    [("SELECT 1 FROM person WHERE id = :id", [":id INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE :id=id", [":id INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE age >= :low AND :high > age", [":low INTEGER person.age", ":high INTEGER person.age"])
-    , ("SELECT 1 FROM person WHERE height BETWEEN :low AND :high AND name <> :name", [":low REAL person.height", ":high REAL person.height", ":name TEXT person.name"])
-    , ("SELECT 1 FROM person WHERE height NOT BETWEEN :low AND :high", [":low REAL person.height", ":high REAL person.height"])
-    , ("SELECT 1 FROM person WHERE age IS :age OR age IS NOT :other", [":age INTEGER? person.age", ":other INTEGER? person.age"])
-    , ("SELECT 1 FROM person WHERE age IN (:a, 3, :b) AND name NOT IN (:c)", [":a INTEGER person.age", ":b INTEGER person.age", ":c TEXT person.name"])
-    , ("SELECT 1 FROM person WHERE name LIKE :like LIMIT :most OFFSET :from", [":like TEXT LIKE", ":most INTEGER LIMIT", ":from INTEGER OFFSET"])
-    , ("SELECT 1 FROM words WHERE words MATCH :words", [":words TEXT MATCH"])
-    , ("SELECT 1 FROM person WHERE (id = :id)", [":id INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE id = (:id)", [])
-    , ("SELECT 1 FROM person WHERE id + 1 = :next", [])
-    , ("SELECT 1 FROM person WHERE id = :before + 1", [])
-    , ("SELECT 1 FROM person WHERE -age = :age", [])
-    , ("SELECT 1 FROM person WHERE lower(name) = :name", [])
-    , ("SELECT 1 FROM person WHERE :name = name (1)", [])
-    , ("SELECT 1 FROM person WHERE name = :a || :b", [])
-    , ("SELECT 1 FROM person WHERE name = :name COLLATE NOCASE", [":name TEXT person.name"])
-    , ("SELECT 1 FROM person WHERE extra = :extra", [":extra ANY person.extra"])
-    , ("SELECT 1 FROM person WHERE age IS -:age", [])
-    , ("SELECT 1 FROM person WHERE name GLOB :glob OR name REGEXP :regexp OR name NOT LIKE :like ESCAPE '!'", [":glob TEXT GLOB", ":regexp TEXT REGEXP", ":like TEXT LIKE"])
-    -- These compare what's before the `=`, which isn't only a column
-    , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND name = :name", [])
-    , ("SELECT 1 FROM person WHERE id NOT BETWEEN 1 AND name = :name", [])
-    , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND 2 AND name = :name", [":name TEXT person.name"])
-    , ("SELECT 1 FROM person WHERE age IS NOT name = :name", [])
-    , ("SELECT 1 FROM person WHERE age = name = :name", [])
-    ])
+mark: Slot -> String
+mark slot = case slot.nulls of
+  Wrong _ -> "!"
+  Useless -> ""
+  _ -> "?"
 
-names: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-names db = do
-  known <-? with-schema db
-  Ok (map (\(sql, expected) -> check known sql expected)
-    [("SELECT 1 FROM person p JOIN pet AS q ON q.owner = p.id WHERE p.age = :age AND q.age = :other", [":age INTEGER person.age", ":other TEXT pet.age"])
-    , ("SELECT 1 FROM person, pet WHERE owner = :owner AND name = :name", [":owner INTEGER pet.owner", ":name TEXT person.name"])
-    , ("SELECT 1 FROM person, pet WHERE age = :age", [])
-    , ("SELECT 1 FROM person WHERE person.id = :a AND main.person.id = :b AND \"person\".\"ID\" = :c", [":a INTEGER person.id", ":b INTEGER person.id", ":c INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE rowid = :id AND person.oid = :other", [":id INTEGER person.rowid", ":other INTEGER person.oid"])
-    , ("SELECT 1 FROM loose WHERE id = :id AND name = :name", [":id INTEGER loose.id"])
-    , ("SELECT 1 FROM grown WHERE age = :age", [])
-    , ("SELECT 1 FROM words WHERE rowid = :id AND name = :name", [":id INTEGER words.rowid"])
-    , ("SELECT 1 FROM person, words WHERE name = :name", [])
-    , ("SELECT 1 FROM person, (SELECT 'x' AS age) WHERE age = :age", [])
-    , ("SELECT 1 FROM person, (SELECT 'x' age) WHERE age = :age", [])
-    , ("SELECT 1 FROM (SELECT name AS age FROM person) person WHERE person.age = :age", [])
-    , ("SELECT 1 FROM (SELECT name AS age FROM person) AS p WHERE p.age = :age", [])
-    , ("WITH person AS (SELECT 'x' AS id) SELECT 1 FROM person WHERE id = :id", [])
-    , ("WITH person (name) AS (SELECT 1) SELECT 1 FROM person WHERE name = :name", [])
-    , ("SELECT 1 FROM pet person WHERE person.owner = :owner", [])
-    , ("SELECT name FROM person WHERE id = :id ORDER BY name", [":id INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE id IN (SELECT owner FROM pet WHERE pet.name = :name)", [":name TEXT pet.name"])
-    ])
+-- Compared with a column
 
--- | Each keyword that can stand before or after a column or a comparison. The table `word`
--- has the name of its column, which a statement could also give to something else.
-around: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-around db = do
-  known <-? with-schema db
-  Ok (map (\sql -> check known sql [":x TEXT word.word"])
-    ["SELECT word = :x FROM word"
-    , "SELECT 1, word = :x, 2 FROM word"
-    , "SELECT DISTINCT word = :x AS same FROM word"
-    , "SELECT DISTINCT word, CASE word WHEN word THEN word ELSE word END FROM word WHERE word = :x"
-    , "SELECT ALL word FROM person JOIN word ON word = :x"
-    , "SELECT CASE word = :x WHEN 1 THEN 2 END FROM word"
-    , "SELECT CASE WHEN word = :x THEN 1 END FROM word"
-    , "SELECT CASE WHEN 1 THEN word = :x ELSE 2 END FROM word"
-    , "SELECT CASE 1 WHEN 2 THEN word = :x WHEN 3 THEN 4 ELSE word END FROM word"
-    , "SELECT CASE WHEN 1 THEN 2 ELSE word = :x END FROM word"
-    , "SELECT 1 FROM word WHERE NOT word AND word OR word IN word AND word IS word AND word BETWEEN word AND word AND word = :x"
-    , "SELECT 1 FROM word WHERE 'a' LIKE word OR 'a' GLOB word OR 'a' MATCH word OR 'a' REGEXP word OR word = :x"
-    , "SELECT 1 FROM word WHERE NOT word = :x OR 1"
-    , "SELECT 1 FROM word WHERE (NOT word = :x)"
-    , "SELECT 1 FROM word WHERE 1 AND word = :x AND 1"
-    , "SELECT 1 FROM word WHERE word = :x GROUP BY word"
-    , "SELECT 1 FROM word GROUP BY word = :x HAVING word"
-    , "SELECT 1 FROM word GROUP BY word HAVING word = :x"
-    , "SELECT 1 FROM word WHERE word = :x WINDOW w AS (ORDER BY 1)"
-    , "SELECT 1 FROM word WHERE word = :x ORDER BY 1"
-    , "SELECT 1 FROM word ORDER BY word = :x ASC"
-    , "SELECT 1 FROM word ORDER BY word = :x DESC, 1"
-    , "SELECT 1 FROM word WHERE word = :x LIMIT 1"
-    , "SELECT 1 FROM word WHERE word = :x UNION SELECT 1"
-    , "SELECT 1 FROM word WHERE word = :x INTERSECT SELECT 1"
-    , "SELECT 1 FROM word WHERE word = :x EXCEPT SELECT 1"
-    , "SELECT 1 FROM word JOIN person ON word = :x JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x INNER JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x CROSS JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x NATURAL JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x LEFT JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x RIGHT JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x FULL JOIN pet"
-    , "SELECT 1 FROM word JOIN person ON word = :x WHERE 1"
-    , "INSERT INTO word SELECT word FROM word WHERE word = :x ON CONFLICT DO NOTHING"
-    , "UPDATE word SET word = 'a' WHERE word = :x RETURNING word"
-    , "UPDATE word SET word = 'a' RETURNING word = :x"
-    , "UPDATE word SET word = 'a' RETURNING 1, word = :x"
-    -- With SQLITE_ENABLE_UPDATE_DELETE_LIMIT
-    , "UPDATE word SET word = 'a' ORDER BY 1, word = :x LIMIT 1"
-    , "UPDATE word SET word = word AND word = :x"
-    , "UPDATE word SET word = 1 OR word = :x"
-    , "UPDATE word SET word = CASE word = :x WHEN 1 THEN 2 END"
-    , "UPDATE word SET word = CASE WHEN 1 THEN word = :x ELSE 2 END"])
+compared: List (String, String)
+compared =
+  [("SELECT 1 FROM person WHERE id = :id", ":id INTEGER person.id")
+  , ("SELECT 1 FROM person WHERE :id=id", ":id INTEGER person.id")
+  , ("SELECT 1 FROM person WHERE id = (:id)", ":id INTEGER person.id")
+  , ("SELECT 1 FROM person WHERE age >= :low AND :high > age", ":low INTEGER person.age, :high INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE age == :a OR age <> :b OR age != :c OR age <= :d OR age < :e", ":a INTEGER person.age, :b INTEGER person.age, :c INTEGER person.age, :d INTEGER person.age, :e INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE height BETWEEN :low AND :high AND name <> :name", ":low REAL person.height, :high REAL person.height, :name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE height NOT BETWEEN :low AND :high", ":low REAL person.height, :high REAL person.height")
+  , ("SELECT 1 FROM person WHERE :age BETWEEN age AND id", ":age INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE :age BETWEEN age AND name", ":age -")
+  , ("SELECT 1 FROM person WHERE age IS :age OR age IS NOT :other", ":age INTEGER? person.age, :other INTEGER? person.age")
+  , ("SELECT 1 FROM person WHERE age IS NOT DISTINCT FROM :age", ":age INTEGER? person.age")
+  , ("SELECT 1 FROM person WHERE age IN (:a, 3, :b) AND name NOT IN (:c)", ":a INTEGER person.age, :b INTEGER person.age, :c TEXT person.name")
+  , ("SELECT 1 FROM person WHERE :a IN (1, age) OR :b IN (1, 'x')", ":a INTEGER 1, :b -")
+  , ("SELECT 1 FROM person WHERE extra = :extra", ":extra ANY person.extra")
+  , ("SELECT 1 FROM person WHERE name = :name COLLATE NOCASE", ":name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE :name COLLATE NOCASE = :other", ":name TEXT COLLATE, :other -")
+  , ("SELECT 1 FROM person WHERE rowid = :id AND person.oid = :other", ":id INTEGER person.id, :other INTEGER person.id")
+  , ("SELECT 1 FROM person WHERE id = :id AND :id <> 3", ":id INTEGER person.id, :id INTEGER 3")
+  , ("SELECT 1 FROM person WHERE age = :x AND name = :x", ":x INTEGER person.age, :x TEXT person.name")
+  , ("SELECT 1 FROM person WHERE (id, name) = (:id, :name)", ":id INTEGER person.id, :name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE (:id, :name) > (id, name)", ":id INTEGER person.id, :name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE (id, name) = (SELECT :id, :name)", ":id INTEGER person.id, :name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE (:id, :name) = (SELECT owner, name FROM pet)", ":id INTEGER pet.owner, :name TEXT pet.name")
+  , ("SELECT 1 FROM person WHERE (id, name) IN (VALUES (:a, :b), (:c, :d))", ":a INTEGER person.id, :b TEXT person.name, :c INTEGER person.id, :d TEXT person.name")
+  , ("SELECT 1 FROM person WHERE (:id, :name) IN (SELECT owner, name FROM pet)", ":id INTEGER pet.owner, :name TEXT pet.name")
+  , ("SELECT 1 FROM person WHERE id IN (SELECT :id UNION SELECT owner FROM pet WHERE pet.name = :name)", ":id INTEGER person.id, :name TEXT pet.name")
+  , ("SELECT 1 FROM person WHERE :id IN (SELECT owner FROM pet) OR :other IN word", ":id INTEGER pet.owner, :other TEXT word.word")
+  , ("SELECT 1 FROM person WHERE id = (SELECT owner FROM pet WHERE id = :id LIMIT 1)", ":id INTEGER pet.id")
+  , ("SELECT 1 FROM person WHERE :id = (SELECT owner FROM pet LIMIT 1)", ":id INTEGER pet.owner")]
 
-stored: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-stored db = do
-  known <-? with-schema db
-  Ok (map (\(sql, expected) -> check known sql expected)
-    [("INSERT INTO person (name, age, extra) VALUES (:name, :age, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":extra ANY? stored person.extra"])
-    , ("INSERT INTO pet VALUES (:id, :owner, 'x', :age), (NULL, :two, :name, upper(:c))", [":id INTEGER stored pet.id", ":owner INTEGER stored pet.owner", ":age TEXT? stored pet.age", ":two INTEGER stored pet.owner", ":name TEXT? stored pet.name"])
-    , ("INSERT INTO person VALUES (1, :name, :age, :height, :photo, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":height REAL? stored person.height", ":photo BLOB? stored person.photo", ":extra ANY? stored person.extra"])
-    , ("REPLACE INTO loose (id, name) VALUES (:id, :name)", [":id INTEGER stored loose.id"])
-    , ("INSERT INTO person (name) VALUES (:name) ON CONFLICT (id) DO UPDATE SET age = :age, name = excluded.name WHERE person.age > :old AND excluded.age < :new"
-      , [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":old INTEGER person.age", ":new INTEGER person.age"])
-    , ("INSERT INTO person (name) VALUES ('a') ON CONFLICT DO UPDATE SET (age, height) = (1, 2), name = :name", [":name TEXT stored person.name"])
-    , ("INSERT INTO sized VALUES (:name, :weight)", [":name TEXT stored sized.name", ":weight REAL stored sized.weight"])
-    , ("INSERT INTO person (name) SELECT name FROM pet WHERE owner = :owner", [":owner INTEGER pet.owner"])
-    , ("INSERT INTO person (name) SELECT name FROM pet UNION ALL VALUES (:name)", [])
-    , ("UPDATE person SET name = :name, age = :age WHERE id = :id AND age = :old", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":id INTEGER person.id", ":old INTEGER person.age"])
-    , ("UPDATE OR IGNORE person SET age = age + :more WHERE id = :id", [":id INTEGER person.id"])
-    , ("UPDATE pet SET name = p.name FROM person p WHERE p.id = owner AND p.age = :age", [":age INTEGER person.age"])
-    , ("UPDATE person SET age = CASE WHEN age = :a THEN :b ELSE 0 END", [":a INTEGER person.age"])
-    , ("UPDATE person SET (name, age) = (:name, :age)", [])
-    , ("DELETE FROM person WHERE name = :name RETURNING id", [":name TEXT person.name"])
-    ])
+-- Compared with something else
 
-others: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-others db = do
-  known <-? with-schema db
-  Ok (map (\(sql, expected) -> check known sql expected)
-    [("SELECT :x", [])
-    , ("SELECT coalesce(:x, age) FROM person", [])
-    , ("SELECT age = :x FROM person", [":x INTEGER person.age"])
-    , ("SELECT 1 FROM person WHERE id = :id AND :id <> 3", [":id INTEGER person.id"])
-    , ("SELECT 1 FROM person WHERE age = :x AND name = :x", [":x INTEGER person.age", ":x TEXT person.name"])
-    , ("SELECT 1 FROM person ORDER BY age = :x DESC, name", [":x INTEGER person.age"])
-    , ("SELECT CASE age WHEN :x THEN 1 END FROM person", [])
-    ])
+compared-values: List (String, String)
+compared-values =
+  [("SELECT 1 FROM person WHERE lower(name) = :name AND length(name) = :size", ":name TEXT lower(…), :size INTEGER length(…)")
+  , ("SELECT 1 FROM person WHERE id + 1 = :next AND -age = :age AND height * 2 < :height", ":next INTEGER a calculation, :age INTEGER a calculation, :height REAL a calculation")
+  , ("SELECT 1 FROM person WHERE coalesce(age, name) = :x", ":x -")
+  , ("SELECT 1 FROM person WHERE lower(name) COLLATE NOCASE = :a AND CURRENT_TIMESTAMP > :b", ":a TEXT lower(…), :b TEXT the time")
+  , ("SELECT 1 FROM person WHERE CAST(name AS INTEGER) = :a AND CAST(age AS TEXT) = :b", ":a INTEGER a CAST, :b TEXT a CAST")
+  , ("SELECT 1 FROM person WHERE CASE WHEN age > 1 THEN 'a' ELSE 'b' END = :x", ":x TEXT a CASE")
+  , ("SELECT name FROM person GROUP BY name HAVING count(*) > :least AND max(age) < :most", ":least INTEGER count(…), :most INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE age = 1 = :is", ":is INTEGER a condition")
+  , ("SELECT 1 FROM person WHERE :a = 1 AND :b = 'x' AND :c = x'00' AND :d = 1.5 AND :e = NULL", ":a INTEGER 1, :b TEXT a text, :c BLOB a blob, :d REAL 1.5, :e -")
+  , ("SELECT 1 FROM person WHERE :a = :b", ":a -, :b -")
+  , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND name = :name", ":name INTEGER a condition")
+  , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND 2 AND name = :name", ":name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE age IS NOT name = :name", ":name INTEGER a condition")]
 
-decided: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
-decided db = do
-  known <-? with-schema db
+-- Names
+
+names: List (String, String)
+names =
+  [("SELECT 1 FROM person p JOIN pet AS q ON q.owner = p.id WHERE p.age = :age AND q.age = :other", ":age INTEGER person.age, :other TEXT pet.age")
+  , ("SELECT 1 FROM person, pet WHERE owner = :owner AND weight = :weight", ":owner INTEGER pet.owner, :weight REAL pet.weight")
+  , ("SELECT 1 FROM person WHERE person.id = :a AND main.person.id = :b AND \"person\".\"ID\" = :c", ":a INTEGER person.id, :b INTEGER person.id, :c INTEGER person.id")
+  , ("SELECT 1 FROM person, (SELECT 'x' AS ages) WHERE ages = :ages", ":ages TEXT ages")
+  , ("SELECT 1 FROM (SELECT name AS age FROM person) person WHERE person.age = :age", ":age TEXT person.name")
+  , ("WITH person AS (SELECT 'x' AS id) SELECT 1 FROM person WHERE id = :id", ":id TEXT id")
+  , ("WITH person (name) AS (SELECT 1) SELECT 1 FROM person WHERE name = :name", ":name INTEGER name")
+  , ("WITH a AS (SELECT * FROM person WHERE age = :age) SELECT id FROM a WHERE a.name = :name", ":age INTEGER person.age, :name TEXT person.name")
+  , ("WITH RECURSIVE a (n) AS (SELECT :first UNION ALL SELECT n + :step FROM a WHERE n < :last) SELECT n FROM a", ":first -, :step -, :last -")
+  , ("SELECT 1 FROM pet person WHERE person.owner = :owner", ":owner INTEGER pet.owner")
+  , ("SELECT name AS label FROM person WHERE label = :label ORDER BY label = :other", ":label TEXT person.name, :other TEXT person.name")
+  , ("SELECT 1 FROM pet WHERE EXISTS (SELECT 1 FROM person WHERE id = owner AND weight > :weight)", ":weight REAL pet.weight")
+  , ("SELECT 1 FROM grown WHERE age = :age AND name = :name", ":age INTEGER person.age, :name TEXT person.name")]
+
+-- Tables that hold anything
+
+loose: List (String, String)
+loose =
+  [("SELECT 1 FROM loose WHERE id = :id AND name = :name AND size > :size AND born = :born AND other = :other", ":id INTEGER loose.id, :name TEXT loose.name, :size INTEGER loose.size, :born -, :other -")
+  , ("SELECT 1 FROM (SELECT name AS label FROM loose) WHERE label = :label", ":label TEXT loose.name")
+  , ("SELECT 1 FROM loose WHERE lower(name) = lower(:name) AND size + 1 = :size", ":name TEXT lower(…), :size -")
+  , ("SELECT 1 FROM words WHERE rowid = :id AND name = :name AND words MATCH :words AND rank > :rank", ":id INTEGER words.rowid, :name TEXT words.name, :words TEXT MATCH, :rank -")
+  , ("SELECT 1 FROM words(:words)", ":words TEXT words")]
+
+-- Looked for as a NULL
+
+tested: List (String, String)
+tested =
+  [("SELECT 1 FROM person WHERE :name IS NULL OR name = :name", ":name -?, :name TEXT person.name")
+  , ("SELECT 1 FROM person WHERE :age IS NOT NULL AND age > :age", ":age -?, :age INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE :age ISNULL OR :age NOTNULL", ":age -?, :age -?")
+  , ("SELECT 1 FROM person WHERE name = coalesce(:name, name)", ":name TEXT? person.name")
+  , ("SELECT 1 FROM person WHERE name = ifnull(:name, 'x') AND age = coalesce(age, :age)", ":name TEXT? person.name, :age INTEGER person.age")
+  , ("SELECT coalesce(:x, NULL, age) FROM person", ":x INTEGER? person.age")
+  , ("SELECT coalesce(:a, :b, NULL)", ":a -?, :b -?")]
+
+-- Operators
+
+operators: List (String, String)
+operators =
+  [("SELECT 1 FROM person WHERE id = :before + 1 AND age = :a - :b", ":before INTEGER person.id, :a INTEGER person.age, :b INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE height > :a + 1 AND height < :b * 2 AND height = age / :c", ":a REAL person.height, :b REAL person.height, :c REAL person.height")
+  , ("SELECT 1 FROM person WHERE age = :a * 1.5 AND age = height + :b", ":a -, :b -")
+  , ("SELECT 1 FROM person WHERE age * :a > 100 AND age - :b > 100 AND height * :c > 100 AND :d * 2 > 100", ":a -, :b INTEGER person.age, :c REAL person.height, :d -")
+  , ("SELECT age + :a, age - :b, age * :c, age / :d, height + :e, height * :f, :g + 1, :h / 2.0 FROM person", ":a INTEGER person.age, :b INTEGER person.age, :c -, :d -, :e REAL person.height, :f REAL person.height, :g -, :h REAL 2.0")
+  , ("SELECT age % :a, age & :b, :c | 1, 1 << :d, :e >> 1, ~:f FROM person", ":a INTEGER %, :b INTEGER &, :c INTEGER |, :d INTEGER <<, :e INTEGER >>, :f INTEGER ~")
+  , ("SELECT 1 FROM person WHERE name = :a || :b", ":a TEXT ||, :b TEXT ||")
+  , ("SELECT 1 FROM person WHERE age = -:age AND age = +:other", ":age INTEGER person.age, :other INTEGER person.age")
+  , ("SELECT -:a, +:b, name = -:c FROM person", ":a -, :b -, :c -")
+  , ("SELECT name -> :a, :b ->> '$.a', name ->> :c FROM person", ":a -, :b TEXT ->>, :c -")
+  , ("SELECT 1 FROM person WHERE name LIKE :like ESCAPE :escape OR name GLOB :glob OR name REGEXP :regexp OR :name NOT LIKE 'a%'", ":like TEXT LIKE, :escape TEXT LIKE, :glob TEXT GLOB, :regexp TEXT REGEXP, :name TEXT LIKE")
+  , ("SELECT 1 FROM person WHERE :a AND NOT :b OR :c", ":a INTEGER a condition, :b INTEGER a condition, :c INTEGER a condition")
+  , ("SELECT CAST(:a AS INTEGER), CAST(:b AS VARCHAR(80)), CAST(:c AS NUMERIC)", ":a INTEGER CAST, :b TEXT CAST, :c -")]
+
+-- A CASE and what's like one
+
+branches: List (String, String)
+branches =
+  [("SELECT CASE WHEN :a THEN :b ELSE age END FROM person", ":a INTEGER a condition, :b INTEGER person.age")
+  , ("SELECT CASE age WHEN :a THEN 1 WHEN 2 THEN :b END, CASE :c WHEN 1 THEN 'x' WHEN 2 THEN :d END FROM person", ":a INTEGER person.age, :b INTEGER 1, :c INTEGER 1, :d TEXT a text")
+  , ("SELECT CASE WHEN 1 THEN :a WHEN 2 THEN 1 ELSE 'x' END FROM person", ":a -")
+  , ("SELECT iif(:a, :b, 'x'), nullif(:c, ''), nullif(name, :d), max(age, :e), min(:f, 1, 2.5) FROM person", ":a INTEGER a condition, :b TEXT a text, :c TEXT a text, :d TEXT person.name, :e INTEGER person.age, :f -")]
+
+-- Functions
+
+functions: List (String, String)
+functions =
+  [("SELECT lower(:a), substr(:b, :c, :d), replace(name, :e, :f), instr(name, :g), instr(:h, 'x'), round(:i, :j), char(:k), length(:l) FROM person", ":a TEXT lower(…), :b -, :c INTEGER substr(…), :d INTEGER substr(…), :e TEXT replace(…), :f TEXT replace(…), :g TEXT person.name, :h TEXT a text, :i REAL round(…), :j INTEGER round(…), :k INTEGER char(…), :l -")
+  , ("SELECT date(:a), date(:b, 'unixepoch', :c), datetime(:d, 'julianday'), strftime(:e, :f), strftime(:g, :h, 'unixepoch'), unixepoch(:i)", ":a -, :b INTEGER date(…), :c TEXT date(…), :d REAL datetime(…), :e TEXT strftime(…), :f -, :g TEXT strftime(…), :h INTEGER strftime(…), :i -")
+  , ("SELECT json_extract(:a, :b), json_set(name, :c, :d, :e, :f), json_object(:g, :h), json_valid(:i, :j), printf(:k, :l), quote(:m) FROM person", ":a TEXT json_extract(…), :b TEXT json_extract(…), :c TEXT json_set(…), :d -, :e TEXT json_set(…), :f -, :g TEXT json_object(…), :h -, :i TEXT json_valid(…), :j INTEGER json_valid(…), :k TEXT printf(…), :l -, :m -")
+  , ("SELECT group_concat(name, :a), count(:b), max(:c), sum(age) FILTER (WHERE age > :d), count(*) FILTER (WHERE :e) FROM person", ":a TEXT group_concat(…), :b -, :c -, :d INTEGER person.age, :e INTEGER a condition")
+  , ("SELECT lag(age, :a, :b) OVER (ORDER BY :c), ntile(:d) OVER (PARTITION BY :e), nth_value(name, :f) OVER (ROWS :g PRECEDING), nth_value(:h, 1) OVER () = age FROM person", ":a INTEGER lag(…), :b INTEGER person.age, :c -, :d INTEGER ntile(…), :e -, :f INTEGER nth_value(…), :g -, :h INTEGER person.age")
+  , ("SELECT highlight(words, 0, :a, :b), snippet(words, 0, '', '', '', :c), bm25(words, :d) FROM words WHERE words MATCH 'x'", ":a TEXT highlight(…), :b TEXT highlight(…), :c INTEGER snippet(…), :d REAL bm25(…)")
+  , ("SELECT 1 FROM person WHERE EXISTS (SELECT 1 FROM json_each(:a, :b) WHERE value = :c AND key = :d AND type = :e)", ":a TEXT json_each(…), :b TEXT json_each(…), :c -, :d -, :e TEXT type")
+  , ("SELECT 1 FROM person WHERE name = likely(:a) AND height > abs(:b)", ":a TEXT person.name, :b REAL person.height")]
+
+-- Other places
+
+elsewhere: List (String, String)
+elsewhere =
+  [("SELECT :x", ":x -")
+  , ("SELECT 1 FROM person LIMIT :most OFFSET :from", ":most INTEGER! LIMIT, :from INTEGER! OFFSET")
+  , ("SELECT 1 FROM person LIMIT :size * 2 OFFSET (:page - 1) * :size", ":size INTEGER! LIMIT, :page INTEGER! OFFSET, :size INTEGER! OFFSET")
+  , ("SELECT 1 FROM person LIMIT coalesce(:most, -1)", ":most INTEGER? LIMIT")
+  , ("SELECT 1 FROM person ORDER BY age = :x DESC, name", ":x INTEGER person.age")
+  , ("SELECT 1 FROM person GROUP BY age = :x HAVING :y", ":x INTEGER person.age, :y INTEGER a condition")
+  , ("SELECT 1 FROM person JOIN pet ON owner = person.id AND weight > :weight", ":weight REAL pet.weight")
+  , ("SELECT 1 FROM person LEFT JOIN (pet JOIN word ON word = :word) ON owner = person.id AND :on", ":word TEXT word.word, :on INTEGER a condition")
+  , ("SELECT 1 FROM person JOIN (pet JOIN word ON age = :age) ON owner = person.id JOIN (sized JOIN loose ON sized.weight > :weight AND loose.name = :name)", ":age TEXT pet.age, :weight REAL sized.weight, :name TEXT loose.name")
+  , ("SELECT 1 FROM person JOIN (SELECT * FROM pet WHERE weight = :weight) USING (id)", ":weight REAL pet.weight")
+  , ("SELECT rank() OVER w FROM person WINDOW w AS (ORDER BY age > :x)", ":x INTEGER person.age")
+  , ("SELECT 1 FROM person UNION SELECT age FROM person WHERE age = :x", ":x INTEGER person.age")
+  , ("SELECT 1 FROM person WHERE id = ? AND name = ?2 AND age = @age AND height = $height", "? INTEGER person.id, ?2 TEXT person.name, @age INTEGER person.age, $height REAL person.height")]
+
+-- Stored by an INSERT
+
+inserted: List (String, String)
+inserted =
+  [("INSERT INTO person (name, age, extra) VALUES (:name, :age, :extra)", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :extra ANY? stored in person.extra")
+  , ("INSERT INTO person VALUES (1, :name, :age, :height, :photo, :extra)", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :height REAL? stored in person.height, :photo BLOB? stored in person.photo, :extra ANY? stored in person.extra")
+  , ("INSERT INTO pet VALUES (:id, :owner, 'x', :age, 1), (NULL, :two, :name, upper(:c), :weight)", ":id INTEGER stored in pet.id, :owner INTEGER! stored in pet.owner, :age TEXT? stored in pet.age, :two INTEGER! stored in pet.owner, :name TEXT? stored in pet.name, :c TEXT upper(…), :weight REAL? stored in pet.weight")
+  , ("INSERT INTO sized VALUES (:name, :weight)", ":name TEXT! stored in sized.name, :weight REAL stored in sized.weight")
+  , ("INSERT INTO loose (id, name, size, born, other) VALUES (:id, :name, :size, :born, :other)", ":id INTEGER stored in loose.id, :name TEXT? stored in loose.name, :size INTEGER! stored in loose.size, :born -?, :other -?")
+  , ("INSERT INTO words (rowid, name) VALUES (:id, :name)", ":id INTEGER stored in words.rowid, :name TEXT? stored in words.name")
+  , ("INSERT INTO words (words, rank) VALUES (:command, :rank)", ":command -?, :rank -?")
+  , ("INSERT INTO person (name, age) SELECT :name, :age WHERE NOT EXISTS (SELECT 1 FROM person WHERE name = :name)", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :name TEXT person.name")
+  , ("INSERT INTO person (name) SELECT name FROM pet UNION ALL VALUES (:name)", ":name TEXT! stored in person.name")
+  , ("INSERT INTO person (name, age, height) SELECT p.*, :height FROM (SELECT name, 1 FROM pet) p", ":height REAL? stored in person.height")
+  , ("INSERT INTO word SELECT * FROM word WHERE word = :word", ":word TEXT word.word")
+  , ("INSERT INTO person (name, age) VALUES (coalesce(:name, 'x'), CASE WHEN :a THEN :b END)", ":name TEXT? stored in person.name, :a INTEGER a condition, :b INTEGER? stored in person.age")
+  , ("INSERT INTO person (name, age) VALUES (CAST(:name AS TEXT), :age + 1)", ":name TEXT! CAST, :age INTEGER person.age")
+  , ("INSERT INTO person (name, height) VALUES (trim(:name), :height * 2)", ":name TEXT trim(…), :height REAL person.height")
+  , ("INSERT INTO person (name) VALUES (:name) ON CONFLICT (id) DO UPDATE SET age = :age, name = excluded.name WHERE person.age > :old AND excluded.age < :new", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :old INTEGER person.age, :new INTEGER person.age")
+  , ("INSERT INTO person (name) VALUES ('a') ON CONFLICT DO UPDATE SET (age, height) = (:age, 2), name = :name", ":age INTEGER? stored in person.age, :name TEXT! stored in person.name")
+  , ("INSERT INTO grown (name, age) VALUES (:name, :age)", ":name TEXT? stored in grown.name, :age INTEGER? stored in grown.age")
+  , ("INSERT INTO main.person (NAME) VALUES (:name)", ":name TEXT! stored in person.name")]
+
+-- Stored by an UPDATE, and the rest of changes
+
+updated: List (String, String)
+updated =
+  [("UPDATE person SET name = :name, age = :age WHERE id = :id AND age = :old", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :id INTEGER person.id, :old INTEGER person.age")
+  , ("UPDATE person SET (name, age) = (:name, :age), (height, photo) = (SELECT :height, :photo)", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :height REAL? stored in person.height, :photo BLOB? stored in person.photo")
+  , ("UPDATE OR IGNORE person SET age = age + :more WHERE id = :id", ":more INTEGER person.age, :id INTEGER person.id")
+  , ("UPDATE person SET age = CASE WHEN age = :a THEN :b ELSE 0 END", ":a INTEGER person.age, :b INTEGER? stored in person.age")
+  , ("UPDATE pet SET name = p.name FROM person p JOIN word ON word = :word WHERE p.id = owner AND p.age = :age AND pet.weight = :weight", ":word TEXT word.word, :age INTEGER person.age, :weight REAL pet.weight")
+  , ("UPDATE person AS p SET age = :age WHERE p.name = :name RETURNING id = :id, height + :more", ":age INTEGER? stored in person.age, :name TEXT person.name, :id INTEGER person.id, :more REAL person.height")
+  , ("WITH a AS (SELECT :x AS x) UPDATE person SET rowid = :id WHERE age IN (SELECT x FROM a WHERE x > :y)", ":x -, :id INTEGER stored in person.rowid, :y -")
+  , ("DELETE FROM person WHERE name = :name RETURNING id", ":name TEXT person.name")]
+
+-- Deciding
+
+-- | A statement with the parameter `:x`, what the file says of it, and what comes of that. The
+-- file says that `:y` is a REAL.
+data Decision = { about: String, sql: String, given: Option Given, expected: String }
+
+decided: Known -> Decision -> Case
+decided known one =
   let
-    decide = \sql given -> case settled ":x" (uses known (trees (tokens sql))) given of
-      Ok (holds, nullable) -> string/concat (class-name holds) (if nullable then "?" else "")
-      Err why -> why
+    other = Given { name = Some "y", holds = Fraction, nullable = False }
+    outcome = case types-of known.scope (read known.syntax (tokens one.sql)) [(":x", one.given), (":y", Some other)] of
+      Ok (holds, nullable) : _ -> string/concat (class-name holds) (if nullable then "?" else "")
+      Err why : _ -> why
+      [] -> ""
+  in Case one.about (\_ -> [assert-eq one.sql one.expected outcome])
+
+decisions: List Decision
+decisions =
+  let
     said = \holds nullable -> Some (Given { name = Some "x", holds, nullable })
+    is about sql given expected = Decision { about, sql, given, expected }
     by-height = "SELECT 1 FROM person WHERE height = :x"
     by-age = "SELECT 1 FROM person WHERE age = :x"
+    by-both = "SELECT 1 FROM person WHERE age = :x AND name = :x"
     store-name = "UPDATE person SET name = :x"
     store-age = "UPDATE person SET age = :x"
-  Ok [assert-eq "nothing to go by" ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
-     , assert-eq "nothing to go by, but said" "TEXT?" (decide "SELECT :x" (said Words True))
-     , assert-eq "two kinds" ":x is used with person.age, which holds INTEGER, and with person.name, which holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" None)
-     , assert-eq "two kinds, but said" ":x can't be INTEGER: person.name holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Whole False))
-     , assert-eq "two kinds, for anything" "ANY" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Anything False))
-     , assert-eq "can be NULL" "INTEGER?" (decide store-age None)
-     , assert-eq "can't be NULL everywhere" "INTEGER" (decide "UPDATE person SET age = :x WHERE id = :x" None)
-     , assert-eq "NULL where it's compared" "INTEGER?" (decide by-age (said Whole True))
-     , assert-eq "NULL where it can't be stored" ":x can't be NULL: person.name never is" (decide store-name (said Words True))
-     , assert-eq "bytes as text" "UTF8" (decide store-name (said RawWords False))
-     , assert-eq "NULL where SQLite puts a number" "INTEGER?" (decide "INSERT INTO person (id, name) VALUES (:x, 'a')" (said Whole True))
-     , assert-eq "NULL where SQLite can put the default" "REAL?" (decide "INSERT OR REPLACE INTO sized VALUES ('a', :x)" (said Fraction True))
-     , assert-eq "NULL that matches nothing" "TEXT?" (decide "SELECT 1 FROM person WHERE name LIKE :x" (said Words True))
-     , assert-eq "NULL as a limit" ":x can't be NULL: LIMIT never is" (decide "SELECT 1 FROM person LIMIT :x" (said Whole True))
-     , assert-eq "a text to compare with a number" ":x can't be TEXT: person.age holds INTEGER" (decide by-age (said Words False))
-     , assert-eq "a whole number to compare with a fraction" "INTEGER" (decide by-height (said Whole False))
-     , assert-eq "a text to compare with a fraction" ":x can't be TEXT: person.height holds REAL" (decide by-height (said Words False))
-     , assert-eq "a fraction to compare with" "REAL" (decide by-age (said Fraction False))
-     , assert-eq "a fraction to store" ":x can't be REAL: person.age holds INTEGER" (decide store-age (said Fraction False))]
+  in [is "nothing to go by" "SELECT :x" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\""
+    , is "nothing to go by for a column that can be NULL" "UPDATE loose SET born = :x" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER?\""
+    , is "nothing to go by, but looked for" "SELECT :x IS NULL" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER?\""
+    , is "nothing to go by, but said" "SELECT :x" (said Words True) "TEXT?"
+    , is "two kinds" by-both None ":x is used with person.age, which takes INTEGER, and with person.name, which takes TEXT"
+    , is "two kinds, but said" by-both (said Whole False) ":x can't be INTEGER: person.name takes TEXT"
+    , is "two kinds, for anything" by-both (said Anything False) "ANY"
+    , is "two kinds that SQLite can turn into each other" "SELECT lower(:x), char(:x)" None ":x is used with lower(…), which takes TEXT, and with char(…), which takes INTEGER"
+    , is "a column says more than a function" "SELECT lower(:x) FROM person WHERE age = :x" None "INTEGER"
+    , is "a column of anything" "SELECT 1 FROM person WHERE extra = :x" None "ANY"
+    , is "a column says more than one of anything" "SELECT 1 FROM person WHERE extra = :x AND id = :x" None "INTEGER"
+    , is "can be NULL" store-age None "INTEGER?"
+    , is "can't be NULL everywhere" "UPDATE person SET age = :x WHERE id = :x" None "INTEGER"
+    , is "can be NULL, but isn't" store-age (said Whole False) "INTEGER"
+    , is "looked for as a NULL" "SELECT 1 FROM person WHERE :x IS NULL OR name = :x" None "TEXT?"
+    , is "another value for a NULL" "UPDATE person SET name = coalesce(:x, name)" None "TEXT?"
+    , is "looked for as a NULL that can't be stored" "UPDATE person SET name = :x WHERE :x IS NOT NULL" None "TEXT"
+    , is "NULL where it's compared" by-age (said Whole True) "INTEGER?"
+    , is "NULL where it can't be stored" store-name (said Words True) ":x can't be NULL: person.name doesn't take it"
+    , is "NULL in a CAST that can't be stored" "UPDATE person SET name = CAST(:x AS TEXT)" (said Words True) ":x can't be NULL: person.name doesn't take it"
+    , is "NULL where SQLite puts a number" "INSERT INTO person (id, name) VALUES (:x, 'a')" (said Whole True) "INTEGER?"
+    , is "NULL where SQLite can put the default" "INSERT OR REPLACE INTO sized VALUES ('a', :x)" (said Fraction True) "REAL?"
+    , is "NULL that matches nothing" "SELECT 1 FROM person WHERE name LIKE :x" (said Words True) "TEXT?"
+    , is "NULL as a limit" "SELECT 1 FROM person LIMIT :x" (said Whole True) ":x can't be NULL: LIMIT doesn't take it"
+    , is "a text as a limit" "SELECT 1 FROM person LIMIT :x" (said Words False) ":x can't be TEXT: LIMIT takes INTEGER"
+    , is "bytes as text" store-name (said RawWords False) "UTF8"
+    , is "a text to compare with a number" by-age (said Words False) ":x can't be TEXT: person.age takes INTEGER"
+    , is "a whole number to compare with a fraction" by-height (said Whole False) "INTEGER"
+    , is "a text to compare with a fraction" by-height (said Words False) ":x can't be TEXT: person.height takes REAL"
+    , is "a fraction to compare with" by-age (said Fraction False) "REAL"
+    , is "a fraction to store" store-age (said Fraction False) ":x can't be REAL: person.age takes INTEGER"
+    , is "a number that a function turns into a text" "SELECT lower(:x)" (said Whole False) "INTEGER"
+    , is "a text for a column of anything" "SELECT 1 FROM person WHERE extra = :x" (said Words False) "TEXT"
+    , is "a text to store in a table that isn't STRICT" "UPDATE loose SET size = :x" (said Words False) "TEXT"
+    , is "a text to compare with a number in such a table" "SELECT 1 FROM loose WHERE size = :x" (said Words False) "TEXT"
+    , is "what the file says of another one" "SELECT :x = :y" None "REAL"
+    , is "a number beside another one" "SELECT :x * :y" None "REAL"]

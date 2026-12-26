@@ -4,12 +4,14 @@
 import algebra/semigroup
 import data/list as list
 import data/option as option
+import data/result as result
 import data/string as string
 import text/scan as scan
 
 import checker/describe (Description, Origin)
 import checker/infer (given-by)
-import checker/possible (Possible, claimed, classes, described, unknown)
+import checker/possible (Possible, claimed, classes, described, meant, unknown)
+import checker/schema as schema
 import checker/scope (Scope)
 import checker/source (Given)
 import checker/syntax (Statement)
@@ -19,7 +21,13 @@ import checker/values (Anything, Class, Fraction, Whole, class-name)
 export Known (..), Outcome (..), known, decided
 
 -- | A column with what it can be.
-data Known = { name: String, value: Possible, origin: Option String }
+data Known =
+  { name: String
+  , value: Possible
+  , likely: Class
+  -- ^ what a message takes for an example: what it's for, by a calculation or a declaration
+  , origin: Option String
+  }
 
 data Outcome = { name: String, holds: Class, nullable: Bool }
 
@@ -30,12 +38,16 @@ known scope statement described =
   let
     found = option/from [] (and-then (\one -> given-by scope one) statement)
     values = if list/length found == list/length described.columns then found else map (\_ -> lost) described.columns
-  in list/zip-with known-column described.columns values
+  in list/zip-with (known-column scope) described.columns values
 
-known-column: Origin -> Possible -> Known
-known-column column value = Known
+known-column: Scope -> Origin -> Possible -> Known
+known-column scope column value = Known
   { name = column.name, value = if agrees column.source value.origin then value else lost
+  , likely = option/from Whole (option/or-else (meant value) (and-then (declared scope) column.source))
   , origin = option/map (\(table, name) -> string/concat-all [table, ".", name]) column.source }
+
+declared: Scope -> (String, String) -> Option Class
+declared scope (table, column) = and-then (\found -> and-then (\one -> schema/meant-for found one) (schema/column-named found column)) (schema/table-named scope.schema table)
 
 lost: Possible
 lost = unknown "the tool can't tell where it's from"
@@ -52,7 +64,7 @@ decided columns given =
     is-one = list/length columns == 1
     outcomes = map (settled is-one given) columns
     strangers = list/filter-map (stranger is-one (map name-of columns)) given
-  in (list/filter-map from-ok outcomes, strangers <> list/filter-map from-err outcomes)
+  in (result/results outcomes, strangers <> result/errors outcomes)
 
 name-of: Known -> String
 name-of column = column.name
@@ -76,7 +88,7 @@ settled is-one given column =
       if list/is-empty (classes value) then Err (string/concat-all [quoted, " is always NULL. Say what type it has, as in \"-- gives: ", example column.name, "TEXT?\""])
         else Err (string/concat-all
           [quoted, if can-be == "anything" then " could hold anything" else " can be " <> can-be, ", because ", value.why
-          , ". Say what it holds, as in \"-- gives: ", example column.name, "INTEGER", if value.null then "?" else "", "\""])
+          , ". Say what it holds, as in \"-- gives: ", example column.name, class-name column.likely, if value.null then "?" else "", "\""])
     ([one], _) ->
       if fits one.holds || list/is-empty (classes value) then Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })
         else Err (string/concat-all [quoted, " can't be ", class-name one.holds, ": ", option/from "it" column.origin, " holds ", can-be])
@@ -92,13 +104,3 @@ example name = if list/length (tokens name) == 1 then name <> " " else ""
 
 is-same: String -> String -> Bool
 is-same one other = scan/string-downcase-ascii one == scan/string-downcase-ascii other
-
-from-ok: forall a. Result String a -> Option a
-from-ok one = case one of
-  Ok found -> Some found
-  Err _ -> None
-
-from-err: forall a. Result String a -> Option String
-from-err one = case one of
-  Ok _ -> None
-  Err why -> Some why

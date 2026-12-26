@@ -56,7 +56,7 @@ SELECT id, count(*) FROM person GROUP BY id;
 SELECT person.id, pet.id FROM person JOIN pet ON owner = person.id;
 
 -- name: unknown-parameter
-SELECT id FROM person WHERE length(name) = :size;
+SELECT id FROM person WHERE age * :factor > 100;
 
 -- name: wrong-parameter
 -- takes: id TEXT
