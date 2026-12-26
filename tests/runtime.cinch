@@ -8,7 +8,7 @@ import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite as sqlite
 import sqlite (Conn, ReadOnly, ReadWrite, Error, Failed, Row, Statement, Value, Null, Integer, Real, Text, Blob, Utf8, Next, End, Broken)
-import support/check (run-cases, in-memory, failing, because)
+import support/check (run-cases, in-memory, failing, because, assert-list)
 
 main: [IO] Int
 main = do
@@ -172,17 +172,22 @@ results db = do
 nesting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 nesting db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1), (2), (3)"
-  pairs <-? after db 0 3
+  pairs <-? after db 0
   Ok [assert-eq "each row's own rows" [(1, 2), (1, 3), (2, 3)] pairs]
 
+later: forall access. Statement access (List Value) I64
+later = sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> sqlite/integer row 0)
+
 -- | Pairs of a number and a later one, with the same statement at both levels.
-after: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error (List (I64, I64))
-after db start most = do
-  let from = sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> sqlite/integer row 0)
-  outer <-? sqlite/query-fold db (sqlite/dynamic "SELECT i FROM n WHERE i > ? ORDER BY i" (\row -> do
-    i <-? sqlite/integer row 0
-    inner <-? sqlite/query db from [Integer i]
-    Ok (list/map (\j -> (i, j)) inner))) [Integer start] [] (\found some -> some : found)
+after: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error (List (I64, I64))
+after db start = do
+  outer <-? sqlite/query-fold db later [Integer start] [] (\found i -> do
+    inner <- sqlite/query db later [Integer i]
+    let
+      some = case inner of
+        Ok numbers -> list/map (\j -> (i, j)) numbers
+        Err _ -> [(i, 0)]
+    some : found)
   Ok (list/concat (list/reverse outer))
 
 crowd: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
@@ -318,67 +323,66 @@ views db = do
      , assert-eq "beyond the end, and another class" (None, "column 7 should hold TEXT, and holds INTEGER") second
      , assert-eq "a copy" (Blob (string/to-bytes "\u{1}\u{2}")) copy ]
 
+add: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error Unit
+add db number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]
+
 transactions: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 transactions db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT"
-  let add number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]
   before <- sqlite/in-transaction db
   during <-? sqlite/transaction db (\_ -> do
-    _ <-? add 1
+    _ <-? add db 1
     inside <- sqlite/in-transaction db
     Ok inside)
   undone <- sqlite/transaction db (\_ -> do
-    _ <-? add 2
-    add 1)
+    _ <-? add db 2
+    add db 1)
   after <- sqlite/in-transaction db
-  nested <- sqlite/transaction db (\_ -> sqlite/transaction db (\_ -> add 3))
+  nested <- sqlite/transaction db (\_ -> sqlite/transaction db (\_ -> add db 3))
   _ <-? sqlite/transaction db (\_ -> do
-    _ <-? add 4
+    _ <-? add db 4
     part <- sqlite/savepoint db (\_ -> do
-      _ <-? add 5
-      add 4)
+      _ <-? add db 5
+      add db 4)
     ignore part
-    sqlite/savepoint db (\_ -> add 6))
+    sqlite/savepoint db (\_ -> add db 6))
   alone <- sqlite/savepoint db (\_ -> do
-    _ <-? add 7
-    add 7)
+    _ <-? add db 7
+    add db 7)
   numbers <-? sqlite/query db (sqlite/dynamic "SELECT i FROM n ORDER BY i" (\row -> sqlite/integer row 0)) []
   ended <- sqlite/in-transaction db
-  Ok [ assert-eq "only inside" [False, True, False, False] [before, during, after, ended]
+  Ok [ assert-list "only inside" [False, True, False, False] [before, during, after, ended]
      , failing "undone" (\failed -> sqlite/is-unique failed) undone
      , because "one inside another" "cannot start a transaction within a transaction" nested
      , failing "a savepoint alone" (\failed -> sqlite/is-unique failed) alone
-     , assert-eq "what stayed" [1, 4, 6] numbers ]
+     , assert-list "what stayed" [1, 4, 6] numbers ]
 
 -- | After some errors SQLite undoes the whole transaction, not only the statement. What the
 -- body does next mustn't stay.
 gone: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 gone db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1)"
-  let
-    add number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]
-    undo-all _ = sqlite/exec db (sqlite/command "INSERT OR ROLLBACK INTO n VALUES (1)") []
-    reason = "an earlier error undid the transaction that it's in"
+  let reason = "an earlier error undid the transaction that it's in"
   statement <- sqlite/transaction db (\_ -> do
-    _ <-? add 2
-    part <- sqlite/savepoint db undo-all
+    _ <-? add db 2
+    part <- sqlite/savepoint db (\_ -> undo-all db)
     ignore part
-    add 3)
+    add db 3)
   script <- sqlite/transaction db (\_ -> do
-    part <- undo-all ()
+    part <- undo-all db
     ignore part
     sqlite/exec-script db "INSERT INTO n VALUES (4)")
   part <- sqlite/transaction db (\_ -> do
-    first <- undo-all ()
+    first <- undo-all db
     ignore first
-    sqlite/savepoint db (\_ -> add 5))
+    sqlite/savepoint db (\_ -> add db 5))
   nothing <- sqlite/transaction db (\_ -> do
-    _ <-? add 6
-    last <- undo-all ()
+    _ <-? add db 6
+    last <- undo-all db
     ignore last
     Ok ())
   numbers <-? sqlite/query db (sqlite/dynamic "SELECT i FROM n ORDER BY i" (\row -> sqlite/integer row 0)) []
-  _ <-? sqlite/transaction db (\_ -> add 7)
+  _ <-? sqlite/transaction db (\_ -> add db 7)
   after <-? count db "n"
   Ok [ assert-eq "what stayed" [1] numbers
      , because "another statement" reason statement
@@ -386,6 +390,9 @@ gone db = do
      , because "a savepoint" reason part
      , because "nothing more" reason nothing
      , assert-eq "the next transaction" 2 after ]
+
+undo-all: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+undo-all db = sqlite/exec db (sqlite/command "INSERT OR ROLLBACK INTO n VALUES (1)") []
 
 -- | A constraint that SQLite only checks at the end.
 late-failure: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)

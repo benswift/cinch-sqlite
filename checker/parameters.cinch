@@ -12,7 +12,7 @@ import text/scan as scan
 import checker/schema as schema
 import checker/schema (Schema, Table, Column)
 import checker/source (Class, Whole, Fraction, Words, Anything, RawWords, class-name, Given)
-import checker/tokens (Token, Tree, Leaf, Group, Parameter, Symbol, flat, leaves, every, after, between-commas, and-then, is-word, any-word, is-symbol, named)
+import checker/tokens (Token, Tree, Leaf, Group, Parameter, Sign, flat, leaves, every, after, between-commas, and-then, is-word, any-word, is-sign, named)
 
 export Use (..), uses, settled, bare
 
@@ -95,7 +95,7 @@ after-brackets level = case level of
 names-given: List Tree -> List String
 names-given level = case level of
   Leaf one : rest ->
-    if one.kind == Symbol || any-word before-names one then names-given rest else option/to-list (alias rest) <> names-given rest
+    if one.kind == Sign || any-word before-names one then names-given rest else option/to-list (alias rest) <> names-given rest
   Group _ : rest -> option/to-list (alias rest) <> names-given rest
   [] -> []
 
@@ -156,7 +156,7 @@ names-first level = case level of
   Leaf one : rest -> case named one of
     None -> ([], level)
     Some name -> case rest of
-      Leaf stop : more | is-symbol "." stop ->
+      Leaf stop : more | is-sign "." stop ->
         let (others, left) = names-first more
         in (name : others, left)
       _ -> ([name], rest)
@@ -181,7 +181,7 @@ met: Scope -> String -> List Tree -> List Tree -> Option Use
 met scope parameter before rest =
   if not (ends rest) then backwards scope parameter before rest else case before of
     Leaf one : further ->
-      if any-symbol comparisons one then column scope parameter False (column-last further)
+      if any-sign comparisons one then column scope parameter False (column-last further)
         else if is-word "IS" one then column scope parameter True (column-last further)
         else if is-word "NOT" one && starts-with "IS" further then column scope parameter True (column-last (list/drop 1 further))
         else if is-word "LIMIT" one || is-word "OFFSET" one then Some (Use { parameter, holds = Whole, nullable = False, stored = False, takes-null = False, beside = scan/string-upcase-ascii one.text })
@@ -201,7 +201,7 @@ between scope parameter before =
 -- | A parameter with a column after it, as in `:id = person.id`.
 backwards: Scope -> String -> List Tree -> List Tree -> Option Use
 backwards scope parameter before rest = case rest of
-  Leaf one : further | begins before && any-symbol comparisons one -> case column-first further of
+  Leaf one : further | begins before && any-sign comparisons one -> case column-first further of
     Some (found, after-it) | ends after-it -> column scope parameter False (Some (found, before))
     _ -> None
   _ -> None
@@ -232,7 +232,7 @@ stored-in parameter (table, found) = case found.holds of
 -- | Whether `column =` stores a value there: at the start of a SET, or after a comma in one.
 in-set: List Tree -> Bool
 in-set before = case before of
-  Leaf one : rest -> is-word "SET" one || (is-symbol "," one && nearest ["SET", "RETURNING", "BY"] rest == Some "SET")
+  Leaf one : rest -> is-word "SET" one || (is-sign "," one && nearest ["SET", "RETURNING", "BY"] rest == Some "SET")
   _ -> False
 
 -- | The first of some keywords that isn't in brackets.
@@ -254,8 +254,8 @@ in-list scope before inner = case before of
 comparisons: List String
 comparisons = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
 
-any-symbol: List String -> Token -> Bool
-any-symbol texts one = list/any (\text -> is-symbol text one) texts
+any-sign: List String -> Token -> Bool
+any-sign texts one = list/any (\text -> is-sign text one) texts
 
 starts-with: String -> List Tree -> Bool
 starts-with word level = case level of
@@ -280,7 +280,7 @@ ends rest = is-edge
 is-edge: List String -> List Tree -> Bool
 is-edge words level = case level of
   [] -> True
-  Leaf one : _ -> is-symbol "," one || any-word words one
+  Leaf one : _ -> is-sign "," one || any-word words one
   _ -> False
 
 -- Storing
@@ -303,7 +303,7 @@ settable table found = if found.generated then None else Some (Some (table, foun
 rows: List Tree -> List (List Tree)
 rows level = case level of
   Group row : rest -> row : rows rest
-  Leaf one : rest | is-symbol "," one -> rows rest
+  Leaf one : rest | is-sign "," one -> rows rest
   _ -> []
 
 stored-row: List (Option (Table, Column)) -> List Tree -> List Use

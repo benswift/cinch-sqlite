@@ -25,10 +25,11 @@ done.
   again, and [podunk](https://github.com/benswift/podunk) has some.
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
-- **The compiler that's written in Cinch.** The example builds with it at
-  `75424ede` and gives the same output, once all modules are in one file. The
-  tests don't yet, because it has a `Show` for lists that clashes with theirs.
-  Done when all tests pass with both compilers in CI.
+- **The compiler that's written in Cinch.** The test programs and the example
+  pass with it too, at the same revision, with `mise run test:stage3 FOLDER`.
+  `cinch-sqlite` doesn't build with it yet, because it can't tell the type of a
+  record in some of the tool's lambdas. Done when it does, and CI runs both
+  compilers.
 - **M5, analysis.** Types of expressions, more parameters, columns that an outer
   join leaves alone, and how many rows a statement can give, so that fewer of
   them have to be written down.

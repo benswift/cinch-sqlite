@@ -13,9 +13,12 @@
 import data/list as list
 import data/option as option
 import data/string as string
+-- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+import meta/derive/eq
+import meta/derive/show
 import text/scan as scan
 
-import checker/tokens (Token, tokens, is-symbol)
+import checker/tokens (Token, tokens, is-sign)
 
 export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Place (..), Problem (..), read, shown
 
@@ -194,7 +197,7 @@ finished reading = case reading.draft of
     let
       closed = { ..reading, draft = None }
       text = string/join (list/reverse draft.body) "\n"
-      (before, others) = list/break (is-symbol ";") (tokens text)
+      (before, others) = list/break (is-sign ";") (tokens text)
     in case (before, list/last before) of
       (start : _, Some end) ->
         let
@@ -204,7 +207,7 @@ finished reading = case reading.draft of
             , first = draft.first + newlines (string/slice text 0 start.start)
             }
           added = { ..closed, statements = asked : closed.statements }
-        in if list/all (is-symbol ";") others then added
+        in if list/all (is-sign ";") others then added
           else problem draft.line (string/concat-all [draft.name, " has more than one statement"]) added
       _ -> problem draft.line (string/concat-all [draft.name, " has no SQL"]) closed
 

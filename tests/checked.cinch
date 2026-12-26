@@ -8,7 +8,7 @@ import sqlite/reflect
 
 import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error, Value, Null, Integer, Real, Text, Blob, Set, Unset)
-import support/check (run-cases, in-memory, because)
+import support/check (run-cases, in-memory, because, assert-list)
 import text/show (show)
 
 snapshot checked = "checked.json"
@@ -40,13 +40,13 @@ kinds db = do
   all <-? sqlite/query db things ()
   other <-? sqlite/query-one db retyped 3
   wrong <- sqlite/query-one db retyped 1
-  Ok [ assert-eq "the new keys" [1, 2] [one, two]
-     , assert-eq "each value comes back"
+  Ok [ assert-list "the new keys" [1, 2] [one, two]
+     , assert-list "each value comes back"
          [ "1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
          , "2 1 1.5e0 one 2 any - - - - NULL"
          , "3 0 0e0 bytes 0 0 - - - - NULL" ] (map shown all)
      , assert-eq "a text from bytes" (Some "bytes") words
-     , assert-eq "a text that can be missing" [Some "two", None] [some, none]
+     , assert-list "a text that can be missing" [Some "two", None] [some, none]
      , assert-eq "a value of any class" 2 count
      , assert-eq "types that the file gives" "0 0e0 bytes 3 -" (string/join
          [string/from-i64 other.anything, fraction other.whole, show other.words, string/from-i64 other.row-number, option/maybe "-" string/from-i64 other.maybe-whole] " ")
@@ -84,16 +84,16 @@ statements db = do
   ageless <-? sqlite/query-one db average-age 2000
   _ <-? sqlite/exec-each db add-page [AddPageParams { title = "SQL", body = "tables of rows" }, AddPageParams { title = "Cinch", body = "types" }]
   pages <-? sqlite/query db pages-about "rows"
-  Ok [ assert-eq "one parameter in two places" ["Ada", "Bob"] (map (\one -> one.name) same)
-     , assert-eq "two statements with one record" ["Ada", "Bob", "Cy"] (map name-of (list/append same young))
-     , assert-eq "a parameter that's NULL" [1] nickless
-     , assert-eq "and one that isn't" [3] nicked
-     , assert-eq "EXISTS" [1, 0] [friendly, alone]
-     , assert-eq "a WITH, with a column that the checker takes to be possibly NULL" [Some "Ada"] further
-     , assert-eq "VALUES" [1, 2, 3] numbers
+  Ok [ assert-list "one parameter in two places" ["Ada", "Bob"] (map (\one -> one.name) same)
+     , assert-list "two statements with one record" ["Ada", "Bob", "Cy"] (map name-of (list/append same young))
+     , assert-list "a parameter that's NULL" [1] nickless
+     , assert-list "and one that isn't" [3] nicked
+     , assert-list "EXISTS" [1, 0] [friendly, alone]
+     , assert-list "a WITH, with a column that the checker takes to be possibly NULL" [Some "Ada"] further
+     , assert-list "VALUES" [1, 2, 3] numbers
      , assert-eq "REPLACE" (Some "Deutsch") (option/map (\one -> one.name) german)
-     , assert-eq "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)
-     , assert-eq "a change" [3] (map (\one -> one.id) renamed)
+     , assert-list "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)
+     , assert-list "a change" [3] (map (\one -> one.id) renamed)
      , assert-eq "a value of any class" (Integer 5) loose.what
      , assert-eq "an average" (Some "7.833333333333333e1") (option/map fraction age)
      , assert "an average of nothing" (option/is-none ageless)
@@ -121,7 +121,7 @@ tables db = do
   Ok [ assert-eq "a new row, with what SQLite chose" "1 Ada - 1815 home - 1 A" (person ada)
      , assert-eq "a new row, with its own values" "9 Bob B 1970 - two - B" (person bob)
      , because "a key that's taken" "UNIQUE constraint failed: person.id" twice
-     , assert-eq "whether there was such a row" [True, False, True, False, True, False] [changed, nobody, same, nobody-same, gone, gone-again]
+     , assert-list "whether there was such a row" [True, False, True, False, True, False] [changed, nobody, same, nobody-same, gone, gone-again]
      , assert-eq "a changed row" (Some "9 Robert - 1970 - two 7 R") (option/map person robert)
      , assert-eq "no such row" True (option/is-none nothing)
      , assert-eq "all of it left to SQLite" ("empty", Some 5) (empty.body, empty.at)

@@ -8,7 +8,7 @@ import text/show (Show, show)
 import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error)
 
-export run-cases, in-memory, failing, because
+export run-cases, in-memory, failing, because, assert-list
 
 -- | Print what happened, and give the process its exit code.
 run-cases: List test/Case -> [IO] Int
@@ -35,6 +35,11 @@ failing: forall a. String -> (Error -> Bool) -> Result Error a -> test/Check
 failing label expected outcome = case outcome of
   Ok _ -> test/assert (string/concat label ": it didn't fail") False
   Err failed -> test/assert (string/concat-all [label, ": ", sqlite/message failed]) (expected failed)
+
+-- | `assert-eq` for lists. The compiler that's written in Cinch can't tell what a list in
+-- brackets is if any type would do.
+assert-list: (shown: Show a) => (comparable: Eq a) => String -> List a -> List a -> test/Check
+assert-list label expected found = test/assert-eq label expected found
 
 -- | Whether it failed with this message.
 because: forall a. String -> String -> Result Error a -> test/Check

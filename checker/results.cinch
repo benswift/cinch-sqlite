@@ -16,7 +16,7 @@ import checker/describe (Description, Origin)
 import checker/schema as schema
 import checker/schema (Schema, Table, Column, View)
 import checker/source (Class, Whole, Fraction, Anything, class-name, Given)
-import checker/tokens (Token, Tree, Leaf, Group, tokens, flat, leaves, every, between-commas, is-word, any-word, is-symbol, named)
+import checker/tokens (Token, Tree, Leaf, Group, tokens, flat, leaves, every, between-commas, is-word, any-word, is-sign, named)
 
 export Known (..), Outcome (..), known, decided
 
@@ -111,7 +111,7 @@ aggregates schema level = case level of
 -- | `max(a, b)` and `min(a, b)` only look at one row.
 is-aggregate: Schema -> Token -> List Tree -> Bool
 is-aggregate schema one inner = case named one of
-  Some name -> list/elem name schema.aggregates && not (list/elem name ["max", "min"] && list/any (is-symbol ",") (leaves inner))
+  Some name -> list/elem name schema.aggregates && not (list/elem name ["max", "min"] && list/any (is-sign ",") (leaves inner))
   None -> False
 
 -- | What follows a function without its FILTER.
@@ -192,7 +192,7 @@ aligned count expressions =
 
 is-star: List Tree -> Bool
 is-star expression = case list/last expression of
-  Some (Leaf one) -> is-symbol "*" one
+  Some (Leaf one) -> is-sign "*" one
   _ -> False
 
 -- | Whether an expression has no subquery. If SQLite says which column such an expression

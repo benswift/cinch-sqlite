@@ -3,6 +3,9 @@ import data/list as list
 import data/nat as nat
 import data/option as option
 import data/string as string
+-- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+import meta/derive/eq
+import meta/derive/show
 import text/scan as scan
 
 import checker/source (Class, Whole, Fraction, Words, Raw, Anything)

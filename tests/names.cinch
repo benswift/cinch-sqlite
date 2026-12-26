@@ -4,7 +4,7 @@ import sqlite/reflect
 
 import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error, Unset)
-import support/check (run-cases, in-memory)
+import support/check (run-cases, in-memory, assert-list)
 
 snapshot names = "names.json"
 
@@ -23,5 +23,5 @@ taken db = do
   bound <-? sqlite/query-one db positional (PositionalParams { map = added.map, value = "one" })
   hidden <-? sqlite/query-one db private (Some 7)
   Ok [ assert-eq "a name that starts with a line" (Some 7) hidden.private
-     , assert-eq "statements called after functions" ["one", "one", "one"] [mapped.value, queried.value, bound.value]
+     , assert-list "statements called after functions" ["one", "one", "one"] [mapped.value, queried.value, bound.value]
      , assert-eq "a column called after a constructor" 1 added.row ]

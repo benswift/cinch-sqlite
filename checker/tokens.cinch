@@ -7,9 +7,12 @@ import algebra/semigroup
 import data/char as char
 import data/list as list
 import data/string as string
+-- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+import meta/derive/eq
+import meta/derive/show
 import text/scan as scan
 
-export Kind (..), Token (..), Tree (..), tokens, trees, is-word, any-word, is-symbol, named
+export Kind (..), Token (..), Tree (..), tokens, trees, is-word, any-word, is-sign, named
 export flat, leaves, every, after, between-commas, and-then
 
 data Kind
@@ -20,8 +23,9 @@ data Kind
   | Literal
   -- ^ a number, a text or a blob
   | Parameter
-  -- ^ with the sign before its name
-  | Symbol
+  -- ^ with what's before its name, as in `:id`
+  | Sign
+  -- ^ an operator, a bracket or a comma
   deriving (Eq, Show)
 
 -- | The offsets count characters.
@@ -82,8 +86,8 @@ begin at c rest found =
     else if char/is-ascii-digit c then scan-from (Inside Literal at [c]) (at + 1) rest found
     else if in-name c then scan-from (Inside Word at [c]) (at + 1) rest found
     else case rest of
-      d : more | list/elem (string/pack [c, d]) pairs -> scan-from Between (at + 2) more (token Symbol at (at + 2) [d, c] : found)
-      _ -> scan-from Between (at + 1) rest (token Symbol at (at + 1) [c] : found)
+      d : more | list/elem (string/pack [c, d]) pairs -> scan-from Between (at + 2) more (token Sign at (at + 2) [d, c] : found)
+      _ -> scan-from Between (at + 1) rest (token Sign at (at + 1) [c] : found)
 
 pairs: List String
 pairs = ["<=", ">=", "<>", "!=", "==", "||", "<<", ">>", "->"]
@@ -115,8 +119,8 @@ nest: List Token -> List Tree -> List (List Tree) -> List Tree
 nest left here outer = case left of
   [] -> list/reverse (list/foldl (\inner around -> Group (list/reverse inner) : around) here outer)
   one : rest ->
-    if is-symbol "(" one then nest rest [] (here : outer)
-      else if is-symbol ")" one then case outer of
+    if is-sign "(" one then nest rest [] (here : outer)
+      else if is-sign ")" one then case outer of
         around : further -> nest rest (Group (list/reverse here) : around) further
         [] -> nest rest here []
       else nest rest (Leaf one : here) outer
@@ -128,8 +132,8 @@ is-word keyword one = one.kind == Word && scan/string-upcase-ascii one.text == k
 any-word: List String -> Token -> Bool
 any-word words one = list/any (\word -> is-word word one) words
 
-is-symbol: String -> Token -> Bool
-is-symbol text one = one.kind == Symbol && one.text == text
+is-sign: String -> Token -> Bool
+is-sign text one = one.kind == Sign && one.text == text
 
 -- | The name that a token can be, in lower case. SQLite's names don't differ by case.
 named: Token -> Option String
@@ -176,7 +180,7 @@ between-commas level = parts-of level []
 parts-of: List Tree -> List Tree -> List (List Tree)
 parts-of level backwards = case level of
   [] -> [list/reverse backwards]
-  Leaf one : rest -> if is-symbol "," one then list/reverse backwards : parts-of rest [] else parts-of rest (Leaf one : backwards)
+  Leaf one : rest -> if is-sign "," one then list/reverse backwards : parts-of rest [] else parts-of rest (Leaf one : backwards)
   Group inner : rest -> parts-of rest (Group inner : backwards)
 
 and-then: forall a b. (a -> Option b) -> Option a -> Option b
