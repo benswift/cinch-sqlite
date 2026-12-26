@@ -92,8 +92,8 @@ something, in a database that has others.
   `migrate` or `pending`. If a table or a column is missing, the statements that
   use it fail when they run. Rows of another type fail when they're read.
 - Which CHECK constraints the database has, how it sorts the text of a column,
-  how it computes a generated column, and what its views and triggers do.
-  `migrate` doesn't compare them.
+  how it computes a generated column or a default, and what its views and
+  triggers do. `migrate` doesn't compare them.
 - What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
   only when it's stored in a STRICT table.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when

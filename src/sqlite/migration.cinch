@@ -193,12 +193,14 @@ as-option outcome = case outcome of
 
 -- | A schema as a JSON array, with pairs of an object's name and one thing about it. It's the
 -- same for two databases if they have the same tables, columns, keys, references, indexes and
--- triggers, however the SQL that made them was written. It has no CHECK constraints, and says
--- of a view or a trigger only that it's there.
+-- triggers, however the SQL that made them was written. It has no CHECK constraints or lengths
+-- of types, and says of a view, a trigger or a default that's computed only that it's there.
 shape: forall access. Ref (Conn access) -> [IO] Result Error String
 shape conn = query-one conn (dynamic (string/concat-all ["WITH ", lines, " SELECT json_group_array(json_array(object, says)) FROM (SELECT object, says FROM line ORDER BY object, says)"]) (\each -> row/text each 0)) []
 
 -- | Only pragmas can say this, and all versions of SQLite since 3.38 say it in the same words.
+-- They give a type and a default as the SQL has them, with its spaces and comments. So this
+-- leaves out what's in the brackets of a type, and an expression.
 lines: String
 lines = """
   thing (name, kind, sql, is_strict, is_keyed) AS (
@@ -210,8 +212,13 @@ lines = """
     SELECT name, kind || iif(kind = 'table' AND sql LIKE '%AUTOINCREMENT%', ' AUTOINCREMENT', '') || iif(is_strict, ' STRICT', '')
       || iif(is_keyed, ' WITHOUT ROWID', '') FROM thing
     UNION ALL
-    SELECT t.name, 'column ' || (c.cid + 1) || ': ' || c.name || iif(c.type = '', '', ' ' || upper(c.type)) || iif(c."notnull", ' NOT NULL', '')
-      || iif(c.pk, ', key ' || c.pk, '') || ifnull(', default ' || c.dflt_value, '') || iif(c.hidden > 1, ', generated', '')
+    SELECT t.name, 'column ' || (c.cid + 1) || ': ' || c.name || iif(c.type = '', '', ' ' || upper(rtrim(substr(c.type, 1, instr(c.type || '(', '(') - 1))))
+      || iif(c."notnull", ' NOT NULL', '') || iif(c.pk, ', key ' || c.pk, '')
+      || ifnull(', default ' || CASE
+        WHEN replace(c.dflt_value, '''''', '') GLOB '''*''' AND replace(c.dflt_value, '''''', '') NOT GLOB '''*''*''' THEN c.dflt_value
+        WHEN ltrim(c.dflt_value, '-+ ') GLOB '*[^.0-9A-Za-z_'']*' THEN '(...)'
+        ELSE upper(replace(c.dflt_value, ' ', ''))
+      END, '') || iif(c.hidden > 1, ', generated', '')
     FROM thing AS t, pragma_table_xinfo(t.name, 'main') AS c WHERE t.kind <> 'view' AND c.hidden <> 1
     UNION ALL
     SELECT iif(i.origin = 'c', i.name, t.name), iif(i."unique", 'unique ', '') || iif(i.origin = 'c', 'index on ' || t.name || ' ', '') || '('

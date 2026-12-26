@@ -26,8 +26,9 @@ main = do
   nested <- in-memory "inside a transaction" inside
   settings <- in-memory "foreign keys" keys
   ending <- in-memory "a migration that ends the transaction" early-end
+  spelt <- in-memory "a table in other words" respelled
   file <- on-disk
-  run-cases [new, old, found, strange, broken, dangling, mended, ahead, altered, drifted, nested, settings, ending, file]
+  run-cases [new, old, found, strange, broken, dangling, mended, ahead, altered, drifted, nested, settings, ending, spelt, file]
 
 all-names: List String
 all-names = ["0001-first", "0002-emails", "0003-years", "0004-nicks"]
@@ -237,6 +238,21 @@ early-end db = do
   known <-? recorded db
   Ok [ because "it doesn't pass for a success" "an earlier error undid the transaction that it's in" outcome
      , assert-list "and isn't recorded" [] known ]
+
+-- | A database can have the tables of a file from before that was laid out again.
+respelled: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+respelled db = do
+  first <-? shape-of db "CREATE TABLE a (b DECIMAL(10,5) DEFAULT -1, c TEXT DEFAULT current_date, d TEXT DEFAULT (strftime('%Y','now')), e TEXT DEFAULT 'It''s  so', f BLOB DEFAULT x'0a', g TEXT DEFAULT ('a'||'b'), h TEXT DEFAULT '')"
+  again <-? shape-of db "create table a (b decimal (10, 5) default - 1, c text default CURRENT_DATE, d text default (\n  strftime('%Y', 'now' /* in UTC */)\n), e text default ('It''s  so'), f blob default x'0a', g text default ('a' || 'b'), h text default '')"
+  Ok [ assert-eq "what it says" "[[\"a\",\"column 1: b DECIMAL, default -1\"],[\"a\",\"column 2: c TEXT, default CURRENT_DATE\"],[\"a\",\"column 3: d TEXT, default (...)\"],[\"a\",\"column 4: e TEXT, default 'It''s  so'\"],[\"a\",\"column 5: f BLOB, default X'0A'\"],[\"a\",\"column 6: g TEXT, default (...)\"],[\"a\",\"column 7: h TEXT, default ''\"],[\"a\",\"table\"]]" first
+     , assert-eq "the same for both" first again ]
+
+shape-of: Ref (Conn ReadWrite) -> String -> [IO] Result Error String
+shape-of db sql = do
+  _ <-? sqlite/exec-script db sql
+  found <-? shape db
+  _ <-? sqlite/exec-script db "DROP TABLE a"
+  Ok found
 
 -- Files
 
