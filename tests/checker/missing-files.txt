@@ -1,0 +1,3 @@
+tests/checker/none.sql: there's no such file
+tests/checker: it's a folder
+exit 1

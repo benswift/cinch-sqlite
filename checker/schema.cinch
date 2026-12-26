@@ -1,5 +1,7 @@
 -- What SQLite says of a schema.
 import data/list as list
+import data/nat as nat
+import data/option as option
 import data/string as string
 import text/scan as scan
 
@@ -8,7 +10,7 @@ import sqlite as sqlite
 import sqlite (Conn, Error, Row, Value, Text)
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..), Link (..)
-export read, dump, table-named, column-named
+export read, dump, table-named, column-named, is-same
 
 data Schema =
   { tables: List Table
@@ -40,7 +42,7 @@ data Column =
   , holds: Option Class
   -- ^ what it always holds if it isn't NULL, where SQLite sees to that
   , nullable: Bool
-  , key: I64
+  , key: Nat
   -- ^ its place in the primary key, or 0
   , numbers-rows: Bool
   -- ^ whether it's another name for the row's number, which SQLite can choose
@@ -103,7 +105,7 @@ complete db table = do
     size <-? sqlite/integer row 6
     let numbers-rows = key == 1 && size == 1 && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
     Ok (Column
-      { name, declared, key, default, numbers-rows
+      { name, declared, key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
       , holds = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
       , nullable = not (required || numbers-rows)
       , generated = hidden == 2 || hidden == 3

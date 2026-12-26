@@ -49,7 +49,7 @@ of-table found name = option/maybe [] (\table -> map shown table.columns) (schem
 shown: Column -> String
 shown one = string/concat-all
   [ one.name, " ", option/maybe "-" class-name one.holds, if one.nullable then "" else " not-null"
-  , if one.key == 0 then "" else " key-" <> string/from-i64 one.key, if one.numbers-rows then " numbers-rows" else ""
+  , if one.key == 0 then "" else " key-" <> string/from-nat one.key, if one.numbers-rows then " numbers-rows" else ""
   , option/maybe "" (\text -> " default " <> text) one.default
   , if one.generated then " generated" else "", if one.hidden then " hidden" else "" ]
 

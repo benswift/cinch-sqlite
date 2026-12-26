@@ -1,0 +1,5 @@
+-- A comment
+CREATE TABLE one (id INTEGER PRIMARY KEY) STRICT;
+
+-- another
+CREATE TABLE two (id NUMBER) STRICT;

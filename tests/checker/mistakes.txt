@@ -1,0 +1,36 @@
+tests/checker/mistakes.sql:2: there's no table "people"
+tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
+tests/checker/mistakes.sql:2: "grown" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
+tests/checker/mistakes.sql:6: unknown-column: no such column: nane
+tests/checker/mistakes.sql:10: unknown-table: no such table: people
+tests/checker/mistakes.sql:13: ambiguous: ambiguous column name: name
+tests/checker/mistakes.sql:16: syntax: near "person": syntax error
+tests/checker/mistakes.sql:18: computed: column "loud" could hold anything, because it's computed. Say what it holds, as in "-- gives: loud INTEGER"
+tests/checker/mistakes.sql:21: computed-alone: column "upper(name)" could hold anything, because it's computed. Say what it holds, as in "-- gives: INTEGER"
+tests/checker/mistakes.sql:24: not-strict: column "what" could hold anything, because loose isn't STRICT. Say what it holds, as in "-- gives: what INTEGER"
+tests/checker/mistakes.sql:27: several-places: column "id" could hold anything, because its rows come from more than one place. Say what it holds, as in "-- gives: id INTEGER"
+tests/checker/mistakes.sql:30: wrong-type: column "id" can't be TEXT: person.id holds INTEGER
+tests/checker/mistakes.sql:30: wrong-type: column "name" can't be REAL: person.name holds TEXT
+tests/checker/mistakes.sql:34: no-such-column: there's no column "nmae" for "gives:"
+tests/checker/mistakes.sql:38: which-column: "gives:" has to name the column, unless there's only one
+tests/checker/mistakes.sql:38: which-column: column "loud" could hold anything, because it's computed. Say what it holds, as in "-- gives: loud INTEGER"
+tests/checker/mistakes.sql:42: unnamed: column "count(*)" needs a name, as in "count(*) AS total"
+tests/checker/mistakes.sql:45: same-name: two columns would be the field "id". Give one of them another name
+tests/checker/mistakes.sql:48: unknown-parameter: :size could hold anything here. Say what it holds, as in "-- takes: size INTEGER"
+tests/checker/mistakes.sql:51: wrong-parameter: :id can't be TEXT: person.id holds INTEGER
+tests/checker/mistakes.sql:55: two-kinds: :it is used with person.name, which holds TEXT, and with person.age, which holds INTEGER
+tests/checker/mistakes.sql:58: not-null: :name can't be NULL: person.name never is
+tests/checker/mistakes.sql:62: no-such-parameter: there's no parameter "nmae" for "takes:"
+tests/checker/mistakes.sql:66: numbered: parameter ? needs a name, as in :id, because there are several
+tests/checker/mistakes.sql:69: told-twice: :id is described twice
+tests/checker/mistakes.sql:74: "id NUMBER" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL
+tests/checker/mistakes.sql:78: UTF8 is only for parameters: a column of text is TEXT
+tests/checker/mistakes.sql:81: Not-Kebab: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves
+tests/checker/mistakes.sql:84: where: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves
+tests/checker/mistakes.sql:87: two-statements has more than one statement
+tests/checker/mistakes.sql:90: a-setting: only statements that read or change rows can be checked
+tests/checker/mistakes.sql:93: nothing has no SQL
+tests/checker/mistakes.sql:95: person-row: its rows aren't like the other rows that are called PersonRow. Give the same columns in the same order, or name them differently with "-- row:"
+tests/checker/mistakes.sql:102: once: something else has this name
+tests/checker/mistakes.sql:105: person-table: something else has this name
+exit 1

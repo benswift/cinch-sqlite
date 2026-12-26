@@ -1,0 +1,106 @@
+-- Each of these is wrong. mistakes.txt has what the tool says of them.
+-- table: people, loose, grown, person
+
+-- name: unknown-column
+SELECT id,
+  nane
+FROM person;
+
+-- name: unknown-table
+SELECT id FROM people;
+
+-- name: ambiguous
+SELECT name FROM person JOIN pet ON owner = person.id;
+
+-- name: syntax
+SELECT id FORM person WHERE id = 1;
+
+-- name: computed
+SELECT id, upper(name) AS loud FROM person;
+
+-- name: computed-alone
+SELECT upper(name) FROM person;
+
+-- name: not-strict
+SELECT id, what FROM loose;
+
+-- name: several-places
+SELECT id FROM person UNION SELECT name FROM pet;
+
+-- name: wrong-type
+-- gives: id TEXT, name REAL
+SELECT id, name FROM person;
+
+-- name: no-such-column
+-- gives: nmae TEXT
+SELECT name FROM person;
+
+-- name: which-column
+-- gives: TEXT
+SELECT id, upper(name) AS loud FROM person;
+
+-- name: unnamed
+SELECT id, count(*) FROM person GROUP BY id;
+
+-- name: same-name
+SELECT person.id, pet.id FROM person JOIN pet ON owner = person.id;
+
+-- name: unknown-parameter
+SELECT id FROM person WHERE length(name) = :size;
+
+-- name: wrong-parameter
+-- takes: id TEXT
+SELECT name FROM person WHERE id = :id;
+
+-- name: two-kinds
+SELECT id FROM person WHERE name = :it OR age = :it;
+
+-- name: not-null
+-- takes: name TEXT?
+UPDATE person SET name = :name;
+
+-- name: no-such-parameter
+-- takes: nmae TEXT
+SELECT id FROM person WHERE name = :name;
+
+-- name: numbered
+SELECT id FROM person WHERE name = ? AND age = ?;
+
+-- name: told-twice
+-- takes: id INTEGER, id INTEGER?
+SELECT name FROM person WHERE id = :id;
+
+-- name: wrong-kind
+-- takes: id NUMBER
+SELECT name FROM person WHERE id = :id;
+
+-- name: bytes-out
+-- gives: name UTF8
+SELECT name FROM person;
+
+-- name: Not-Kebab
+SELECT 1;
+
+-- name: where
+SELECT id FROM person;
+
+-- name: two-statements
+SELECT id FROM person; SELECT id FROM pet;
+
+-- name: a-setting
+PRAGMA user_version;
+
+-- name: nothing
+
+-- name: person-row
+-- row: person
+SELECT id, name FROM person;
+
+-- name: once
+SELECT id FROM person;
+
+-- name: once
+SELECT id FROM pet;
+
+-- name: person-table
+SELECT id FROM person;

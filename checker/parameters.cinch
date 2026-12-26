@@ -316,7 +316,7 @@ settled name places given = case (given, places) of
   (Some said, _) -> case list/find-map (against name said) places of
     Some why -> Err why
     None -> Ok (said.holds, said.nullable)
-  (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it does, as in \"-- takes: ", bare name, " INTEGER\""])
+  (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER\""])
   (None, first : rest) -> case list/find (\one -> one.holds /= first.holds) rest of
     Some other -> Err (string/concat-all [name, " is used with ", first.beside, ", which holds ", class-name first.holds, ", and with ", other.beside, ", which holds ", class-name other.holds])
     None -> Ok (first.holds, list/all (\one -> one.nullable) places)

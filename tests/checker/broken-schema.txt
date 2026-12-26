@@ -1,0 +1,2 @@
+tests/checker/broken-schema.sql:5: unknown datatype for two.id: "NUMBER"
+exit 1

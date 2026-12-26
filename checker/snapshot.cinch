@@ -1,0 +1,129 @@
+-- The file that the compiler reads: a JSON object with a list for each table of facts in
+-- `sqlite/catalog`. Each fact is on a line of its own, so that a change to a statement is a
+-- change to its lines.
+import algebra/semigroup
+import data/json (Json, JStr, JNum, JBool, JObj, JObjEnd)
+import data/list as list
+import data/nat as nat
+import data/option as option
+import data/string as string
+import text/json as json
+
+import checker/bindings (Bindings, Statement-binding, Table-binding, Field)
+import checker/schema (Schema, Table, Column, Index, Part, Reference, Link, View, Virtual)
+import checker/source (Class, class-name)
+
+export render
+
+render: (version: String) -> (schema: String) -> Bindings -> String
+render version schema bindings =
+  let
+    tables = bindings.tables
+    statements = bindings.statements
+  in string/concat-all
+    [ "{\n"
+    , string/join (map facts
+        [ ("SqliteSnapshotFact", [[("format", JNum 1), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
+        , ("SqliteTableFact", map table-fact tables)
+        , ("SqliteColumnFact", list/concat-map column-facts tables)
+        , ("SqliteIndexFact", list/concat-map (\one -> map (index-fact one.table) one.table.indexes) tables)
+        , ("SqliteIndexColumnFact", list/concat-map (\one -> list/concat-map part-facts one.table.indexes) tables)
+        , ("SqliteForeignKeyFact", list/concat-map (\one -> list/concat-map (reference-facts one.table) (list/indexed one.table.references)) tables)
+        , ("SqliteStatementFact", map statement-fact statements)
+        , ("SqliteParameterFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.takes)) statements)
+        , ("SqliteResultFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.gives)) statements)
+        ]) ",\n"
+    , "\n}\n" ]
+
+facts: (String, List (List (String, Json))) -> String
+facts (name, all) =
+  if list/is-empty all then string/concat-all ["  \"", name, "\": []"]
+    else string/concat-all ["  \"", name, "\": [\n    ", string/join (map (\one -> json/print (object one)) all) ",\n    ", "\n  ]"]
+
+object: List (String, Json) -> Json
+object fields = list/foldr (\(name, value) rest -> JObj name value rest) JObjEnd fields
+
+number: Nat -> Json
+number count = JNum (nat/to-int count)
+
+optional: Option String -> Json
+optional text = JStr (option/from "" text)
+
+table-fact: Table-binding -> List (String, Json)
+table-fact one =
+  [ ("table_name", JStr one.table.name)
+  , ("kind", JStr (case one.table.shape of
+      View -> "view"
+      Virtual -> "virtual"
+      _ -> "table"))
+  , ("is_strict", JBool one.table.strict)
+  , ("has_rowid", JBool one.table.rowid)
+  , ("types_name", optional one.base)
+  , ("value_name", JStr one.value)
+  , ("sql", JStr one.table.sql) ]
+
+column-facts: Table-binding -> List (List (String, Json))
+column-facts one = map (\(at, (column, field)) ->
+  [ ("table_name", JStr one.table.name)
+  , ("ordinal", number at)
+  , ("column_name", JStr column.name)
+  , ("field_name", JStr field)
+  , ("declared_type", JStr column.declared)
+  , ("holds", JStr (option/maybe "" class-name column.holds))
+  , ("is_nullable", JBool column.nullable)
+  , ("key_position", number column.key)
+  , ("numbers_rows", JBool column.numbers-rows)
+  , ("has_default", JBool (option/is-some column.default))
+  , ("default_sql", optional column.default)
+  , ("is_generated", JBool column.generated)
+  , ("is_hidden", JBool column.hidden) ]) (list/indexed (list/zip one.table.columns one.fields))
+
+index-fact: Table -> Index -> List (String, Json)
+index-fact table one =
+  [ ("index_name", JStr one.name)
+  , ("table_name", JStr table.name)
+  , ("is_unique", JBool one.unique)
+  , ("is_partial", JBool one.partial)
+  , ("origin", JStr (case one.origin of
+      "pk" -> "primary key"
+      "u" -> "unique"
+      _ -> "index"))
+  , ("sql", optional one.sql) ]
+
+-- | An expression has no column name.
+part-facts: Index -> List (List (String, Json))
+part-facts one = map (\(at, part) ->
+  [ ("index_name", JStr one.name)
+  , ("ordinal", number at)
+  , ("column_name", optional part.column)
+  , ("is_descending", JBool part.descending)
+  , ("collation", JStr part.collation) ]) (list/indexed one.parts)
+
+reference-facts: Table -> (Nat, Reference) -> List (List (String, Json))
+reference-facts table (key, one) = map (\(at, link) ->
+  [ ("table_name", JStr table.name)
+  , ("key_number", number key)
+  , ("ordinal", number at)
+  , ("column_name", JStr link.column)
+  , ("parent_table", JStr one.parent)
+  , ("parent_column", optional link.parent-column)
+  , ("on_update", JStr one.on-update)
+  , ("on_delete", JStr one.on-delete) ]) (list/indexed one.links)
+
+statement-fact: Statement-binding -> List (String, Json)
+statement-fact one =
+  [ ("statement_name", JStr one.name)
+  , ("reads_only", JBool one.reads-only)
+  , ("params_type", optional one.params)
+  , ("row_type", optional one.row)
+  , ("makes_row", JBool (one.makes-row && option/is-some one.row))
+  , ("sql", JStr one.sql) ]
+
+field-fact: String -> (Nat, Field) -> List (String, Json)
+field-fact statement (at, one) =
+  [ ("statement_name", JStr statement)
+  , ("ordinal", number at)
+  , ("sql_name", JStr one.sql)
+  , ("field_name", JStr one.field)
+  , ("holds", JStr (class-name one.holds))
+  , ("is_nullable", JBool one.nullable) ]

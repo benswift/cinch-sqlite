@@ -251,19 +251,20 @@ is-end rest = case rest of
 decided: List Known -> List Given -> (List Outcome, List String)
 decided columns given =
   let
-    outcomes = map (settled given) columns
+    is-one = list/length columns == 1
+    outcomes = map (settled is-one given) columns
     strangers = list/filter-map (\one -> case one.name of
       Some name -> case list/length (list/filter (\column -> is-same column.name name) columns) of
         0 -> Some (string/concat-all ["there's no column \"", name, "\" for \"gives:\""])
         _ -> None
-      None -> if list/length columns == 1 then None else Some "\"gives:\" has to name the column, unless there's only one") given
+      None -> if is-one then None else Some "\"gives:\" has to name the column, unless there's only one") given
   in (list/filter-map from-ok outcomes, strangers <> list/filter-map from-err outcomes)
 
-settled: List Given -> Known -> Result String Outcome
-settled given column =
-  case (list/filter (\one -> option/maybe True (is-same column.name) one.name) given, column.holds) of
+settled: Bool -> List Given -> Known -> Result String Outcome
+settled is-one given column =
+  case (list/filter (\one -> option/maybe is-one (is-same column.name) one.name) given, column.holds) of
     ([], Ok holds) -> Ok (Outcome { name = column.name, holds, nullable = column.nullable })
-    ([], Err why) -> Err (string/concat-all ["column \"", column.name, "\" could hold anything, because ", why, ". Say what it does, as in \"-- gives: ", example column.name, "INTEGER\""])
+    ([], Err why) -> Err (string/concat-all ["column \"", column.name, "\" could hold anything, because ", why, ". Say what it holds, as in \"-- gives: ", example column.name, "INTEGER\""])
     ([one], Err _) -> Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })
     ([one], Ok holds) ->
       if holds == one.holds || holds == Anything || one.holds == Anything || (holds == Whole && one.holds == Fraction) then Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })

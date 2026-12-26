@@ -17,7 +17,7 @@ import text/scan as scan
 
 import checker/tokens (Token, tokens, is-symbol)
 
-export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Problem (..), read, newlines
+export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Place (..), Problem (..), read, shown
 
 -- | What a parameter or a column can hold.
 data Class
@@ -54,9 +54,11 @@ class-named name = case name of
 -- name it.
 data Given = { name: Option String, holds: Class, nullable: Bool }
 
+data Place = { file: String, line: Nat }
+
 data Asked =
   { name: String
-  , line: Nat
+  , place: Place
   , row: Option String
   , takes: List Given
   , gives: List Given
@@ -66,11 +68,14 @@ data Asked =
   }
 
 -- | A table whose types a program wants.
-data Wanted = { table: String, line: Nat }
+data Wanted = { table: String, place: Place }
 
 data Source = { tables: List Wanted, statements: List Asked }
 
-data Problem = { line: Nat, why: String }
+data Problem = { place: Place, why: String }
+
+shown: Problem -> String
+shown problem = string/concat-all [problem.place.file, ":", string/from-nat problem.place.line, ": ", problem.why]
 
 -- | A statement so far. Its lines are backwards.
 data Draft =
@@ -84,17 +89,18 @@ data Draft =
   }
 
 data Reading =
-  { draft: Option Draft
+  { file: String
+  , draft: Option Draft
   , tables: List Wanted
   , statements: List Asked
   , problems: List Problem
   -- ^ all three backwards
   }
 
-read: String -> (Source, List Problem)
-read text =
+read: (file: String) -> String -> (Source, List Problem)
+read file text =
   let
-    begun = Reading { draft = None, tables = [], statements = [], problems = [] }
+    begun = Reading { file, draft = None, tables = [], statements = [], problems = [] }
     ended = finished (from-line 1 (scan/string-split-on "\n" text) begun)
   in (Source { tables = list/reverse ended.tables, statements = list/reverse ended.statements }, list/reverse ended.problems)
 
@@ -110,7 +116,7 @@ with-line number line reading = case directive line of
     in { ..before, draft = Some (Draft { name, line = number, row = None, takes = [], gives = [], body = [], first = 0 }) }
   Some ("table", names) ->
     let before = finished reading
-    in { ..before, tables = list/append (list/reverse (map (\table -> Wanted { table, line = number }) (listed names))) before.tables }
+    in { ..before, tables = list/append (list/reverse (map (\table -> Wanted { table, place = Place { file = before.file, line = number } }) (listed names))) before.tables }
   Some (word, rest) -> about number word rest reading
   None -> case reading.draft of
     Some draft ->
@@ -132,7 +138,7 @@ about number word rest reading = case reading.draft of
   _ -> problem number (string/concat-all ["\"", word, ":\" has to come between the name of a statement and its SQL"]) reading
 
 problem: Nat -> String -> Reading -> Reading
-problem line why reading = { ..reading, problems = Problem { line, why } : reading.problems }
+problem line why reading = { ..reading, problems = Problem { place = Place { file = reading.file, line }, why } : reading.problems }
 
 -- | A comment such as `-- takes: id INTEGER`, as its word and what follows.
 directive: String -> Option (String, String)
@@ -193,7 +199,7 @@ finished reading = case reading.draft of
       (start : _, Some end) ->
         let
           asked = Asked
-            { name = draft.name, line = draft.line, row = draft.row, takes = draft.takes, gives = draft.gives
+            { name = draft.name, place = Place { file = reading.file, line = draft.line }, row = draft.row, takes = draft.takes, gives = draft.gives
             , sql = string/slice text start.start end.end
             , first = draft.first + newlines (string/slice text 0 start.start)
             }

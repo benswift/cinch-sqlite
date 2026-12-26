@@ -22,7 +22,7 @@ trap 'exit 1' INT TERM
 folder() {
     rm -rf "$root"
     root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
-    for entry in src/* checker tests/support "$(dirname "$1")"/*.json; do
+    for entry in src/* checker tests/support "$(dirname "$1")"/*.json "$(dirname "$1")"/../*.json; do
         [ ! -e "$entry" ] || ln -s "$PWD/$entry" "$root/"
     done
     cp "$1" "$root/entry.cinch"

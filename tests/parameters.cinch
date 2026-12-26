@@ -121,7 +121,7 @@ decided db = do
     by-age = "SELECT 1 FROM person WHERE age = :x"
     store-name = "UPDATE person SET name = :x"
     store-age = "UPDATE person SET age = :x"
-  Ok [ assert-eq "nothing to go by" ":x could hold anything here. Say what it does, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
+  Ok [ assert-eq "nothing to go by" ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
      , assert-eq "nothing to go by, but said" "TEXT?" (decide "SELECT :x" (said Words True))
      , assert-eq "two kinds" ":x is used with person.age, which holds INTEGER, and with person.name, which holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" None)
      , assert-eq "two kinds, but said" ":x can't be INTEGER: person.name holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Whole False))

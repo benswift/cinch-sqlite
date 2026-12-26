@@ -1,0 +1,226 @@
+-- cinch-sqlite: check a schema and the statements that use it, and write what the compiler
+-- needs to know of them.
+import algebra/semigroup
+import data/bytes as bytes
+import data/list as list
+import data/path (Path)
+import data/string as string
+import effect/fs as fs
+import effect/process as process
+import foreign/managed (with-alive)
+
+import checker/bindings (bindings)
+import checker/schema as schema
+import checker/snapshot (render)
+import checker/source (Source, Place, Problem, read, shown)
+import checker/tokens (tokens)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Failed, Failure)
+import sqlite/error (line-at)
+
+usage: String
+usage = """usage:
+  cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--statements FILE.sql...] [--check]
+  cinch-sqlite --dump DATABASE
+
+The first makes a database in memory from the schema, checks the statements with it, and
+writes the snapshot. The files are used in the order given. With --check it writes nothing,
+and fails if the snapshot isn't what it would write.
+
+The second prints the schema of a database, without its rows.
+"""
+
+data Command
+  | Check Work
+  | Dump String
+
+data Work = { snapshot: String, schema: List String, statements: List String, is-check: Bool }
+
+main: [IO] Int
+main = do
+  given <- process/args
+  case given of
+    Ok words | list/any (\word -> word == "--help" || word == "-h") words -> do
+      write 1 (usage <> "\n")
+      0
+    Ok words -> case command words of
+      Some (Check work) -> check work
+      Some (Dump path) -> dump path
+      None -> do
+        write 2 (usage <> "\n")
+        2
+    Err _ -> do
+      write 2 "the arguments aren't UTF-8\n"
+      2
+
+command: List String -> Option Command
+command words = case words of
+  ["--dump", path] -> Some (Dump path)
+  snapshot : rest ->
+    let work = options rest "" (Work { snapshot, schema = [], statements = [], is-check = False })
+    in case work of
+      Some found | not (string/has-prefix "-" snapshot) && not (list/is-empty found.schema) -> Some (Check found)
+      _ -> None
+  [] -> None
+
+-- | Files belong to the option before them.
+options: List String -> String -> Work -> Option Work
+options words option work = case words of
+  [] -> Some work
+  "--check" : rest -> options rest "" ({ ..work, is-check = True })
+  "--schema" : rest -> options rest "--schema" work
+  "--statements" : rest -> options rest "--statements" work
+  word : rest -> case option of
+    "--schema" -> options rest option ({ ..work, schema = list/append work.schema [word] })
+    "--statements" -> options rest option ({ ..work, statements = list/append work.statements [word] })
+    _ -> None
+
+check: Work -> [IO] Int
+check work = do
+  (schemas, unread) <- read-all work.schema
+  (sources, unread-too) <- read-all work.statements
+  case list/append unread unread-too of
+    _ : _ -> complain (list/append unread unread-too)
+    [] -> do
+      outcome <- on-schema schemas (\db -> compared db schemas sources)
+      case outcome of
+        Err problems -> complain problems
+        Ok text -> if work.is-check then compare-with work.snapshot text else save work.snapshot text
+
+-- | Each file with its text, and those that can't be read.
+read-all: List String -> [IO] (List (String, String), List String)
+read-all files = case files of
+  [] -> ([], [])
+  file : rest -> do
+    raw <- read-file file
+    (others, unread) <- read-all rest
+    case raw of
+      Err failed -> (others, string/concat-all [file, ": ", file-error failed] : unread)
+      Ok found -> case string/from-bytes found of
+        Some text -> ((file, text) : others, unread)
+        None -> (others, (file <> ": it isn't UTF-8") : unread)
+
+-- | `fs/read` runs out of memory on a folder.
+read-file: String -> [IO] Result fs/Error Bytes
+read-file file = do
+  kind <- fs/metadata (Path file)
+  case kind of
+    Err failed -> Err failed
+    Ok found -> case fs/file-meta-kind found of
+      fs/IsDirectory -> Err fs/IsADirectory
+      _ -> fs/read (Path file)
+
+file-error: fs/Error -> String
+file-error failed = case failed of
+  fs/NotFound -> "there's no such file"
+  fs/PermissionDenied -> "permission denied"
+  fs/IsADirectory -> "it's a folder"
+  _ -> "it can't be read or written"
+
+-- | Make a database from the files of a schema, and use it.
+on-schema: List (String, String) -> (Ref (Conn ReadWrite) -> [IO] Result (List String) String) -> [IO] Result (List String) String
+on-schema schemas act = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> Err [sqlite/message failed]
+    Ok db -> do
+      made <- make (borrow db) schemas
+      outcome <- (case made of
+        Ok _ -> act (borrow db)
+        Err problem -> Err [problem])
+      sqlite/close db
+      outcome
+
+make: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result String Unit
+make db schemas = case schemas of
+  [] -> Ok ()
+  (file, text) : rest -> do
+    made <- sqlite/exec-script db text
+    case made of
+      Ok _ -> make db rest
+      Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = sqlite/message failed }))
+
+-- | The line that an error in a script is about, or on which its statement begins.
+error-line: String -> Error -> Nat
+error-line text failed = case failed of
+  Failed known -> case known.offset of
+    Some at -> let (number, _) = line-at text (after-comments text at) in number
+    None -> 1
+  _ -> 1
+
+-- | A statement's comments belong to it for SQLite.
+after-comments: String -> Nat -> Nat
+after-comments text at = case string/from-bytes-range (string/to-bytes text) at (bytes/len (string/to-bytes text)) of
+  Some rest -> case tokens rest of
+    first : _ -> at + bytes/len (string/to-bytes (string/slice rest 0 first.start))
+    [] -> at
+  None -> at
+
+compared: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> [IO] Result (List String) String
+compared db schemas sources = do
+  known <- schema/read db
+  case known of
+    Err failed -> Err [sqlite/explain failed]
+    Ok found -> do
+      let
+        all = map (\(file, text) -> read file text) sources
+        source = Source { tables = list/concat-map (\(one, _) -> one.tables) all, statements = list/concat-map (\(one, _) -> one.statements) all }
+        misread = list/concat-map (\(_, problems) -> problems) all
+      (bound, wrong) <- bindings db found source
+      version <- sqlite/version
+      case list/append misread wrong of
+        [] -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) bound)
+        problems -> Err (list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources)
+
+by-line: List Problem -> List Problem
+by-line problems = list/sort-by (\one other ->
+  if one.place.line < other.place.line then LT else if one.place.line > other.place.line then GT else EQ) problems
+
+compare-with: String -> String -> [IO] Int
+compare-with file text = do
+  before <- read-file file
+  case before of
+    Ok raw | string/from-bytes raw == Some text -> 0
+    Err failed -> complain [string/concat-all [file, ": ", file-error failed]]
+    _ -> complain [file <> ": it's out of date. Run the same command without --check"]
+
+save: String -> String -> [IO] Int
+save file text = do
+  saved <- fs/write (Path file) (string/to-bytes text)
+  case saved of
+    Ok _ -> 0
+    Err failed -> complain [string/concat-all [file, ": ", file-error failed]]
+
+dump: String -> [IO] Int
+dump path = do
+  opened <- sqlite/open-read-only path
+  case opened of
+    Err failed -> complain [string/concat-all [path, ": ", sqlite/message failed]]
+    Ok db -> do
+      found <- schema/dump db
+      sqlite/close db
+      case found of
+        Ok text -> do
+          write 1 text
+          0
+        Err failed -> complain [string/concat-all [path, ": ", sqlite/message failed]]
+
+complain: List String -> [IO] Int
+complain problems = do
+  write 2 (string/concat-all (map (_ <> "\n") problems))
+  1
+
+foreign import ccall "write" write-raw: I32 -> I64 -> I64 -> [IO] I64
+
+write: I32 -> String -> [IO] Unit
+write stream text = write-from stream (string/to-bytes text) 0
+
+-- | Write what's left after an offset. There is nobody to tell if that fails.
+#[diverges]
+write-from: I32 -> Bytes -> I64 -> [IO] Unit
+write-from stream raw at =
+  let left = wrapping-sub-i64 (bytes/len-i64 raw) at
+  in if left > 0 then do
+      written <- with-alive raw (write-raw stream (wrapping-add-i64 (bytes-data raw) at) left)
+      if written > 0 then write-from stream raw (wrapping-add-i64 at written) else ()
+    else ()

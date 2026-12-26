@@ -1,0 +1,215 @@
+-- What the compiler is to make of a schema and its statements, or what's wrong with them.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+
+import checker/describe (Description, Origin, describe)
+import checker/names (field-name, type-name, is-value-name, is-plain, apart)
+import checker/parameters (Use, uses, settled, bare)
+import checker/results (Outcome, known, decided)
+import checker/schema as schema
+import checker/schema (Schema, Table, Column, Ordinary)
+import checker/source (Class, Given, Asked, Wanted, Source, Place, Problem)
+import checker/tokens (Tree, Token, trees, tokens, any-word)
+import sqlite as sqlite
+import sqlite (Conn, Error, Failed, Failure)
+import sqlite/error (line-at)
+
+export Field (..), Statement-binding (..), Table-binding (..), Bindings (..), bindings
+
+-- | A field of a record, or a value by itself.
+data Field =
+  { sql: String
+  -- ^ empty if SQLite made it up from an expression
+  , field: String
+  -- ^ empty for a value by itself
+  , holds: Class
+  , nullable: Bool
+  }
+  deriving (Eq)
+
+data Statement-binding =
+  { name: String
+  , place: Place
+  , sql: String
+  , reads-only: Bool
+  , takes: List Field
+  , params: Option String
+  -- ^ the type of what it takes, if that's a record
+  , gives: List Field
+  , row: Option String
+  , makes-row: Bool
+  -- ^ whether that type is made for this one, and not for a table or an earlier statement
+  }
+
+-- | A table with the field of each column. A program that wants its types gets them.
+data Table-binding =
+  { table: Table
+  , fields: List String
+  , base: Option String
+  -- ^ what the names of its types begin with
+  , value: String
+  -- ^ and those of its values
+  }
+
+data Bindings = { tables: List Table-binding, statements: List Statement-binding }
+
+bindings: forall access. Ref (Conn access) -> Schema -> Source -> [IO] (Bindings, List Problem)
+bindings db schema source = do
+  bound <- each (statement-binding db schema) source.statements
+  let
+    unwanted = list/filter-map (table-problem schema) source.tables
+    tables = map (table-binding source.tables) schema.tables
+    statements = list/concat-map (\one -> case one of
+      Ok found -> [found]
+      Err _ -> []) bound
+    problems = list/concat-map (\one -> case one of
+      Ok _ -> []
+      Err all -> all) bound
+    rows = list/filter-map table-row tables
+    (shared, unlike) = share rows statements
+  (Bindings { tables, statements = shared }, unwanted <> problems <> unlike <> repeated tables shared)
+
+each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
+each act all = case all of
+  [] -> []
+  one : rest -> do
+    here <- act one
+    others <- each act rest
+    here : others
+
+-- Tables
+
+table-problem: Schema -> Wanted -> Option Problem
+table-problem schema wanted = case schema/table-named schema wanted.table of
+  None -> Some (Problem { place = wanted.place, why = "there's no table \"" <> wanted.table <> "\"" })
+  Some table ->
+    if table.shape == Ordinary && table.strict then None
+      else Some (Problem { place = wanted.place, why = string/concat-all ["\"", table.name, "\" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold"] })
+
+table-binding: List Wanted -> Table -> Table-binding
+table-binding wanted table =
+  let is-wanted = list/any (\one -> schema/is-same one.table table.name) wanted
+  in Table-binding
+    { table, fields = apart (map (\column -> field-name column.name) table.columns)
+    , base = if is-wanted then Some (type-name table.name) else None
+    , value = field-name table.name
+    }
+
+-- | The record of a table's rows, if the program wants its types.
+table-row: Table-binding -> Option (String, List Field)
+table-row binding = case binding.base of
+  None -> None
+  Some base -> Some (base <> "Row", list/filter-map (\(column, field) -> case column.holds of
+    Some holds | not column.hidden -> Some (Field { sql = column.name, field, holds, nullable = column.nullable })
+    _ -> None) (list/zip binding.table.columns binding.fields))
+
+-- Statements
+
+statement-binding: forall access. Ref (Conn access) -> Schema -> Asked -> [IO] Result (List Problem) Statement-binding
+statement-binding db schema asked =
+  let
+    words = tokens asked.sql
+    wrong why = Problem { place = asked.place, why = string/concat-all [asked.name, ": ", why] }
+  in if not (is-value-name asked.name) then Err [wrong "a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves"]
+    else if not (list/any (any-word ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE"]) (list/take 1 words)) then Err [wrong "only statements that read or change rows can be checked"]
+    else do
+      described <- describe db asked.sql
+      case described of
+        Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", sqlite/message failed] }]
+        Ok description ->
+          let
+            statement = trees words
+            (takes, wrong-takes) = parameters schema statement asked.takes description.parameters
+            (outcomes, wrong-gives) = decided (known schema statement description) asked.gives
+            gives = map (\one -> Field { sql = one.name, field = field-name one.name, holds = one.holds, nullable = one.nullable }) outcomes
+            problems = wrong-takes <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
+            begins = type-name (option/from asked.name asked.row)
+            is-record = list/length gives > 1 || option/is-some asked.row
+          in if list/is-empty problems then Ok (Statement-binding
+              { name = asked.name, place = asked.place, sql = asked.sql, reads-only = description.reads-only, makes-row = True
+              , takes = if list/length takes > 1 then takes else map (\one -> Field { ..one, field = "" }) takes
+              , params = if list/length takes > 1 then Some (type-name asked.name <> "Params") else None
+              , gives = map (\one -> Field { ..one, sql = if is-plain one.sql then one.sql else "", field = if is-record then one.field else "" }) gives
+              , row = if is-record then Some (begins <> "Row") else None
+              })
+            else Err (map wrong (list/nub problems))
+
+-- | The line that SQLite's error is about.
+error-line: Asked -> Error -> Nat
+error-line asked failed = case failed of
+  Failed known -> case known.offset of
+    Some at -> let (number, _) = line-at asked.sql at in if number > 0 then asked.first + (number - 1) else asked.first
+    None -> asked.first
+  _ -> asked.first
+
+-- | What a statement takes, in the order of its parameters.
+parameters: Schema -> List Tree -> List Given -> List (Option String) -> (List Field, List String)
+parameters schema statement given names =
+  let
+    places = uses schema statement
+    named = map (\name -> option/from "?" name) names
+    is-one = list/length names == 1
+    said name = list/filter (\one -> option/maybe is-one (\its -> its == bare name) one.name) given
+    outcomes = map (\name -> parameter-field is-one (list/filter (\place -> place.parameter == name) places) (said name) name) named
+    strangers = list/filter-map (\one -> case one.name of
+      Some name -> if list/any (\its -> bare its == name) named then None else Some (string/concat-all ["there's no parameter \"", name, "\" for \"takes:\""])
+      None -> if is-one then None else Some "\"takes:\" has to name the parameter, unless there's only one") given
+    fields = list/concat-map (\one -> case one of
+      Ok field -> [field]
+      Err _ -> []) outcomes
+    problems = list/concat-map (\one -> case one of
+      Ok _ -> []
+      Err why -> [why]) outcomes
+  in (fields, strangers <> problems <> (if list/is-empty problems then same-field "parameters" fields else []))
+
+parameter-field: Bool -> List Use -> List Given -> String -> Result String Field
+parameter-field is-one places given name = case given of
+  _ : _ : _ -> Err (name <> " is described twice")
+  _ ->
+    if not is-one && not (is-plain (bare name)) then Err (string/concat-all ["parameter ", name, " needs a name, as in :id, because there are several"]) else case settled name places (list/head given) of
+      Ok (holds, nullable) -> Ok (Field { sql = name, field = field-name (bare name), holds, nullable })
+      Err why -> Err why
+
+-- | Columns whose names are the texts of expressions. SQLite doesn't promise to keep those.
+unnamed: List Field -> List String
+unnamed fields = if list/length fields < 2 then [] else list/filter-map (\one ->
+  if is-plain one.sql then None else Some (string/concat-all ["column \"", one.sql, "\" needs a name, as in \"", one.sql, " AS total\""])) fields
+
+same-field: String -> List Field -> List String
+same-field what fields = case fields of
+  [] -> []
+  one : rest -> (if list/any (\other -> other.field == one.field) rest then [string/concat-all ["two ", what, " would be the field \"", one.field, "\". Give one of them another name"]] else []) <> same-field what rest
+
+-- Together
+
+-- | Let statements with the same name for their rows share a record, which is the table's if
+-- there is one.
+share: List (String, List Field) -> List Statement-binding -> (List Statement-binding, List Problem)
+share taken statements = case statements of
+  [] -> ([], [])
+  one : rest -> case one.row of
+    None -> let (others, problems) = share taken rest in (one : others, problems)
+    Some row -> case list/lookup row taken of
+      None -> let (others, problems) = share ((row, one.gives) : taken) rest in (one : others, problems)
+      Some fields ->
+        let
+          (others, problems) = share taken rest
+          why = string/concat-all [one.name, ": its rows aren't like the other rows that are called ", row, ". Give the same columns in the same order, or name them differently with \"-- row:\""]
+        in ({ ..one, makes-row = False } : others, if alike fields one.gives then problems else Problem { place = one.place, why } : problems)
+
+alike: List Field -> List Field -> Bool
+alike some others =
+  list/length some == list/length others && list/all (\(one, other) -> one.field == other.field && one.holds == other.holds && one.nullable == other.nullable) (list/zip some others)
+
+-- | Names that two things would have.
+repeated: List Table-binding -> List Statement-binding -> List Problem
+repeated tables statements =
+  let taken = "schema" : list/concat-map (\one -> if option/is-some one.base then [one.value <> "-table", one.value <> "-unchanged"] else []) tables
+  in repeated-after taken statements
+
+repeated-after: List String -> List Statement-binding -> List Problem
+repeated-after taken statements = case statements of
+  [] -> []
+  one : rest -> (if list/elem one.name taken then [Problem { place = one.place, why = one.name <> ": something else has this name" }] else []) <> repeated-after (one.name : taken) rest

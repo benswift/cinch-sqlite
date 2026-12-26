@@ -14,9 +14,21 @@ _.path = [
 description = "Fetch and build the compiler and SQLite"
 run = "sh tools/setup.sh"
 
+[tasks.build]
+description = "Build cinch-sqlite as .work/cinch-sqlite"
+sources = ["checker/*.cinch", "src/**/*.cinch", "tools/*.sh", "tools/cinch-revision"]
+outputs = [".work/cinch-sqlite"]
+run = "sh tools/module.sh build checker/main.cinch .work/cinch-sqlite"
+
+[tasks.snapshots]
+description = "Write the snapshots of the tests and examples again"
+depends = ["build"]
+run = "sh tools/snapshots.sh"
+
 [tasks.test]
-description = "Run the test programs, and check that wrong programs don't compile"
-run = ["sh tools/test.sh", "sh tools/refuse.sh"]
+description = "Run the test programs, test cinch-sqlite, and check that wrong programs don't compile"
+depends = ["build"]
+run = ["sh tools/snapshots.sh --check", "sh tools/checker.sh", "sh tools/test.sh", "sh tools/refuse.sh"]
 
 [tasks."test:memory"]
 description = "Run the test programs with memory overwritten when it's freed, and SQLite checking its callers"

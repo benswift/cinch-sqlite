@@ -1,0 +1,61 @@
+-- The names that a schema and its statements get in Cinch.
+--
+-- They are made as in Cinch's Postgres package. `pet_owner` is the field `pet-owner` and
+-- begins the type names `PetOwnerRow` and so on. A dash can't come before a digit, so
+-- `line_2` is `line2`.
+import algebra/semigroup
+import data/char as char
+import data/list as list
+import data/string as string
+import meta/compiler (kebab-case, pascal-case)
+
+export field-name, type-name, is-value-name, is-plain, apart
+
+field-name: String -> String
+field-name sql =
+  let base = string/pack (join-digits (string/unpack (kebab-case sql)))
+  in case string/unpack base of
+    [] -> "column"
+    c : _ ->
+      if char/is-ascii-digit c then "col" <> base
+        else if list/elem base keywords then base <> "-col"
+        else base
+
+join-digits: List Char -> List Char
+join-digits name = case name of
+  c : d : rest -> if c == '-' && char/is-ascii-digit d then d : join-digits rest else c : join-digits (d : rest)
+  _ -> name
+
+-- | What the names of types begin with. Each has a word after it, so no keyword is left.
+type-name: String -> String
+type-name sql = case string/unpack (pascal-case sql) of
+  [] -> "Table"
+  c : rest -> if char/is-ascii-digit c then "Table" <> string/pack (c : rest) else string/pack (c : rest)
+
+-- | Whether a statement can have a name: words of small letters and digits with dashes
+-- between them, each of which starts with a letter.
+is-value-name: String -> Bool
+is-value-name name = field-name name == name && list/all (\c -> c == '-' || char/is-ascii-lower c || char/is-ascii-digit c) (string/unpack name)
+
+-- | Whether a column has a name of its own, and not the text of an expression.
+is-plain: String -> Bool
+is-plain name = case string/unpack name of
+  c : rest -> (char/is-ascii-alpha c || c == '_') && list/all (\d -> char/is-ascii-alpha-numeric d || d == '_' || d == '-' || d == ' ') rest
+  [] -> False
+
+-- | Tell the columns of a table apart: one whose name is taken gets its place after it.
+apart: List String -> List String
+apart names = list/reverse (apart-from names 0 [])
+
+apart-from: List String -> Nat -> List String -> List String
+apart-from names at taken = case names of
+  [] -> taken
+  name : rest -> apart-from rest (at + 1) ((if list/elem name taken then string/concat-all [name, "-c", string/from-nat at] else name) : taken)
+
+-- | What neither compiler takes as the name of a field or a function.
+keywords: List String
+keywords =
+  [ "as", "case", "catch", "ccall", "class", "codata", "component", "contract", "corec", "data", "do", "effect", "else", "erased", "export", "extend", "fact"
+  , "forall", "foreign", "forget", "generate", "handle", "handler", "if", "import", "in", "infix", "infixl", "infixr", "instance", "law", "let", "letrec", "macro"
+  , "meta", "module", "of", "opaque", "own", "prim", "proof", "record", "refine", "refines", "resolve", "resume", "return", "rewrite", "signature", "snapshot"
+  , "spec", "stage", "target", "then", "try", "type", "upgrade", "using", "when", "where", "with" ]
