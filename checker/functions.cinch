@@ -6,14 +6,15 @@
 import algebra/semigroup
 import data/list as list
 import data/option as option
+import data/string as string
 import text/scan as scan
 
 import checker/possible (
   Possible, any-of, because, blob, counted, fraction, never-null, nothing, null, number, or-null,
-  text, truth, whole-from
+  text, truth, whole-from, within
 )
 
-export scalar, aggregate, windowed, table-columns
+export scalar, with-texts, aggregate, windowed, table-columns
 
 -- | The most that a text or a blob can have, in bytes.
 longest: Int
@@ -74,6 +75,35 @@ scalar name arguments =
     else if is "sqlite_log" then Some (null, 0)
     else None
 
+-- | The same for arguments of which some are texts in the statement. A function for dates
+-- always knows what `now` is. With `subsec`, a number of seconds is a REAL.
+with-texts: String -> List (Possible, Option String) -> Option (Possible, Nat)
+with-texts name arguments =
+  let
+    is names = list/elem name (scan/string-words names)
+    times = if name == "strftime" then list/drop 1 arguments else arguments
+    is-now = is "date time datetime julianday unixepoch strftime" && (case times of
+      [] -> True
+      [(_, Some one)] -> scan/string-downcase-ascii one == "now"
+      _ -> False)
+    has-format = name /= "strftime" || (case arguments of
+      (_, Some format) : _ -> is-format (string/unpack format)
+      _ -> False)
+    is-subsec = \one -> list/elem (scan/string-downcase-ascii one) ["subsec", "subsecond"]
+    seconds = if list/any (\(_, one) -> option/maybe False is-subsec one) arguments then Possible { ..fraction, infinite = False }
+      else if list/any (\(value, one) -> option/is-none one && (value.words || value.raw)) arguments then
+        because "with 'subsec' as an argument it has a fraction" (Possible { ..number, fraction = True, zero = True })
+      else number
+    found = if name == "unixepoch" then Some (or-null seconds, list/length-nat arguments) else scalar name (map (\(value, _) -> value) arguments)
+  in if is-now && has-format then option/map (\(value, count) -> (never-null value, count)) found else found
+
+-- | Whether `strftime` knows every conversion in a format.
+is-format: List Char -> Bool
+is-format format = case format of
+  sign : letter : more | sign == '%' -> list/elem letter (string/unpack "deFfGgHIjJklmMpPRsSTuUVwWY%") && is-format more
+  sign : more -> sign /= '%' && is-format more
+  [] -> True
+
 -- | A part of a BLOB is one too, and a part of anything else is a text.
 part-of: Possible -> Possible
 part-of one = because "a part of a BLOB is one too" ({ ..nothing
@@ -87,7 +117,7 @@ from-json = because "a value in JSON can be any of these" ({ ..fraction, whole =
 absolute: Possible -> Possible
 absolute one =
   let from-text = one.words || one.raw
-  in because "the absolute value of a text is a REAL" ({ ..nothing
+  in because (if from-text then "the absolute value of a text is a REAL" else one.why) ({ ..nothing
     , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text
     , zero = one.zero || from-text, infinite = one.infinite || from-text })
 
@@ -105,7 +135,7 @@ aggregate is-empty name arguments =
     "count" -> Some counted
     "max" -> empty (never-null first)
     "min" -> empty (never-null first)
-    "sum" -> empty (because "a sum of texts can be either" ({ ..nothing
+    "sum" -> empty (because (if is-text then "a sum of texts can be either" else first.why) ({ ..nothing
       , whole = if option/is-some first.whole || is-text then number.whole else None
       , fraction = can-be-fraction, zero = can-be-fraction, infinite = can-be-fraction, null = is-undefined }))
     "total" -> Some (Possible { ..fraction, null = is-undefined })
@@ -125,7 +155,7 @@ windowed is-empty name arguments =
   let
     first = { ..option/from null (list/head arguments), origin = None }
     is names = list/elem name (scan/string-words names)
-  in if is "row_number rank dense_rank ntile" then Some (Possible { ..counted, whole = Some (1, 1152921504606846976) })
+  in if is "row_number rank dense_rank ntile" then Some (within (Some 1) None counted)
     else if is "percent_rank cume_dist" then Some (Possible { ..fraction, infinite = False })
     else if is "first_value last_value" then Some (Possible { ..first, null = first.null || is-empty })
     else if is "nth_value" then Some (or-null first)

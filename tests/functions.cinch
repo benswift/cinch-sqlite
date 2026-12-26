@@ -8,9 +8,9 @@ import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 import text/scan as scan
 
-import checker/functions (aggregate, scalar, windowed)
+import checker/functions (aggregate, scalar, windowed, with-texts)
 import checker/possible (Possible, either)
-import sqlite (Conn, Error, Null, ReadWrite, Value)
+import sqlite (Conn, Error, Null, ReadWrite, Text, Value)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)
 import support/edges (each, exact, fits, numbers, others, read-all, shown, words)
@@ -35,7 +35,7 @@ plain-calls = string/join
   , "nullif(?1,?2) likely(?1) unlikely(?1) likelihood(?1,0.5) sqlite_compileoption_used(?1) sqlite_compileoption_get(?1) sqlite_log(?1,?2)"] " "
 
 date-calls: String
-date-calls = "date() date(?1) date(?1,?2) time() time(?1) time(?1,?2) datetime() datetime(?1) datetime(?1,?2) julianday() julianday(?1) julianday(?1,?2) strftime() strftime(?1) strftime(?1,?2) strftime(?1,?2,?3) timediff(?1,?2)"
+date-calls = "unixepoch() unixepoch(?1) unixepoch(?1,?2) date() date(?1) date(?1,?2) time() time(?1) time(?1,?2) datetime() datetime(?1) datetime(?1,?2) julianday() julianday(?1) julianday(?1,?2) strftime() strftime(?1) strftime(?1,?2) strftime(?1,?2,?3) timediff(?1,?2)"
 
 json-calls: String
 json-calls = string/join
@@ -52,29 +52,35 @@ all-known db = do
   let
     one = exact Null
     -- These have rules of their own, are keywords, or have no use in most statements
-    elsewhere = scan/string-words "unixepoch iif if current_date current_time current_timestamp match fts5 fts5_get_locale fts5_insttoken fts5_locale fts5_source_id"
+    elsewhere = scan/string-words "iif if current_date current_time current_timestamp match fts5 fts5_get_locale fts5_insttoken fts5_locale fts5_source_id"
       -- which is also so for those of a SQLite that checks itself
       <> scan/string-words "datedebug fpdecode json_parse oom parseuri sqlite_filestat sqlite_walstat"
-    strange = list/filter (\name -> option/is-none (scalar name [one, one]) && not (list/elem name elsewhere)) scalars
+    strange = list/filter (\name -> option/is-none (scalar name [one, one]) && option/is-none (with-texts name [(one, None)]) && not (list/elem name elsewhere)) scalars
     stranger = list/filter (\name -> option/is-none (aggregate True name [one]) && option/is-none (windowed True name [one])) aggregates
   Ok [assert-eq "scalar" "" (string/join strange " "), assert-eq "aggregate" "" (string/join stranger " ")]
 
--- | Call a function with every choice of some values for its arguments.
+-- | Call a function with every choice of some values for its arguments. A claim has to be true
+-- whether the texts of these are known or not.
 tried: List String -> String -> [IO] Case
 tried literals sql = in-memory sql (\db -> do
   values <-? read-all db literals
   let
     name = string/pack (list/filter (\c -> c /= '"') (string/unpack (option/from "" (list/head (scan/string-split-on "(" sql)))))
     count = list/length-nat (list/filter (\c -> c == '?') (string/unpack sql))
-    fixed = if name == "likelihood" || sql == "json_valid(?1,1)" then [exact (sqlite/Real 0.5)] else []
-  outcomes <- each (\given ->
-    let
-      known = list/map (\(_, one) -> one) given
-      (claim, needs) = case scalar name (known <> fixed) of
-        Some (one, needed) -> (Some one, list/take needed known)
+    fixed = if name == "likelihood" || sql == "json_valid(?1,1)" then [(exact (sqlite/Real 0.5), None)] else []
+    claims text-of given =
+      let known = list/map (\(value, one) -> (one, text-of value)) given
+      in case with-texts name (known <> fixed) of
+        Some (one, needed) -> (Some one, list/map (\(value, _) -> value) (list/take needed known))
         None -> (None, [])
-    in checked db sql (list/map (\(value, _) -> value) given) claim needs) (choices count values)
-  Ok (summary outcomes))
+    run text-of = \given -> do
+      let (claim, needs) = claims text-of given
+      checked db sql (list/map (\(value, _) -> value) given) claim needs
+  outcomes <- each (run (\_ -> None)) (choices count values)
+  better <- each (run (\value -> case value of
+    Text one -> Some one
+    _ -> None)) (choices count values)
+  Ok (summary (outcomes <> better)))
 
 choices: forall a. Nat -> List a -> List (List a)
 choices count all = if count == 0 then [[]] else

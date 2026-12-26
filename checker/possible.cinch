@@ -60,9 +60,10 @@ whole-from low high = { ..nothing, whole = Some (low, high) }
 truth: Possible
 truth = whole-from 0 1
 
--- | How many of something there are. Counting further than this would take many years.
+-- | How many of something there are. Counting further than this would take more than ten
+-- years.
 counted: Possible
-counted = whole-from 0 1152921504606846976
+counted = whole-from 0 72057594037927936
 
 -- | Any INTEGER.
 number: Possible
@@ -167,7 +168,7 @@ described one = case map class-name (classes one) of
 -- | What one or the other can be.
 either: Possible -> Possible -> Possible
 either one other =
-  because "it comes from places that hold different things" (Possible
+  because "it comes from places that hold different types" (Possible
     { whole = case (one.whole, other.whole) of
         (Some (low, high), Some (least-other, greatest-other)) -> Some (smaller low least-other, larger high greatest-other)
         (None, found) -> found
