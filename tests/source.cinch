@@ -25,6 +25,7 @@ main = run-cases
             , "-- name: rename"
             , "-- row: person"
             , "--takes: name TEXT , nick text?"
+            , "-- takes: age INT, height REAL, photo BLOB?, old name UTF8, extra ANY"
             , "-- gives: ANY"
             , "  UPDATE person SET name = ':;' || :name"
             , "-- name: last"
@@ -34,8 +35,8 @@ main = run-cases
          , assert-eq "the tables" ["person 2", "pet 2"] (map (\one -> one.table <> " " <> string/from-nat one.place.line) source.tables)
          , assert-eq "the statements"
              [ "person-by-id 4 7 [id INTEGER] [] SELECT id, name -- not the rest\nFROM person\nWHERE id = :id"
-             , "rename/person 13 17 [name TEXT, nick TEXT?] [ANY] UPDATE person SET name = ':;' || :name"
-             , "last 18 19 [] [] SELECT 1" ]
+             , "rename/person 13 18 [name TEXT, nick TEXT?, age INTEGER, height REAL, photo BLOB?, old name UTF8, extra ANY] [ANY] UPDATE person SET name = ':;' || :name"
+             , "last 19 20 [] [] SELECT 1" ]
              (map asked source.statements) ])
   , Case "mistakes in one" (\_ ->
       let (source, problems) = read "people.sql" (string/join

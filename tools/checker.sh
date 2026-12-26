@@ -44,6 +44,9 @@ says mistakes.txt "$folder/none.json" --schema $tests/schema.sql --statements $t
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
 says usage.txt --statements $tests/mistakes.sql
+says usage.txt "$folder/none.json" --statements $tests/mistakes.sql
+says help.txt --help
+says help.txt -h
 is "no snapshot of files with mistakes" "" "$(ls "$folder"/*.json 2>/dev/null || true)"
 
 # A snapshot, then a change to the schema that it doesn't have

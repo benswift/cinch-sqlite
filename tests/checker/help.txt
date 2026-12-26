@@ -1,0 +1,10 @@
+usage:
+  cinch-sqlite SNAPSHOT.json --schema FILE.sql... [--statements FILE.sql...] [--check]
+  cinch-sqlite --dump DATABASE
+
+The first makes a database in memory from the schema, checks the statements with it, and
+writes the snapshot. The files are used in the order given. With --check it writes nothing,
+and fails if the snapshot isn't what it would write.
+
+The second prints the schema of a database, without its rows.
+exit 0

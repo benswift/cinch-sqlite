@@ -33,7 +33,10 @@ tests/checker/mistakes.sql:87: two-statements has more than one statement
 tests/checker/mistakes.sql:90: a-setting: only statements that read or change rows can be checked
 tests/checker/mistakes.sql:93: nothing has no SQL
 tests/checker/mistakes.sql:95: person-row: its rows aren't like the other rows that are called PersonRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:99: odd-row: "-- row:" takes a name like those of statements and tables
-tests/checker/mistakes.sql:106: once: something else has this name
-tests/checker/mistakes.sql:109: person-table: something else has this name
+tests/checker/mistakes.sql:105: titled-otherwise: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
+tests/checker/mistakes.sql:109: titled-or-not: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
+tests/checker/mistakes.sql:114: titled-by-number: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
+tests/checker/mistakes.sql:118: odd-row: "-- row:" takes a name like those of statements and tables
+tests/checker/mistakes.sql:125: once: something else has this name
+tests/checker/mistakes.sql:128: person-table: something else has this name
 exit 1

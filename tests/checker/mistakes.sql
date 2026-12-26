@@ -96,6 +96,25 @@ PRAGMA user_version;
 -- row: person
 SELECT id, name FROM person;
 
+-- The rows of these three differ from the first by a type, by whether one can be NULL, and
+-- by a name.
+-- name: titled
+-- row: titled
+SELECT id, name FROM person;
+
+-- name: titled-otherwise
+-- row: titled
+SELECT id, id AS name FROM person;
+
+-- name: titled-or-not
+-- row: titled
+-- gives: name TEXT?
+SELECT id, name FROM person;
+
+-- name: titled-by-number
+-- row: titled
+SELECT id AS number, name FROM person;
+
 -- name: odd-row
 -- row: 2 people
 SELECT id, name FROM person;

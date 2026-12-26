@@ -11,8 +11,10 @@ main: [IO] Int
 main = run-cases
   [ Case "words" (\_ ->
       [ assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, l:1.5e-3 s:+ l:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
+      , assert-eq "exponents, and what isn't one" "l:1e+5 s:- l:2E-7 s:- l:0xe s:- l:1 s:+ l:0X1E s:+ l:2" (shown "1e+5-2E-7-0xe-1+0X1E+2")
       , assert-eq "a text with a quote and a comment in it" "w:SELECT l:it's -- not one w:FROM w:t" (shown "SELECT 'it''s -- not one' FROM t")
       , assert-eq "comments" "w:SELECT l:1 s:- l:2 s:/ l:3" (shown "SELECT /* 'one */ 1 -- 'two\n - 2 / 3 --")
+      , assert-eq "a comment with half of its end in it" "l:1 l:2" (shown "1 /* a * b / c */ 2")
       , assert-eq "names in quotes" "q:a \"b q:c`d q:e f s:. w:g" (shown "\"a \"\"b\" `c``d` [e f].g")
       , assert-eq "a blob, and a name that ends like one" "l:00ff s:, w:max l:a" (shown "x'00ff', max'a'")
       , assert-eq "parameters" "p::first s:= p:@second s:|| p:$third" (shown ":first=@second||$third")
