@@ -1,0 +1,54 @@
+-- Some books in a database, with the types and statements of schema.sql and statements.sql.
+import data/option as option
+import data/string as string
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Text, Unset)
+import sqlite/reflect
+
+snapshot books = "books.json"
+
+main: [IO] Int
+main = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> say 1 [sqlite/explain failed]
+    Ok db -> do
+      filled <- fill (borrow db)
+      found <- titles-with (borrow db) ["a", "City"]
+      sqlite/close db
+      case (filled, found) of
+        (Ok rows, Ok titles) -> say 0 (string/concat "Found: " (string/join titles ", ") : map line rows)
+        (Err failed, _) -> say 1 [sqlite/explain failed]
+        (_, Err failed) -> say 1 [sqlite/explain failed]
+
+-- | Make the tables, add some books and read what's there.
+fill: Ref (Conn ReadWrite) -> [IO] Result Error (List ShelfRow)
+fill db = sqlite/transaction db (\_ -> do
+  _ <-? sqlite/exec-script db schema
+  egan <-? sqlite/insert db author-table
+    (AuthorNew { id = Unset, name = "Greg Egan", born = Some 1961 })
+  _ <-? sqlite/insert db author-table
+    (AuthorNew { id = Unset, name = "Ursula K. Le Guin", born = Some 1929 })
+  _ <-? sqlite/exec-each db add-book
+    [ AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
+    , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 } ]
+  later <-? sqlite/query db books-by (BooksByParams { author = "Greg Egan", since = 1995 })
+  _ <-? sqlite/exec-each db mark-read (map (\book -> book.id) later)
+  sqlite/query db shelf ())
+
+-- | The titles that have all of these words in them.
+titles-with: forall access. Ref (Conn access) -> List String -> [IO] Result Error (List String)
+titles-with db words =
+  let
+    conditions = map (\_ -> " AND title LIKE '%' || ? || '%'") words
+    sql = string/concat "SELECT title FROM book WHERE 1" (string/concat-all conditions)
+  in sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) (map Text words)
+
+line: ShelfRow -> String
+line row = string/concat-all
+  [row.name, ": ", string/from-i64 row.books, " books, the latest from ", option/maybe "no year" string/from-i64 row.latest]
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code
