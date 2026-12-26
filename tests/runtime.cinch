@@ -158,6 +158,9 @@ results db = do
   changed <- sqlite/changes db
   _ <-? sqlite/exec db (sqlite/command "INSERT INTO n DEFAULT VALUES") []
   added <- sqlite/last-insert-rowid db
+  let remove = sqlite/command "DELETE FROM n WHERE i < ?"
+  removed <-? sqlite/exec-count db remove [Integer 13]
+  unmoved <-? sqlite/exec-count db remove [Integer 13]
   Ok [ assert-eq "all" [2, 3] all
      , assert-eq "none" [] nobody
      , assert-eq "the first" (Some 2) first
@@ -170,7 +173,9 @@ results db = do
      , assert-eq "the first for each" [Some 3, None, Some 1] each
      , assert-eq "a fold" 6 sum
      , assert-eq "rows changed" 2 changed
-     , assert-eq "the row added" 14 added ]
+     , assert-eq "the row added" 14 added
+     , assert-eq "rows removed" 2 removed
+     , assert-eq "nothing to remove" 0 unmoved ]
 
 nesting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 nesting db = do

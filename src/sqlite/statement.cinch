@@ -19,7 +19,8 @@ import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
 
 export Statement (..), Values (..)
 export dynamic, dynamic-named, command, command-named
-export query, query-opt, query-one, query-unique, query-fold, query-each, exec, exec-each
+export query, query-opt, query-one, query-unique, query-fold, query-each
+export exec, exec-count, exec-each
 export Cursor, Step (..), open-cursor, next, close-cursor
 
 -- | What a statement's parameters get.
@@ -102,6 +103,14 @@ query-each conn statement all = with-statement conn statement.sql statement.colu
 -- | Run a statement that gives no rows.
 exec: forall access p. Ref (Conn access) -> Statement access p Unit -> p -> [IO] Result Error Unit
 exec conn statement given = with-statement conn statement.sql statement.columns (\compiled -> run-once compiled statement given)
+
+-- | Run an INSERT, UPDATE or DELETE, and say how many rows it changed by itself. Rows that
+-- triggers and foreign keys changed don't count.
+exec-count: forall access p. Ref (Conn access) -> Statement access p Unit -> p -> [IO] Result Error I64
+exec-count conn statement given = do
+  _ <-? exec conn statement given
+  count <- conn/changes conn
+  Ok count
 
 -- | Run it once for each of several inputs, up to the first that fails. In a transaction,
 -- this is the quick way to add many rows.

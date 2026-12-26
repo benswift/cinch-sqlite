@@ -36,7 +36,8 @@ export Value (..), value/or-null
 export Statement (..), Values (..)
 export statement/dynamic, statement/dynamic-named, statement/command, statement/command-named
 export statement/query, statement/query-opt, statement/query-one, statement/query-unique
-export statement/query-fold, statement/query-each, statement/exec, statement/exec-each
+export statement/query-fold, statement/query-each
+export statement/exec, statement/exec-count, statement/exec-each
 export Cursor, Step (..), statement/open-cursor, statement/next, statement/close-cursor
 
 export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable
