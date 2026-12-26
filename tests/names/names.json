@@ -1,9 +1,9 @@
 {
   "SqliteSnapshotFact": [
-    {"format":1,"sqlite_version":"3.55.0","schema_sql":"-- A column for each word that Cinch reserves\nCREATE TABLE reserved (\n  \"as\" INT, \"case\" INT, \"catch\" INT, \"ccall\" INT, \"class\" INT, \"codata\" INT, \"component\" INT,\n  \"contract\" INT, \"corec\" INT, \"data\" INT, \"do\" INT, \"effect\" INT, \"else\" INT, \"erased\" INT,\n  \"export\" INT, \"extend\" INT, \"fact\" INT, \"forall\" INT, \"foreign\" INT, \"forget\" INT, \"generate\" INT,\n  \"handle\" INT, \"handler\" INT, \"if\" INT, \"import\" INT, \"in\" INT, \"infix\" INT, \"infixl\" INT, \"infixr\"\n  INT, \"instance\" INT, \"law\" INT, \"let\" INT, \"letrec\" INT, \"macro\" INT, \"meta\" INT, \"module\" INT,\n  \"of\" INT, \"opaque\" INT, \"own\" INT, \"prim\" INT, \"proof\" INT, \"record\" INT, \"refine\" INT, \"refines\"\n  INT, \"resolve\" INT, \"resume\" INT, \"return\" INT, \"rewrite\" INT, \"signature\" INT, \"snapshot\" INT,\n  \"spec\" INT, \"stage\" INT, \"target\" INT, \"then\" INT, \"try\" INT, \"type\" INT, \"upgrade\" INT, \"using\"\n  INT, \"when\" INT, \"where\" INT, \"with\" INT\n) STRICT;\n\nCREATE TABLE io (map INTEGER PRIMARY KEY, value TEXT NOT NULL, \"row\" INT NOT NULL DEFAULT 1, given TEXT) STRICT;\n"}
+    {"format":1,"sqlite_version":"3.55.0","schema_sql":"-- A column for each word that Cinch reserves\nCREATE TABLE reserved (\n  \"as\" INT, \"case\" INT, \"catch\" INT, \"ccall\" INT, \"class\" INT, \"codata\" INT, \"component\" INT,\n  \"contract\" INT, \"corec\" INT, \"data\" INT, \"do\" INT, \"effect\" INT, \"else\" INT, \"erased\" INT,\n  \"export\" INT, \"extend\" INT, \"fact\" INT, \"forall\" INT, \"foreign\" INT, \"forget\" INT, \"generate\" INT,\n  \"handle\" INT, \"handler\" INT, \"if\" INT, \"import\" INT, \"in\" INT, \"infix\" INT, \"infixl\" INT, \"infixr\"\n  INT, \"instance\" INT, \"law\" INT, \"let\" INT, \"letrec\" INT, \"macro\" INT, \"meta\" INT, \"module\" INT,\n  \"of\" INT, \"opaque\" INT, \"own\" INT, \"prim\" INT, \"proof\" INT, \"record\" INT, \"refine\" INT, \"refines\"\n  INT, \"resolve\" INT, \"resume\" INT, \"return\" INT, \"rewrite\" INT, \"signature\" INT, \"snapshot\" INT,\n  \"spec\" INT, \"stage\" INT, \"target\" INT, \"then\" INT, \"try\" INT, \"type\" INT, \"upgrade\" INT, \"using\"\n  INT, \"when\" INT, \"where\" INT, \"with\" INT\n) STRICT;\n\nCREATE TABLE io (map INTEGER PRIMARY KEY, value TEXT NOT NULL, \"row\" INT NOT NULL DEFAULT 1, given TEXT, _private INT) STRICT;\n"}
   ],
   "SqliteTableFact": [
-    {"table_name":"io","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Io","value_name":"io","sql":"CREATE TABLE io (map INTEGER PRIMARY KEY, value TEXT NOT NULL, \"row\" INT NOT NULL DEFAULT 1, given TEXT) STRICT"},
+    {"table_name":"io","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Io","value_name":"io","sql":"CREATE TABLE io (map INTEGER PRIMARY KEY, value TEXT NOT NULL, \"row\" INT NOT NULL DEFAULT 1, given TEXT, _private INT) STRICT"},
     {"table_name":"reserved","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Reserved","value_name":"reserved","sql":"CREATE TABLE reserved (\n  \"as\" INT, \"case\" INT, \"catch\" INT, \"ccall\" INT, \"class\" INT, \"codata\" INT, \"component\" INT,\n  \"contract\" INT, \"corec\" INT, \"data\" INT, \"do\" INT, \"effect\" INT, \"else\" INT, \"erased\" INT,\n  \"export\" INT, \"extend\" INT, \"fact\" INT, \"forall\" INT, \"foreign\" INT, \"forget\" INT, \"generate\" INT,\n  \"handle\" INT, \"handler\" INT, \"if\" INT, \"import\" INT, \"in\" INT, \"infix\" INT, \"infixl\" INT, \"infixr\"\n  INT, \"instance\" INT, \"law\" INT, \"let\" INT, \"letrec\" INT, \"macro\" INT, \"meta\" INT, \"module\" INT,\n  \"of\" INT, \"opaque\" INT, \"own\" INT, \"prim\" INT, \"proof\" INT, \"record\" INT, \"refine\" INT, \"refines\"\n  INT, \"resolve\" INT, \"resume\" INT, \"return\" INT, \"rewrite\" INT, \"signature\" INT, \"snapshot\" INT,\n  \"spec\" INT, \"stage\" INT, \"target\" INT, \"then\" INT, \"try\" INT, \"type\" INT, \"upgrade\" INT, \"using\"\n  INT, \"when\" INT, \"where\" INT, \"with\" INT\n) STRICT"}
   ],
   "SqliteColumnFact": [
@@ -11,6 +11,7 @@
     {"table_name":"io","ordinal":1,"column_name":"value","field_name":"value","declared_type":"TEXT","holds":"TEXT","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
     {"table_name":"io","ordinal":2,"column_name":"row","field_name":"row","declared_type":"INT","holds":"INTEGER","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":true,"default_sql":"1","is_generated":false,"is_hidden":false},
     {"table_name":"io","ordinal":3,"column_name":"given","field_name":"given","declared_type":"TEXT","holds":"TEXT","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"io","ordinal":4,"column_name":"_private","field_name":"private","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
     {"table_name":"reserved","ordinal":0,"column_name":"as","field_name":"as-col","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
     {"table_name":"reserved","ordinal":1,"column_name":"case","field_name":"case-col","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
     {"table_name":"reserved","ordinal":2,"column_name":"catch","field_name":"catch-col","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
@@ -107,7 +108,8 @@
     {"statement_name":"given","reads_only":true,"params_type":"GivenParams","row_type":"GivenRow","makes_row":true,"sql":"SELECT value, given FROM io WHERE map = :map AND value = :value"},
     {"statement_name":"v0","reads_only":true,"params_type":"V0Params","row_type":"V0Row","makes_row":true,"sql":"SELECT value, given FROM io WHERE map = :map AND value = :value"},
     {"statement_name":"string","reads_only":true,"params_type":"StringParams","row_type":"StringRow","makes_row":true,"sql":"SELECT value, given FROM io WHERE map = :map AND value = :value"},
-    {"statement_name":"error","reads_only":true,"params_type":"ErrorParams","row_type":"ErrorRow","makes_row":true,"sql":"SELECT value, given FROM io WHERE map = :map AND value = :value"}
+    {"statement_name":"error","reads_only":true,"params_type":"ErrorParams","row_type":"ErrorRow","makes_row":true,"sql":"SELECT value, given FROM io WHERE map = :map AND value = :value"},
+    {"statement_name":"private","reads_only":true,"params_type":"","row_type":"PrivateRow","makes_row":true,"sql":"SELECT _private, value FROM io WHERE _private IS :_private"}
   ],
   "SqliteParameterFact": [
     {"statement_name":"map","ordinal":0,"sql_name":":map","field_name":"map","holds":"INTEGER","is_nullable":false},
@@ -171,7 +173,8 @@
     {"statement_name":"string","ordinal":0,"sql_name":":map","field_name":"map","holds":"INTEGER","is_nullable":false},
     {"statement_name":"string","ordinal":1,"sql_name":":value","field_name":"value","holds":"TEXT","is_nullable":false},
     {"statement_name":"error","ordinal":0,"sql_name":":map","field_name":"map","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"error","ordinal":1,"sql_name":":value","field_name":"value","holds":"TEXT","is_nullable":false}
+    {"statement_name":"error","ordinal":1,"sql_name":":value","field_name":"value","holds":"TEXT","is_nullable":false},
+    {"statement_name":"private","ordinal":0,"sql_name":":_private","field_name":"","holds":"INTEGER","is_nullable":true}
   ],
   "SqliteResultFact": [
     {"statement_name":"map","ordinal":0,"sql_name":"value","field_name":"value","holds":"TEXT","is_nullable":false},
@@ -235,6 +238,8 @@
     {"statement_name":"string","ordinal":0,"sql_name":"value","field_name":"value","holds":"TEXT","is_nullable":false},
     {"statement_name":"string","ordinal":1,"sql_name":"given","field_name":"given","holds":"TEXT","is_nullable":true},
     {"statement_name":"error","ordinal":0,"sql_name":"value","field_name":"value","holds":"TEXT","is_nullable":false},
-    {"statement_name":"error","ordinal":1,"sql_name":"given","field_name":"given","holds":"TEXT","is_nullable":true}
+    {"statement_name":"error","ordinal":1,"sql_name":"given","field_name":"given","holds":"TEXT","is_nullable":true},
+    {"statement_name":"private","ordinal":0,"sql_name":"_private","field_name":"private","holds":"INTEGER","is_nullable":true},
+    {"statement_name":"private","ordinal":1,"sql_name":"value","field_name":"value","holds":"TEXT","is_nullable":false}
   ]
 }

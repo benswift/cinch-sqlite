@@ -47,6 +47,18 @@ FROM person ORDER BY person.id;
 -- name: rename
 UPDATE person SET name = :name, nick = :nick WHERE id = :id;
 
+-- name: name-language
+REPLACE INTO language (code, name) VALUES (:code, :name);
+
+-- name: small-numbers
+-- gives: INTEGER
+VALUES (1), (2), (3);
+
+-- name: friends-of-friends
+-- takes: person INTEGER
+WITH near (id) AS (SELECT friend FROM friendship WHERE person = :person)
+SELECT DISTINCT person.name FROM near JOIN friendship ON friendship.person = near.id JOIN person ON person.id = friend ORDER BY 1;
+
 -- name: forget-everybody
 DELETE FROM person;
 

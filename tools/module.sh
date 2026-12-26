@@ -6,9 +6,9 @@
 #   tools/module.sh build FILE OUTPUT
 #
 # The compiler looks for modules beside its entry file, and writes there too. So each file
-# gets a temporary folder with links to the library's sources. That folder is outside the
-# project, because in here the compiler would follow package.toml, which has no tests and
-# links the system's SQLite.
+# gets a temporary folder with links to the library's sources and to the snapshots. That
+# folder is outside the project, because in here the compiler would follow package.toml,
+# which has no tests and links the system's SQLite.
 #
 # A program that's run gets an empty folder to work in. LEVEL=3 builds an optimised program,
 # and SQLITE names another object file of SQLite's.
@@ -22,8 +22,8 @@ trap 'exit 1' INT TERM
 folder() {
     rm -rf "$root"
     root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
-    for entry in src/* checker tests/support "$(dirname "$1")"/*.json "$(dirname "$1")"/../*.json; do
-        [ ! -e "$entry" ] || ln -s "$PWD/$entry" "$root/"
+    for entry in src/* checker tests/support tests/*/*.json "$(dirname "$1")"/*.json; do
+        [ ! -e "$entry" ] || ln -sf "$PWD/$entry" "$root/"
     done
     cp "$1" "$root/entry.cinch"
 }

@@ -59,13 +59,17 @@ fraction number = show (Real number)
 statements: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 statements db = do
   _ <-? sqlite/exec-script db schema
-  _ <-? sqlite/exec-script db "INSERT INTO person (name, nick, born) VALUES ('Ada', NULL, 1815), ('Bob', 'Ada', 1960), ('Cy', 'C', 1990); INSERT INTO friendship (person, friend) VALUES (1, 3), (1, 2)"
+  _ <-? sqlite/exec-script db "INSERT INTO person (name, nick, born) VALUES ('Ada', NULL, 1815), ('Bob', 'Ada', 1960), ('Cy', 'C', 1990); INSERT INTO friendship (person, friend) VALUES (1, 3), (1, 2), (3, 1)"
   same <-? sqlite/query db called "Ada"
   young <-? sqlite/query db youngest 1
   nickless <-? sqlite/query db with-nick None
   nicked <-? sqlite/query db with-nick (Some "C")
   friendly <-? sqlite/query-one db has-friends 1
   alone <-? sqlite/query-one db has-friends 2
+  further <-? sqlite/query db friends-of-friends 1
+  numbers <-? sqlite/query db small-numbers ()
+  _ <-? sqlite/exec db name-language (NameLanguageParams { code = "de", name = "Deutsch" })
+  german <-? sqlite/find db language-table "de"
   friends <-? sqlite/query db friend-names ()
   _ <-? sqlite/exec db rename (RenameParams { id = 3, name = "Di", nick = None })
   renamed <-? sqlite/query db called "Di"
@@ -80,7 +84,10 @@ statements db = do
      , assert-eq "a parameter that's NULL" [1] nickless
      , assert-eq "and one that isn't" [3] nicked
      , assert-eq "EXISTS" [1, 0] [friendly, alone]
-     , assert-eq "a column that the file describes" [Some "Bob, Cy", None, None] (map (\one -> one.names) friends)
+     , assert-eq "a WITH, with a column that the checker takes to be possibly NULL" [Some "Ada"] further
+     , assert-eq "VALUES" [1, 2, 3] numbers
+     , assert-eq "REPLACE" (Some "Deutsch") (option/map (\one -> one.name) german)
+     , assert-eq "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)
      , assert-eq "a change" [3] (map (\one -> one.id) renamed)
      , assert-eq "a value of any class" (Integer 5) loose.what
      , assert-eq "an average" (Some "7.833333333333333e1") (option/map fraction age)

@@ -93,3 +93,6 @@ SELECT value, given FROM io WHERE map = :map AND value = :value;
 
 -- name: error
 SELECT value, given FROM io WHERE map = :map AND value = :value;
+
+-- name: private
+SELECT _private, value FROM io WHERE _private IS :_private;
