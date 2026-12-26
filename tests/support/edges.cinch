@@ -1,0 +1,67 @@
+-- Values that calculations and functions could go wrong with, and what the checker makes of
+-- each by itself.
+
+import data/int as int
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+
+import checker/possible (Possible, blob, fraction, null, text, whole-from)
+import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Text, Value)
+import sqlite as sqlite
+
+export numbers, words, others, each, read-all, exact, fits, shown
+
+each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
+each act all = case all of
+  [] -> []
+  one : rest -> do
+    here <- act one
+    others <- each act rest
+    here : others
+
+-- | The least and the greatest INTEGER are here, and REALs that are as large as those or
+-- infinite.
+numbers: List String
+numbers =
+  ["0", "1", "-1", "2", "-2", "7", "-7", "10", "63", "64", "-64", "4611686018427387904", "9223372036854775807", "-9223372036854775807", "-9223372036854775808"
+  , "0.0", "-0.0", "0.5", "-0.5", "1.0", "-2.5", "7.0", "9.3e18", "-9.3e18", "1e300", "-1e300", "5e-324", "9e999", "-9e999"]
+
+words: List String
+words = ["''", "'0'", "'5'", "'-7'", "'2.5'", "'abc'", "'9e999'", "'9223372036854775808'"]
+
+others: List String
+others = ["x''", "x'30'", "x'0041'", "NULL"]
+
+-- | The values of some literals, with what the checker makes of them.
+read-all: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List (Value, Possible))
+read-all db literals = case literals of
+  [] -> Ok []
+  one : rest -> do
+    found <-? sqlite/query-one db (sqlite/dynamic (string/concat "SELECT " one) (\row -> sqlite/value row 0)) []
+    more <-? read-all db rest
+    Ok ((found, exact found) : more)
+
+exact: Value -> Possible
+exact found = case found of
+  Integer one -> let at = int/from-i64 one in whole-from at at
+  Real one -> { ..fraction, zero = feq-f64 one 0.0, infinite = is-infinite-f64 one }
+  Text _ -> text
+  Blob _ -> blob
+  _ -> null
+
+-- | Whether a value is one of those that are possible.
+fits: Possible -> Value -> Bool
+fits one found = case found of
+  Integer number -> let at = int/from-i64 number in option/maybe False (\(low, high) -> low <= at && at <= high) one.whole
+  Real number -> one.fraction && (one.zero || not (feq-f64 number 0.0)) && (one.infinite || not (is-infinite-f64 number))
+  Text _ -> one.words
+  Blob _ -> one.raw
+  Null -> one.null
+  _ -> False
+
+shown: Possible -> String
+shown one = string/join (list/concat-map (\(is-so, name) -> if is-so then [name] else [])
+  [(option/is-some one.whole, option/maybe "" (\(low, high) -> string/concat-all ["INTEGER ", string/from-int low, " to ", string/from-int high]) one.whole)
+  , (one.fraction, "REAL"), (one.zero, "0.0"), (one.infinite, "infinite"), (one.words, "TEXT"), (one.raw, "BLOB"), (one.null, "NULL")]) ", "

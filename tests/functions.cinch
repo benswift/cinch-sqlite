@@ -1,0 +1,133 @@
+-- Whether checker/functions allows for everything that SQLite's functions give, for values
+-- that they could go wrong with. A call that SQLite reports an error for gives nothing.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+import text/scan as scan
+
+import checker/functions (aggregate, scalar, windowed)
+import checker/possible (Possible, either)
+import sqlite (Conn, Error, Null, ReadWrite, Value)
+import sqlite as sqlite
+import support/check (in-memory, run-cases)
+import support/edges (each, exact, fits, numbers, others, read-all, shown, words)
+
+main: [IO] Int
+main = do
+  let few = ["0", "1", "-3", "2.5", "9e999", "''", "'5'", "'abc'", "x'3041'", "NULL"]
+  known <- in-memory "every function is known" (\db -> all-known db)
+  simple <- each (tried few) (scan/string-words plain-calls)
+  dated <- each (tried ["0", "1e300", "'2024-02-29'", "'2024-02-30 25:00'", "'12:30'", "'now'", "'subsec'", "'+1 month'", "'%Y-%m-%d %s'", "'%q'", "''", "NULL"]) (scan/string-words date-calls)
+  read <- each (tried ["0", "2.5", "'{\"a\":1,\"b\":[1,2.5,null,\"x\"]}'", "'[1,{\"a\":true}]'", "'\"x\"'", "'null'", "jsonb('[[1],2]')", "'$'", "'$.b'", "'$[1]'", "'$.b[2]'", "'a'", "'{'", "x'00'", "NULL"]) (scan/string-words json-calls)
+  together <- each taken-together ["count", "sum", "total", "avg", "min", "max", "group_concat", "json_group_array", "jsonb_group_array"]
+  beside <- each over-rows ["row_number()", "rank()", "dense_rank()", "ntile(2)", "percent_rank()", "cume_dist()", "lag(x)", "lag(x,0)", "lead(x)", "lead(x,1,x)", "lag(x,NULL,x)", "first_value(x)", "last_value(x)", "nth_value(x,2)"]
+  run-cases (known : simple <> dated <> read <> together <> beside)
+
+plain-calls: String
+plain-calls = string/join
+  ["abs(?1) length(?1) octet_length(?1) instr(?1,?2) like(?1,?2) like(?1,?2,?3) glob(?1,?2) lower(?1) upper(?1) trim(?1) trim(?1,?2) ltrim(?1) ltrim(?1,?2) rtrim(?1) rtrim(?1,?2)"
+  , "unistr(?1) unistr_quote(?1) replace(?1,?2,?3) substr(?1,?2) substr(?1,?2,?3) substring(?1,?2) max(?1,?2) min(?1,?2) max(?1,?2,?3) round(?1) round(?1,?2) sign(?1) unicode(?1)"
+  , "typeof(?1) hex(?1) char() char(?1) char(?1,?2) quote(?1) concat(?1) concat(?1,?2) concat_ws(?1,?2) concat_ws(?1,?2,?3) sqlite_version() sqlite_source_id() randomblob(?1) zeroblob(?1)"
+  , "random() changes() total_changes() last_insert_rowid() subtype(?1) format() format(?1) format(?1,?2) printf(?1) unhex(?1) unhex(?1,?2) coalesce(?1,?2) coalesce(?1,?2,?3) ifnull(?1,?2)"
+  , "nullif(?1,?2) likely(?1) unlikely(?1) likelihood(?1,0.5) sqlite_compileoption_used(?1) sqlite_compileoption_get(?1) sqlite_log(?1,?2)"] " "
+
+date-calls: String
+date-calls = "date() date(?1) date(?1,?2) time() time(?1) time(?1,?2) datetime() datetime(?1) datetime(?1,?2) julianday() julianday(?1) julianday(?1,?2) strftime() strftime(?1) strftime(?1,?2) strftime(?1,?2,?3) timediff(?1,?2)"
+
+json-calls: String
+json-calls = string/join
+  ["json(?1) jsonb(?1) json_quote(?1) json_array() json_array(?1) json_array(?1,?2) jsonb_array(?1) json_object() json_object(?1,?2) jsonb_object(?1,?2) json_valid(?1) json_valid(?1,1) json_error_position(?1)"
+  , "json_type(?1) json_type(?1,?2) json_array_length(?1) json_array_length(?1,?2) json_extract(?1,?2) json_extract(?1,?2,?3) jsonb_extract(?1,?2) jsonb_extract(?1,?2,?3) \"->\"(?1,?2) \"->>\"(?1,?2)"
+  , "json_remove(?1) json_remove(?1,?2) jsonb_remove(?1,?2) json_insert(?1,?2,?3) json_replace(?1,?2,?3) json_set(?1,?2,?3) json_array_insert(?1,?2,?3) json_patch(?1,?2) json_pretty(?1) json_pretty(?1,?2)"
+  , "jsonb_insert(?1,?2,?3) jsonb_replace(?1,?2,?3) jsonb_set(?1,?2,?3) jsonb_array_insert(?1,?2,?3) jsonb_patch(?1,?2)"] " "
+
+-- | Every function has a rule, or is one of those that nobody can say anything of.
+all-known: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+all-known db = do
+  scalars <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type = 's' ORDER BY name" (\row -> sqlite/text row 0)) []
+  aggregates <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type <> 's' ORDER BY name" (\row -> sqlite/text row 0)) []
+  let
+    one = exact Null
+    -- These have rules of their own, are keywords, or have no use in most statements
+    elsewhere = scan/string-words "unixepoch iif if current_date current_time current_timestamp match fts5 fts5_get_locale fts5_insttoken fts5_locale fts5_source_id"
+      -- which is also so for those of a SQLite that checks itself
+      <> scan/string-words "datedebug fpdecode json_parse oom parseuri sqlite_filestat sqlite_walstat"
+    strange = list/filter (\name -> option/is-none (scalar name [one, one]) && not (list/elem name elsewhere)) scalars
+    stranger = list/filter (\name -> option/is-none (aggregate True name [one]) && option/is-none (windowed True name [one])) aggregates
+  Ok [assert-eq "scalar" "" (string/join strange " "), assert-eq "aggregate" "" (string/join stranger " ")]
+
+-- | Call a function with every choice of some values for its arguments.
+tried: List String -> String -> [IO] Case
+tried literals sql = in-memory sql (\db -> do
+  values <-? read-all db literals
+  let
+    name = string/pack (list/filter (\c -> c /= '"') (string/unpack (option/from "" (list/head (scan/string-split-on "(" sql)))))
+    count = list/length-nat (list/filter (\c -> c == '?') (string/unpack sql))
+    fixed = if name == "likelihood" || sql == "json_valid(?1,1)" then [exact (sqlite/Real 0.5)] else []
+  outcomes <- each (\given ->
+    let
+      known = list/map (\(_, one) -> one) given
+      (claim, needs) = case scalar name (known <> fixed) of
+        Some (one, needed) -> (Some one, list/take needed known)
+        None -> (None, [])
+    in checked db sql (list/map (\(value, _) -> value) given) claim needs) (choices count values)
+  Ok (summary outcomes))
+
+choices: forall a. Nat -> List a -> List (List a)
+choices count all = if count == 0 then [[]] else
+  let shorter = choices (count - 1) all in list/concat-map (\one -> list/map (\rest -> one : rest) shorter) all
+
+-- | What's wrong with the result, or an empty text, or nothing if SQLite reports an error.
+checked: Ref (Conn ReadWrite) -> String -> List Value -> Option Possible -> List Possible -> [IO] Option String
+checked db sql given claim needs = do
+  outcome <- sqlite/query-one db (sqlite/dynamic ("SELECT " <> sql) (\row -> sqlite/value row 0)) given
+  case (outcome, claim) of
+    (Err _, _) -> None
+    (Ok found, None) -> Some "there's no rule for it"
+    (Ok found, Some one) ->
+      let
+        told = string/concat-all [string/join (list/map (\value -> shown (exact value)) given) " and ", " gave ", shown (exact found)]
+        is-null = (exact found).null
+      in Some (if not (fits one found) then string/concat-all [told, " and not ", shown one]
+          else if not is-null && list/any (\need -> need.null) needs then told <> " though it needs what's NULL"
+          else "")
+
+summary: List (Option String) -> List Check
+summary outcomes =
+  let found = list/filter-map (\one -> one) outcomes
+  in [assert "it never worked" (not (list/is-empty found)), assert-eq "what it gave" "" (string/join (list/take 5 (list/filter (\one -> one /= "") found)) "; ")]
+
+-- | An aggregate of two values, of one, and of none.
+taken-together: String -> [IO] Case
+taken-together name = in-memory name (\db -> do
+  values <-? read-all db (numbers <> words <> others)
+  outcomes <- each (\given -> case given of
+    [(one, known), (other, known-other)] ->
+      checked db (string/concat-all [name, "(x) FROM (SELECT ?1 AS x UNION ALL SELECT ?2)"]) [one, other] (aggregate False name [either known known-other]) []
+    _ -> None) (choices 2 values)
+  singles <- each (\(one, known) -> checked db (name <> "(x) FROM (SELECT ?1 AS x)") [one] (aggregate False name [known]) []) values
+  nothings <- each (\(one, known) -> checked db (name <> "(x) FROM (SELECT ?1 AS x) WHERE 0") [one] (aggregate True name [known]) []) values
+  Ok (summary (outcomes <> singles <> nothings)))
+
+-- | A window function for the first, the second and the last of three rows, with frames that
+-- hold the row itself and with frames that can be empty.
+over-rows: String -> [IO] Case
+over-rows sql = in-memory sql (\db -> do
+  values <-? read-all db ["1", "2.5", "'x'", "NULL"]
+  let
+    name = option/from "" (list/head (scan/string-split-on "(" sql))
+    claims is-empty known = windowed is-empty name (if list/elem sql ["lead(x,1,x)", "lag(x,NULL,x)"] then [known, known, known] else [known])
+    windows = [(False, "(ORDER BY n)"), (False, "()"), (True, "(ORDER BY n ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING)")]
+    rows = choices 3 values
+  outcomes <- each (\(at, (is-empty, window)) -> each (\given ->
+    checked db (string/concat-all ["y FROM (SELECT n, ", sql, " OVER ", window, " AS y FROM (SELECT 1 AS n, ?1 AS x UNION ALL SELECT 2, ?2 UNION ALL SELECT 3, ?3)) WHERE n = ", at]) (list/map (\(value, _) -> value) given)
+      (claims is-empty (list/foldl (\so-far (_, one) -> either so-far one) (exact-first given) given)) []) rows) (list/concat-map (\at -> list/map (\window -> (at, window)) windows) ["1", "2", "3"])
+  Ok (summary (list/concat-map (\one -> one) outcomes)))
+
+exact-first: List (Value, Possible) -> Possible
+exact-first given = case given of
+  (_, one) : _ -> one
+  [] -> exact Null

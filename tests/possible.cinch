@@ -1,0 +1,84 @@
+-- Whether checker/possible allows for everything that SQLite makes of some values, also if
+-- less is known of them.
+
+import algebra/semigroup
+import data/list as list
+import data/string as string
+import effect/test (Check, assert-eq)
+
+import checker/possible (
+  Possible, bits, cast, compared, divided, either, joined-text, literal, minus, negative, plus,
+  rest, same, times, whole-from
+)
+import checker/tokens (Number, tokens)
+import sqlite (Conn, Error, ReadWrite, Value)
+import sqlite as sqlite
+import support/check (in-memory, run-cases)
+import support/edges (each, exact, fits, numbers, others, read-all, shown, words)
+
+main: [IO] Int
+main = do
+  calculations <- each (\(sql, act) -> in-memory sql (\db -> calculated db sql act))
+    [("?1 + ?2", plus), ("?1 - ?2", minus), ("?1 * ?2", times), ("?1 / ?2", divided), ("?1 % ?2", rest)
+    , ("?1 & ?2", bits "&"), ("?1 | ?2", bits "|"), ("?1 << ?2", bits "<<"), ("?1 >> ?2", bits ">>")
+    , ("?1 || ?2", joined-text), ("?1 < ?2", \one other -> compared [one, other])]
+  casts <- each (\name -> in-memory ("CAST AS " <> name) (\db -> cast-to db name))
+    ["integer", "int", "pointer", "text", "varchar", "clob", "blob", "blobtext", "real", "double precision", "numeric", "decimal", "date", "string"]
+  literals <- each (\written -> in-memory written (\db -> literally db written))
+    ["0", "007", "42", "9223372036854775807", "9223372036854775808", "99999999999999999999", "0x10", "0XfF", "0x7fffffffffffffff", "0x8000000000000000", "0xFFFFFFFFFFFFFFFF"
+    , "0.0", ".0", "0e5", "0.000", "1.5", "1.", ".5", "1e3", "1E-3", "2.5e+10", "1e308", "1e309", "1e-400", "'x'", "''", "x''", "X'00'"
+    , "-0", "-1", "-9223372036854775807", "-9223372036854775808", "-9223372036854775809", "-0x10", "-1.5"]
+  run-cases (calculations <> casts <> literals)
+
+calculated: Ref (Conn ReadWrite) -> String -> (Possible -> Possible -> Possible) -> [IO] Result Error (List Check)
+calculated db sql act = do
+  values <-? read-all db (numbers <> words <> others)
+  wrong <-? misfits db sql (list/concat-map (\one -> map (\other -> ([one, other], act (known-of one) (known-of other))) values) values)
+  let
+    known = map known-of values
+    -- A third of the values is enough for this
+    some = every-third known
+    pairs = list/concat-map (\one -> map (\other -> (one, other)) some) some
+    lost = list/concat-map (\(one, more) -> list/filter-map (\other ->
+      if covers (act (either one more) other) (act one other) && covers (act other (either one more)) (act other one) then None
+        else Some (string/concat-all [shown one, " or ", shown more, " with ", shown other])) known) pairs
+  Ok [assert-eq "what SQLite makes of two values" "" (some-of wrong), assert-eq "what's lost if less is known" "" (some-of lost)]
+
+every-third: forall a. List a -> List a
+every-third all = case all of
+  one : _ : _ : rest -> one : every-third rest
+  _ -> all
+
+known-of: (Value, Possible) -> Possible
+known-of (_, one) = one
+
+covers: Possible -> Possible -> Bool
+covers wide narrow = same wide (either wide narrow)
+
+cast-to: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Check)
+cast-to db name = do
+  values <-? read-all db (numbers <> words <> others)
+  wrong <-? misfits db (string/concat-all ["CAST(?1 AS ", name, ")"]) (map (\one -> ([one], cast name (known-of one))) values)
+  Ok [assert-eq name "" (some-of wrong)]
+
+literally: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Check)
+literally db written = do
+  let claim = case tokens written of
+        [one] -> literal one.kind one.text
+        [_, one] -> if one.kind == Number then negative one.text else minus (whole-from 0 0) (literal one.kind one.text)
+        _ -> exact sqlite/Null
+  wrong <-? misfits db written [([], claim)]
+  Ok [assert-eq written "" (some-of wrong)]
+
+some-of: List String -> String
+some-of all = string/join (list/take 5 all) "; "
+
+-- | Those values that SQLite gives and that weren't possible.
+misfits: Ref (Conn ReadWrite) -> String -> List (List (Value, Possible), Possible) -> [IO] Result Error (List String)
+misfits db sql claims = case claims of
+  [] -> Ok []
+  (given, claim) : rest -> do
+    found <-? sqlite/query-one db (sqlite/dynamic ("SELECT " <> sql) (\row -> sqlite/value row 0)) (map (\(one, _) -> one) given)
+    more <-? misfits db sql rest
+    Ok (if fits claim found then more
+      else string/concat-all [string/join (map (\one -> shown (known-of one)) given) " and ", " gave ", shown (exact found), " and not ", shown claim] : more)

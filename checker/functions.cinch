@@ -1,0 +1,147 @@
+-- What SQLite's functions give.
+--
+-- This is from their source, and tests/functions.cinch runs them all. A function that isn't
+-- here could give anything.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import text/scan as scan
+
+import checker/possible (
+  Possible, any-of, because, blob, counted, fraction, never-null, nothing, null, number, or-null,
+  text, truth, whole-from
+)
+
+export scalar, aggregate, windowed, table-columns
+
+-- | The most that a text or a blob can have, in bytes.
+longest: Int
+longest = 2147483647
+
+-- | What a function gives for the values of one row, and how many of its arguments, from the
+-- first on, can't be NULL if that isn't.
+scalar: String -> List Possible -> Option (Possible, Nat)
+scalar name arguments =
+  let
+    first = option/from null (list/head arguments)
+    count = list/length-nat arguments
+    any-null = list/any (\each -> each.null) arguments
+    is names = list/elem name (scan/string-words names)
+    -- NULL if any of its arguments is, and otherwise not
+    strict one = Some (Possible { ..one, null = any-null }, count)
+    from-first one = Some (Possible { ..one, null = first.null }, 1)
+    always one = Some (never-null one, 0)
+    perhaps one = Some (or-null one, count)
+    perhaps-first one = Some (or-null one, 1)
+    -- NULL also for a text that it can't use
+    unless-text one = Some (Possible { ..one, null = first.null || first.words || first.raw }, 1)
+  in if is "length octet_length instr json_error_position" then strict (whole-from 0 longest)
+    else if is "like glob sqlite_compileoption_used" then strict truth
+    else if is "lower upper trim ltrim rtrim unistr json_patch" then strict text
+    else if is "substr substring" then strict (part-of first)
+    else if is "max min" then strict (any-of arguments)
+    else if is "round" then strict (Possible { ..fraction, infinite = first.infinite || first.words || first.raw })
+    else if is "abs" then strict (absolute first)
+    else if is "jsonb_patch" then strict blob
+    -- With nothing to look for, it doesn't matter what to put there
+    else if is "replace" then Some (Possible { ..text, null = any-null }, 2)
+    else if is "sign" then unless-text (whole-from (-1) 1)
+    else if is "unicode" then unless-text (whole-from 0 1114111)
+    else if is "format printf concat_ws json json_insert json_replace json_set json_array_insert json_pretty" then from-first text
+    else if is "jsonb jsonb_insert jsonb_replace jsonb_set jsonb_array_insert" then from-first blob
+    else if is "json_valid" then from-first truth
+    else if is "typeof hex char quote unistr_quote concat sqlite_version sqlite_source_id json_quote json_array json_object" then always text
+    else if is "randomblob zeroblob jsonb_array jsonb_object" then always blob
+    else if is "random changes total_changes last_insert_rowid" then always number
+    else if is "subtype" then always (whole-from 0 255)
+    else if is "date time datetime strftime timediff ->" then perhaps text
+    else if is "julianday" then perhaps (Possible { ..fraction, infinite = False })
+    else if is "unhex" then perhaps blob
+    else if is "->>" then perhaps from-json
+    else if is "json_type" then (if count == 1 then strict text else perhaps text)
+    else if is "json_array_length" then (if count == 1 then strict counted else perhaps counted)
+    else if is "json_extract" then perhaps-first (if count > 2 then text else from-json)
+    else if is "jsonb_extract" then perhaps-first (if count > 2 then blob else Possible { ..from-json, raw = True })
+    else if is "json_remove" then perhaps-first text
+    else if is "jsonb_remove" then perhaps-first blob
+    else if is "nullif" then perhaps-first (Possible { ..first, origin = None })
+    else if is "likely unlikely likelihood" then from-first (Possible { ..first, origin = None })
+    else if is "coalesce ifnull" then Some (Possible { ..any-of arguments, null = list/all (\each -> each.null) arguments }, 0)
+    else if is "sqlite_compileoption_get highlight snippet" then Some (or-null text, 0)
+    -- A weight that's too large for a REAL makes a score that isn't a number
+    else if is "bm25" then Some (Possible { ..fraction, infinite = False, null = list/any (\each -> each.fraction || each.words || each.raw) (list/drop 1 arguments) }, 0)
+    else if is "sqlite_log" then Some (null, 0)
+    else None
+
+-- | A part of a BLOB is one too, and a part of anything else is a text.
+part-of: Possible -> Possible
+part-of one = because "a part of a BLOB is one too" ({ ..nothing
+  , words = option/is-some one.whole || one.fraction || one.words, raw = one.raw })
+
+-- | The values that JSON has. A list or an object in it comes as a text.
+from-json: Possible
+from-json = because "a value in JSON can be any of these" ({ ..fraction, whole = number.whole, words = True })
+
+-- | `abs` gives an error for the least INTEGER, and reads a REAL from a text.
+absolute: Possible -> Possible
+absolute one =
+  let from-text = one.words || one.raw
+  in because "the absolute value of a text is a REAL" ({ ..nothing
+    , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text
+    , zero = one.zero || from-text, infinite = one.infinite || from-text })
+
+-- | What an aggregate gives, with whether there can be no row for it.
+aggregate: Bool -> String -> List Possible -> Option Possible
+aggregate is-empty name arguments =
+  let
+    first = option/from null (list/head arguments)
+    empty one = Some (Possible { ..one, null = is-empty || one.null || first.null })
+    is-text = first.words || first.raw
+    can-be-fraction = first.fraction || is-text
+    -- An infinite value and its opposite don't add up to a number, which SQLite makes NULL
+    is-undefined = first.infinite || is-text
+  in case name of
+    "count" -> Some counted
+    "max" -> empty (never-null first)
+    "min" -> empty (never-null first)
+    "sum" -> empty (because "a sum of texts can be either" ({ ..nothing
+      , whole = if option/is-some first.whole || is-text then number.whole else None
+      , fraction = can-be-fraction, zero = can-be-fraction, infinite = can-be-fraction, null = is-undefined }))
+    "total" -> Some (Possible { ..fraction, null = is-undefined })
+    "avg" -> empty (Possible { ..fraction, null = is-undefined })
+    "group_concat" -> empty text
+    "string_agg" -> empty text
+    "json_group_array" -> Some text
+    "json_group_object" -> Some text
+    "jsonb_group_array" -> Some blob
+    "jsonb_group_object" -> Some blob
+    _ -> None
+
+-- | What a window function gives that isn't an aggregate, with whether there can be no row in
+-- a frame.
+windowed: Bool -> String -> List Possible -> Option Possible
+windowed is-empty name arguments =
+  let
+    first = { ..option/from null (list/head arguments), origin = None }
+    is names = list/elem name (scan/string-words names)
+  in if is "row_number rank dense_rank ntile" then Some (Possible { ..counted, whole = Some (1, 1152921504606846976) })
+    else if is "percent_rank cume_dist" then Some (Possible { ..fraction, infinite = False })
+    else if is "first_value last_value" then Some (Possible { ..first, null = first.null || is-empty })
+    else if is "nth_value" then Some (or-null first)
+    else if is "lag lead" then Some (case arguments of
+      [_, _, default] -> any-of [first, default]
+      _ -> or-null first)
+    else None
+
+-- | The columns of a table-valued function, if it's one of those for JSON.
+table-columns: String -> Option (List (String, Possible))
+table-columns name =
+  let
+    is names = list/elem name (scan/string-words names)
+    label = because "a list has numbers for keys, and an object texts" ({ ..number, words = True, null = True })
+    value = if is "jsonb_each jsonb_tree" then Possible { ..from-json, raw = True } else from-json
+  in if is "json_each json_tree jsonb_each jsonb_tree" then Some
+      [("key", label), ("value", or-null value), ("type", text), ("atom", or-null from-json), ("id", number), ("parent", or-null number)
+      , ("fullkey", text), ("path", text)]
+    else None

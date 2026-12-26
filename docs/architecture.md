@@ -108,6 +108,8 @@ view keeps it inside the function that reads the row.
 | `grammar`    | SQLite's grammar, as tables for a parser                                                                      |
 | `parse`      | makes a tree of a statement with that grammar                                                                 |
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
+| `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
+| `functions`  | knows what SQLite's functions give                                                                            |
 | `parameters` | works out what each parameter holds                                                                           |
 | `results`    | works out what each column of the result holds                                                                |
 | `names`      | makes the names in Cinch                                                                                      |
@@ -127,8 +129,12 @@ for two questions that SQLite doesn't answer:
   two stand beside each other.
 
 Types of expressions need more than the words. `parse` reads a statement with
-[SQLite's own grammar](decisions/sqlites-grammar.md), `syntax` makes a tree of
-it that has a type for each kind of part, and nothing uses that yet.
+[SQLite's own grammar](decisions/sqlites-grammar.md), and `syntax` makes a tree
+of it that has a type for each kind of part. `possible` has the rules for
+calculations: which types a value can have, the least and the greatest INTEGER
+that it can be, and whether it can be NULL. An INTEGER that gets too large turns
+into a REAL, so `n + 1` has one type only if `n` can't be the largest one.
+Nothing uses these four yet.
 
 If neither SQLite nor these rules give a type, the tool reports it and says what
 to write. [sql-support.md](sql-support.md) lists the rules.
