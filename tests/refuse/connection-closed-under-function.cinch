@@ -1,0 +1,26 @@
+-- A function that uses the connection keeps it borrowed, also inside something else.
+-- refuse: cannot consume `db` while it is still borrowed
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+data Held | Held (Unit -> [IO] Result Error I64)
+
+count: Ref (Conn ReadWrite) -> [IO] Result Error Held
+count db = do
+  let ask _ = sqlite/query-one db (sqlite/dynamic "SELECT 1" (\row -> sqlite/integer row 0)) []
+  sqlite/transaction db (\_ -> Ok (Held ask))
+
+main: [IO] Int
+main = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Ok db -> do
+      kept <- count db
+      sqlite/close db
+      case kept of
+        Ok (Held ask) -> do
+          found <- ask ()
+          ignore found
+          0
+        Err _ -> 1
+    Err _ -> 1

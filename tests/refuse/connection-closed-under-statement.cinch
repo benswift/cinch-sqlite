@@ -1,0 +1,18 @@
+-- So does a statement that reads its rows with the connection.
+-- refuse: cannot consume `db` while it is still borrowed
+import sqlite as sqlite
+import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
+
+nested: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64
+nested db = sqlite/dynamic "SELECT 1" (\_ ->
+  sqlite/query-one db (sqlite/dynamic "SELECT 2" (\row -> sqlite/integer row 0)) [])
+
+work: Ref (Conn ReadWrite) -> [IO] Result Error I64
+work other = do
+  db <-? sqlite/open-in-memory
+  let kept = nested db
+  sqlite/close db
+  sqlite/query-one other kept []
+
+main: [IO] Int
+main = 0

@@ -11,8 +11,8 @@ must fail to compile, for the reason that its second line gives.
 
 - A connection is closed exactly once on every path, including those on which
   something fails.
-- Nothing uses a connection after it's closed, and it can't be closed while a
-  cursor is open on it.
+- Nothing uses a connection after it's closed. It can't be closed while a cursor
+  is open on it, or while there's a function or a statement that uses it.
 - A cursor is read to its end or closed.
 - A row, and a view of a text or a blob in it, can't leave the function that
   reads the row. SQLite frees that memory at the next step.
