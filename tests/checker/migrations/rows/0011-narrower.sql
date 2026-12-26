@@ -1,0 +1,4 @@
+CREATE TABLE new_likes (person INTEGER PRIMARY KEY, pet INTEGER NOT NULL) STRICT;
+INSERT INTO new_likes SELECT * FROM likes;
+DROP TABLE likes;
+ALTER TABLE new_likes RENAME TO likes;

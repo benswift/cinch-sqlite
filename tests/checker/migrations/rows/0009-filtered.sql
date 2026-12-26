@@ -1,0 +1,4 @@
+CREATE TABLE new_person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER, nick TEXT, email TEXT NOT NULL) STRICT;
+INSERT INTO new_person SELECT * FROM person WHERE email IS NOT NULL;
+DROP TABLE person;
+ALTER TABLE new_person RENAME TO person;

@@ -1,0 +1,18 @@
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT, age INTEGER, email TEXT);
+CREATE TABLE pet (
+  id INTEGER PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  name TEXT NOT NULL
+) STRICT;
+CREATE TABLE event (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('birth', 'death')),
+  "on" TEXT CHECK ("on" IS date("on")),
+  loud INTEGER NOT NULL CHECK (loud IN (0, 1)),
+  code BLOB NOT NULL CHECK (length(code) = 16),
+  about INTEGER
+) STRICT;
+CREATE TABLE likes (person INTEGER NOT NULL, pet INTEGER NOT NULL, PRIMARY KEY (person, pet)) STRICT, WITHOUT ROWID;
+CREATE TRIGGER pet_new BEFORE INSERT ON pet WHEN new.name LIKE '%1' BEGIN
+  SELECT raise(ABORT, 'not this one');
+END;

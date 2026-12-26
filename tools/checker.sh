@@ -47,6 +47,8 @@ for kind in names numbers words sql references keyless different; do
     says migrations/$kind.txt "$folder/none.json" --schema $tests/migrations/schema.sql \
         --migrations $tests/migrations/$kind/*.sql
 done
+says migrations/rows.txt "$folder/none.json" --schema $tests/migrations/rows.sql \
+    --migrations $tests/migrations/rows/*.sql
 says usage.txt --statements $tests/mistakes.sql
 says usage.txt "$folder/none.json" --statements $tests/mistakes.sql
 says help.txt --help
@@ -91,6 +93,15 @@ is "a comment and spaces in the first" "exit 0" "$(migrated)"
 echo 'DROP VIEW IF EXISTS grown;' >>0003-others.sql
 echo 'CREATE VIEW grown AS SELECT name FROM person WHERE age > 17;' >>0003-others.sql
 is "more SQL in the last" "exit 0" "$(migrated)"
+echo 'DELETE FROM person;' >>0003-others.sql
+is "one that loses rows" "0003-others.sql:1: it loses or changes values of every column of person" "$(migrated | sed -n '1s/[.] If .*//p')"
+echo '-- skip losses: they were only for a test' >>0003-others.sql
+is "a reason for it" "exit 0" "$(migrated)"
+echo 'UPDATE person SET name = trim(name);' >0004-trim.sql
+is "one more after it" "exit 0" "$(migrated)"
+sed -i.bak 's/^-- skip/-- no skip/' 0003-others.sql
+is "one that has been tried before" "exit 0" "$(migrated)"
+mv 0003-others.sql.bak 0003-others.sql
 echo 'UPDATE person SET age = 1;' >>0002-ages.sql
 changed="0002-ages.sql:1: the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again
 exit 1"
@@ -98,6 +109,11 @@ is "more SQL in one before it" "$changed" "$(migrated)"
 is "the same in CI" "$changed" "$(migrated --check)"
 rm people.json
 is "after deleting the snapshot" "exit 0" "$(migrated)"
+sed -i.bak '/^DELETE/d' 0003-others.sql
+rm 0003-others.sql.bak
+is "a mistake in one before the last" "0003-others.sql:1: the snapshot has other SQL for this number" "$(migrated | sed -n '1s/, and .*//p')"
+rm people.json 0004-trim.sql
+is "after deleting it again" "exit 0" "$(migrated)"
 rm 0003-others.sql
 is "without the last" "schema.sql:7: the migrations don't make the index person_name" "$(migrated | sed -n 1p)"
 rm 0002-ages.sql

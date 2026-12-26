@@ -1,0 +1,349 @@
+-- Trying a migration on tables with rows.
+--
+-- Most mistakes don't show on empty tables. So a migration also runs on copies of the
+-- database that have rows, all of them rows that the old schema allows. If one makes the
+-- migration fail, or lose something, a real database could do the same.
+--
+-- The author can know better. A comment such as `-- skip nulls: REASON` leaves out one kind.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+-- The compiler that's written in Cinch needs this for `deriving (Eq)`
+import meta/derive/eq
+import text/scan as scan
+
+import checker/schema as schema
+import checker/schema (Table, Column, Index, Part, Ordinary)
+import checker/source (Class, Whole, Fraction, Words, Raw, Anything, error-line)
+import checker/tokens (Token, Literal, tokens)
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite, Error, Failed)
+
+export trial
+
+-- | What the tables get, besides two rows that have a value in every column.
+data Rows
+  | Plain
+  | Nulls
+  -- ^ NULL wherever a column allows it
+  | Alike
+  -- ^ rows that share all but one column of each key
+  | Others
+  -- ^ values of another type than their column's, which only a STRICT table prevents
+  deriving (Eq)
+
+skip-word: Rows -> String
+skip-word rows = case rows of
+  Plain -> "rows"
+  Nulls -> "nulls"
+  Alike -> "duplicates"
+  Others -> "types"
+
+if-such: Rows -> String
+if-such rows = case rows of
+  Plain -> " if there are rows"
+  Nulls -> " if a column that allows NULL has it"
+  Alike -> " if rows differ only in their keys"
+  Others -> " if values have another type than their column, which only a STRICT table prevents"
+
+-- | What goes wrong if some SQL runs on a database like this one, but with rows. Each problem
+-- comes with the line that it's about.
+trial: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List (Nat, String))
+trial db sql =
+  let (skips, wrong) = skipped sql
+  in if not (list/is-empty wrong) then Ok wrong else if list/elem "rows" skips then Ok [] else do
+    before <-? schema/read db
+    let tables = list/filter (\one -> one.shape == Ordinary && not (string/has-prefix "sqlite_" one.name)) before.tables
+    if list/is-empty tables then Ok [] else do
+      plain <-? on-copy db tables sql skips Plain
+      -- The other kinds have the same trouble as well
+      if list/is-empty plain then with-each db tables sql skips [Nulls, Alike, Others] else Ok plain
+
+-- | The words after `-- skip`, and what's wrong with those comments.
+skipped: String -> (List String, List (Nat, String))
+skipped sql =
+  let
+    said = list/filter-map (\(before, line) ->
+      let text = scan/string-strip line
+      in if not (string/has-prefix "-- skip " text) then None else case scan/string-split-on ":" (scan/string-drop 8 text) of
+        word : reason | list/elem word ["rows", "nulls", "duplicates", "types", "references", "losses"] && scan/string-strip (string/join reason ":") /= "" -> Some (Ok word)
+        _ -> Some (Err (before + 1, "this should be \"-- skip WORD: REASON\", and the word is rows, nulls, duplicates, types, references or losses")))
+      (list/indexed (scan/string-split-on "\n" sql))
+  in (list/filter-map (\one -> case one of
+    Ok word -> Some word
+    Err _ -> None) said, list/filter-map (\one -> case one of
+    Err problem -> Some problem
+    Ok _ -> None) said)
+
+with-each: Ref (Conn ReadWrite) -> List Table -> String -> List String -> List Rows -> [IO] Result Error (List (Nat, String))
+with-each db tables sql skips kinds = case kinds of
+  [] -> Ok []
+  rows : rest -> do
+    here <-? (if list/elem (skip-word rows) skips then Ok [] else on-copy db tables sql skips rows)
+    others <-? with-each db tables sql skips rest
+    Ok (list/append here others)
+
+on-copy: Ref (Conn ReadWrite) -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on-copy db tables sql skips rows = do
+  copy <-? sqlite/open-in-memory
+  outcome <- on db (borrow copy) tables sql skips rows
+  sqlite/close copy
+  outcome
+
+on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on db copy tables sql skips rows = do
+  _ <-? sqlite/backup db copy
+  _ <-? sqlite/pragma copy "foreign_keys = OFF"
+  fill copy tables rows
+  dangling <-? broken copy
+  _ <-? remember copy tables
+  outcome <- sqlite/transaction copy (\_ -> sqlite/exec-script copy sql)
+  case outcome of
+    Err failed -> Ok [(error-line sql failed, string/concat-all ["it fails", if-such rows, ": ", sqlite/message failed, unless "that can't happen" (skip-word rows)])]
+    Ok _ -> do
+      after <-? schema/read copy
+      -- To make a value fit, a migration has to change it
+      lost <-? (if rows == Others || list/elem "losses" skips then Ok [] else losses copy after.tables tables)
+      again <-? (if list/elem "losses" skips then Ok [] else repeated copy)
+      broken-now <-? (if list/elem "references" skips || not (list/is-empty dangling) then Ok [] else broken copy)
+      let
+        such = if rows == Plain then "" else if-such rows
+        gone = if list/is-empty lost then [] else [string/concat-all ["it loses or changes values of ", string/join lost ", ", such, unless "that's meant" "losses"]]
+        numbers = map (\table -> string/concat-all ["it makes ", table, " forget its last number, so a new row could get the number of a deleted one", unless "that's fine" "losses"]) again
+        references = map (\one -> string/concat-all ["it leaves rows in ", one, such, unless "that can't happen" "references"]) broken-now
+      Ok (map (\why -> (1, why)) (list/append gone (list/append numbers references)))
+
+unless: String -> String -> String
+unless so word = string/concat-all [". If ", so, ", say why in a comment, as in \"-- skip ", word, ": …\""]
+
+texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
+texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+
+run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Unit
+run-each db all = case all of
+  [] -> Ok ()
+  sql : rest -> do
+    _ <-? sqlite/exec-script db sql
+    run-each db rest
+
+broken: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+broken db = texts db "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check"
+
+-- What has to stay
+
+-- | Note every value, and the numbers that tables with AUTOINCREMENT have given.
+remember: Ref (Conn ReadWrite) -> List Table -> [IO] Result Error Unit
+remember db tables = do
+  _ <-? sqlite/exec-script db "CREATE TEMP TABLE _cinch_values (place TEXT, value); CREATE TEMP TABLE _cinch_numbers (name TEXT, seq INTEGER)"
+  _ <-? run-each db (list/concat-map (\one -> map (\(place, table, column) -> string/concat-all
+    ["INSERT INTO temp._cinch_values SELECT DISTINCT ", place, ", ", column, " FROM main.", table, " WHERE ", column, " IS NOT NULL"]) (places one)) tables)
+  numbering <-? texts db "SELECT name FROM main.sqlite_schema WHERE name = 'sqlite_sequence'"
+  -- As if the last rows had been deleted
+  if list/is-empty numbering then Ok ()
+    else sqlite/exec-script db "UPDATE main.sqlite_sequence SET seq = seq + 1000; INSERT INTO temp._cinch_numbers SELECT name, seq FROM main.sqlite_sequence"
+
+-- | The columns of a table: each as a text, with the table's name and its own as SQL.
+places: Table -> List (String, String, String)
+places table = map (\column -> (text-of (string/concat-all [table.name, ".", column.name]), quoted table.name, quoted column.name)) (given table)
+
+-- | The columns that are still there, but without a value that they had.
+losses: Ref (Conn ReadWrite) -> (after: List Table) -> (before: List Table) -> [IO] Result Error (List String)
+losses db after before = case before of
+  [] -> Ok []
+  table : rest -> do
+    here <-? (case list/find (\one -> schema/is-same one.name table.name) after of
+      Some now -> do
+        lost <-? without-values db (list/filter-map (\(column, place) -> if list/any (\one -> schema/is-same one.name column.name) now.columns then Some place else None) (list/zip (given table) (places table)))
+        Ok (if list/length-nat lost > 1 && list/length-nat lost == list/length-nat (given table) then [string/concat "every column of " table.name] else lost)
+      None -> Ok [])
+    others <-? losses db after rest
+    Ok (list/append here others)
+
+-- | Those that lack a value. The plus sign lets a number equal its text.
+without-values: Ref (Conn ReadWrite) -> List (String, String, String) -> [IO] Result Error (List String)
+without-values db all = case all of
+  [] -> Ok []
+  (place, table, column) : rest -> do
+    here <-? texts db (string/concat-all
+      ["SELECT ", place, " WHERE EXISTS (SELECT 1 FROM temp._cinch_values WHERE place = ", place, " AND +value NOT IN (SELECT ", column, " FROM main.", table, " WHERE ", column, " IS NOT NULL))"])
+    others <-? without-values db rest
+    Ok (list/append here others)
+
+-- | The tables with AUTOINCREMENT that could give a number again.
+repeated: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+repeated db = do
+  numbering <-? texts db "SELECT name FROM temp._cinch_numbers"
+  if list/is-empty numbering then Ok []
+    else texts db "SELECT name FROM temp._cinch_numbers AS before WHERE name IN (SELECT name FROM main.sqlite_schema WHERE type = 'table' AND sql LIKE '%AUTOINCREMENT%') AND NOT EXISTS (SELECT 1 FROM main.sqlite_sequence AS now WHERE now.name = before.name AND now.seq >= before.seq)"
+
+-- Rows
+
+fill: Ref (Conn ReadWrite) -> List Table -> Rows -> [IO] Unit
+fill db tables rows = case tables of
+  [] -> ()
+  table : rest -> do
+    -- Its triggers could change the rows, or not take them
+    paused <- texts db (string/concat "SELECT sql FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = " (text-of table.name))
+    dropping <- texts db (string/concat "SELECT 'DROP TRIGGER ' || quote(name) FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = " (text-of table.name))
+    case (paused, dropping) of
+      (Ok triggers, Ok drops) -> do
+        dropped <- run-each db drops
+        add db table (row-of table (\at column -> value table at column 1))
+        add db table (row-of table (\at column -> value table at column 2))
+        case rows of
+          Plain -> ()
+          Nulls -> add db table (row-of table (\at column -> if column.nullable then "NULL" else value table at column 3))
+          Alike -> copy-first db table (list/indexed (longest (keys table)))
+          Others -> if table.strict then () else add db table (row-of table (\at column -> if column.numbers-rows then value table at column 4 else another table column))
+        restored <- run-each db triggers
+        ignore dropped
+        ignore restored
+      _ -> ()
+    fill db rest rows
+
+data Attempt
+  | Taken
+  | Rejected String
+  -- ^ by a CHECK constraint, which the message names
+  | Impossible
+
+attempt: Ref (Conn ReadWrite) -> Table -> List String -> [IO] Attempt
+attempt db table values = do
+  outcome <- sqlite/exec-script db (string/concat-all ["INSERT INTO main.", quoted table.name, " (", names table, ") VALUES (", string/join values ", ", ")"])
+  case outcome of
+    Ok _ -> Taken
+    Err (Failed known) | known.extended == 275 -> Rejected known.message
+    Err _ -> Impossible
+
+-- | Add a row. If a CHECK constraint doesn't take it, look for a value that does. Most such
+-- constraints list what they take, so the values come from the table's own SQL. A table can
+-- stay empty.
+add: Ref (Conn ReadWrite) -> Table -> List String -> [IO] Unit
+add db table values = do
+  outcome <- attempt db table values
+  case outcome of
+    Rejected why -> improve db table (options table) [] why values (list/length-nat values)
+    _ -> ()
+
+-- | Change one value at a time, until every constraint takes the row or nothing helps.
+improve: Ref (Conn ReadWrite) -> Table -> List String -> (before: List String) -> (why: String) -> List String -> (left: Nat) -> [IO] Unit
+improve db table choices before why values left = if left == 0 then () else do
+  let
+    named = map (\one -> scan/string-contains one.name why) (given table)
+    -- A constraint with a name of its own may not mention a column
+    each = if list/any (\one -> one) named then list/zip named values else map (\one -> (True, one)) values
+    seen = why : before
+  better <- first-better db table seen (variants choices each)
+  case better of
+    Some (another, next) -> improve db table choices seen another next (left - 1)
+    None -> ()
+
+-- | The first row that passes the constraint and fails at a later one, or none if one was
+-- taken or all were rejected.
+first-better: Ref (Conn ReadWrite) -> Table -> List String -> List (List String) -> [IO] Option (String, List String)
+first-better db table seen all = case all of
+  [] -> None
+  values : rest -> do
+    outcome <- attempt db table values
+    case outcome of
+      Taken -> None
+      Rejected why | not (list/elem why seen) -> Some (why, values)
+      _ -> first-better db table seen rest
+
+-- | The rows that have another value in one of the marked places.
+variants: List String -> List (Bool, String) -> List (List String)
+variants choices values = case values of
+  [] -> []
+  (is-named, one) : rest ->
+    let others = map (\(_, value) -> value) rest
+    in list/append (if is-named then map (\choice -> choice : others) choices else []) (map (\more -> one : more) (variants choices rest))
+
+options: Table -> List String
+options table = list/append (list/concat-map (\one -> if one.kind == Literal then like one else []) (tokens table.sql)) ["NULL", "'{}'", "'2000-01-01'", "'2000-01-01T00:00:00Z'"]
+
+-- | A literal, and what a constraint could mean with it: a pattern or a length.
+like: Token -> List String
+like one =
+  let size = string/length one.text
+  in if one.end > one.start + size then [text-of one.text, text-of (string/join (scan/string-split-on "%" (string/join (scan/string-split-on "*" one.text) "")) "")]
+    else if size < 5 then [one.text, string/concat-all ["zeroblob(", one.text, ")"], string/concat-all ["substr(hex(zeroblob(", one.text, ")), 1, ", one.text, ")"]]
+    else [one.text]
+
+-- | The columns of each key that a table has.
+keys: Table -> List (List String)
+keys table = list/filter (\one -> not (list/is-empty one)) (list/filter-map (\one -> if one.key > 0 then Some one.name else None) table.columns
+  : list/filter-map (\one -> if one.unique && one.origin /= "pk" then Some (indexed-by one) else None) table.indexes)
+
+indexed-by: Index -> List String
+indexed-by index = list/filter-map column-of index.parts
+
+column-of: Part -> Option String
+column-of part = part.column
+
+longest: List (List String) -> List String
+longest all = list/foldl (\best one -> if list/length-nat one > list/length-nat best then one else best) [""] all
+
+-- | Copy the first row, each time with another column of each key changed. Without a key the
+-- copy is the same.
+copy-first: Ref (Conn ReadWrite) -> Table -> List (Nat, String) -> [IO] Unit
+copy-first db table times = case times of
+  [] -> ()
+  (turn, _) : rest -> do
+    let changed = list/filter-map (\one -> option/or-else (list/nth turn one) (list/head one)) (keys table)
+    copied <- sqlite/exec-script db (string/concat-all
+      [ "INSERT OR IGNORE INTO main.", quoted table.name, " (", names table, ") SELECT "
+      , string/join (row-of table (\at column -> if list/elem column.name changed then value table at column (10 + turn) else quoted column.name)) ", "
+      , " FROM main.", quoted table.name, " LIMIT 1" ])
+    ignore copied
+    copy-first db table rest
+
+-- | The columns that take a value.
+given: Table -> List Column
+given table = list/filter (\one -> not (one.generated || one.hidden)) table.columns
+
+names: Table -> String
+names table = string/join (map (\one -> quoted one.name) (given table)) ", "
+
+row-of: Table -> (Nat -> Column -> String) -> List String
+row-of table choose = map (\(at, column) -> choose at column) (list/indexed (given table))
+
+-- | A value for a column in the row with a number. In a key it's the same in all tables, so
+-- that references lead somewhere. Elsewhere each column has its own, which shows if a
+-- migration puts one column's values into another.
+value: Table -> Nat -> Column -> Nat -> String
+value table at column row =
+  let
+    is-key = list/any (\one -> list/elem column.name one) (keys table) || list/any (\one -> list/any (\link -> link.column == column.name) one.links) table.references
+    number = string/from-nat (if is-key then row else 100 * (at + 1) + row)
+    words = text-of (string/concat-all [if is-key then "text" else scan/string-downcase-ascii column.name, " ", string/from-nat row])
+  in case class-of table column of
+    Whole -> number
+    Fraction -> if is-key then number else string/concat number ".5"
+    Raw -> string/concat-all ["CAST(", words, " AS BLOB)"]
+    _ -> words
+
+-- | A value of another type than a column's.
+another: Table -> Column -> String
+another table column = case class-of table column of
+  Words -> "CAST('bytes' AS BLOB)"
+  _ -> "'text'"
+
+-- | What a column is meant to hold. Outside STRICT tables SQLite goes by parts of the type.
+class-of: Table -> Column -> Class
+class-of table column =
+  let
+    declared = scan/string-upcase-ascii column.declared
+    has = \part -> scan/string-contains part declared
+  in if table.strict then option/from Anything column.holds
+    else if has "INT" then Whole
+    else if has "CHAR" || has "CLOB" || has "TEXT" then Words
+    else if has "BLOB" || declared == "" then Raw
+    else if has "REAL" || has "FLOA" || has "DOUB" then Fraction
+    else Whole
+
+quoted: String -> String
+quoted name = string/concat-all ["\"", string/join (scan/string-split-on "\"" name) "\"\"", "\""]
+
+text-of: String -> String
+text-of words = string/concat-all ["'", string/join (scan/string-split-on "'" words) "''", "'"]

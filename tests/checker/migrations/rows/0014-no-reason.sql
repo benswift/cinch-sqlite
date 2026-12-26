@@ -1,0 +1,3 @@
+CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT;
+  -- skip losses:
+DELETE FROM pet;

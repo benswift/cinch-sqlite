@@ -1,16 +1,18 @@
 -- The files of a program's migrations.
 --
--- They run one after another on an empty database, as the library runs them. What they make
--- has to be the schema that the program's other files describe.
+-- They run one after another on an empty database, and before that each runs on a copy with
+-- some rows. What they make has to be the schema that the program's other files describe.
 import algebra/semigroup
 import data/char as char
 import data/list as list
+import data/option as option
 import data/string as string
 import text/scan as scan
 
 import checker/schema (Made, made-by, is-same)
 import checker/source (Place, Problem, error-line)
 import checker/tokens (Token, Kind, Word, Quoted, Literal, Parameter, Sign, tokens, is-word, any-word, is-sign, named)
+import checker/trial (trial)
 import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error, Migration, Migrations, Text)
 import sqlite/migration as migration
@@ -42,9 +44,12 @@ history schema schemas files before = case in-order files of
       case opened of
         Err failed -> Err [at-end ordered (sqlite/message failed)]
         Ok db -> do
+          ready <- sqlite/pragma (borrow db) "foreign_keys = OFF"
           outcome <- run-all (borrow db) schema schemas ordered before
           sqlite/close db
-          outcome
+          case ready of
+            Ok _ -> outcome
+            Err failed -> Err [at-end ordered (sqlite/message failed)]
 
 at: File -> Nat -> String -> Problem
 at file line why = Problem { place = Place { file = file.path, line }, why }
@@ -175,38 +180,47 @@ spelt one =
 
 run-all: forall access. Ref (Conn ReadWrite) -> Ref (Conn access) -> List (String, String) -> List File -> String -> [IO] Result (List Problem) Migrations
 run-all db schema schemas files before = do
-  ready <- sqlite/pragma db "foreign_keys = OFF"
-  outcome <- (case ready of
-    Ok _ -> sqlite/transaction db (\_ -> run-each db files [])
-    Err failed -> Err failed)
+  old <- known-in db before
+  outcome <- run-each db (map (\(_, checksum) -> checksum) (option/from [] (list/init old))) files [] []
   case outcome of
-    Err failed -> Err [at-end files (sqlite/message failed)]
-    Ok (Err problem) -> Err [problem]
-    Ok (Ok steps) -> do
-      old <- known-in db before
+    Err problems -> Err problems
+    Ok (steps, troubles) -> do
       wanted <- made-by schema
       found <- made-by db
       shape <- migration/shape db
       case (wanted, (found, shape)) of
-        (Ok goal, (Ok reached, Ok shape)) -> case list/append (altered files (list/zip files steps) old) (differing schemas files goal reached) of
+        (Ok goal, (Ok reached, Ok shape)) -> case list/append (altered files (list/zip files steps) old) (list/append troubles (differing schemas files goal reached)) of
           [] -> Ok (Migrations { steps, shape = Some shape })
           problems -> Err problems
         (Err failed, _) -> Err [at-end files (sqlite/message failed)]
         (_, (Err failed, _)) -> Err [at-end files (sqlite/message failed)]
         (_, (_, Err failed)) -> Err [at-end files (sqlite/message failed)]
 
-run-each: Ref (Conn ReadWrite) -> List File -> List Migration -> [IO] Result Error (Result Problem (List Migration))
-run-each db files backwards = case files of
-  [] -> Ok (Ok (list/reverse backwards))
+-- | Run the files, and collect what's wrong with those that only work without rows. Those that
+-- the snapshot has, with others after them, have been tried before.
+run-each: Ref (Conn ReadWrite) -> (tried: List String) -> List File -> List Migration -> List Problem -> [IO] Result (List Problem) (List Migration, List Problem)
+run-each db tried files steps troubles = case files of
+  [] -> Ok (list/reverse steps, troubles)
   file : rest -> do
+    found <- (if list/elem (checksum file) tried then [] else with-rows db file)
     outcome <- run db file
     case outcome of
-      Ok step -> run-each db rest (step : backwards)
-      Err problem -> Ok (Err problem)
+      Ok step -> run-each db tried rest (step : steps) (list/append troubles found)
+      -- What happens with rows says no more than this
+      Err problem -> Err (list/append troubles [problem])
+
+with-rows: Ref (Conn ReadWrite) -> File -> [IO] List Problem
+with-rows db file = do
+  found <- trial db file.sql
+  case found of
+    Ok all -> map (\(line, why) -> at file line why) all
+    Err failed -> [at file 1 (string/concat "it can't be tried with rows: " (sqlite/message failed))]
 
 run: Ref (Conn ReadWrite) -> File -> [IO] Result Problem Migration
 run db file = do
-  run <- sqlite/exec-script db file.sql
+  -- The library runs all of them in one transaction. Here each has its own, because SQLite
+  -- doesn't copy a database that's in one.
+  run <- sqlite/transaction db (\_ -> sqlite/exec-script db file.sql)
   broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
   shape <- migration/shape db
   case (run, (broken, shape)) of

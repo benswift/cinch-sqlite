@@ -1,0 +1,16 @@
+tests/checker/migrations/rows/0002-required.sql:2: it fails if there are rows: Cannot add a NOT NULL column with default value NULL. If that can't happen, say why in a comment, as in "-- skip rows: …"
+tests/checker/migrations/rows/0003-default.sql:1: it fails if there are rows: Cannot add a column with non-constant default. If that can't happen, say why in a comment, as in "-- skip rows: …"
+tests/checker/migrations/rows/0004-null.sql:2: it fails if a column that allows NULL has it: NOT NULL constraint failed: new_person.name. If that can't happen, say why in a comment, as in "-- skip nulls: …"
+tests/checker/migrations/rows/0005-unique.sql:1: it fails if rows differ only in their keys: UNIQUE constraint failed: person.email. If that can't happen, say why in a comment, as in "-- skip duplicates: …"
+tests/checker/migrations/rows/0006-strict.sql:2: it fails if values have another type than their column, which only a STRICT table prevents: cannot store BLOB value in TEXT column new_person.name. If that can't happen, say why in a comment, as in "-- skip types: …"
+tests/checker/migrations/rows/0007-forgotten.sql:1: it loses or changes values of person.email. If that's meant, say why in a comment, as in "-- skip losses: …"
+tests/checker/migrations/rows/0008-swapped.sql:1: it loses or changes values of person.email, person.nick. If that's meant, say why in a comment, as in "-- skip losses: …"
+tests/checker/migrations/rows/0009-filtered.sql:1: it loses or changes values of person.id, person.name if a column that allows NULL has it. If that's meant, say why in a comment, as in "-- skip losses: …"
+tests/checker/migrations/rows/0009-filtered.sql:1: it leaves rows in pet that refer to missing rows of person if a column that allows NULL has it. If that can't happen, say why in a comment, as in "-- skip references: …"
+tests/checker/migrations/rows/0010-reference.sql:1: it makes event forget its last number, so a new row could get the number of a deleted one. If that's fine, say why in a comment, as in "-- skip losses: …"
+tests/checker/migrations/rows/0010-reference.sql:1: it leaves rows in event that refer to missing rows of person. If that can't happen, say why in a comment, as in "-- skip references: …"
+tests/checker/migrations/rows/0011-narrower.sql:2: it fails if rows differ only in their keys: UNIQUE constraint failed: new_likes.person. If that can't happen, say why in a comment, as in "-- skip duplicates: …"
+tests/checker/migrations/rows/0012-ignored.sql:1: it loses or changes values of pet.id if rows differ only in their keys. If that's meant, say why in a comment, as in "-- skip losses: …"
+tests/checker/migrations/rows/0013-word.sql:1: this should be "-- skip WORD: REASON", and the word is rows, nulls, duplicates, types, references or losses
+tests/checker/migrations/rows/0014-no-reason.sql:2: this should be "-- skip WORD: REASON", and the word is rows, nulls, duplicates, types, references or losses
+exit 1
