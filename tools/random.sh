@@ -23,11 +23,12 @@ batches=$(((${1:-100000} + 999) / 1000))
 seq "$seed" $((seed + batches - 1)) | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 sh tools/random.sh --batch "$folder"
 
 cat "$folder"/*.txt | awk -v batches="$batches" -v seed="$seed" '
-    /^total / { ended++; good += $2; bad += $3; failed += $4; columns += $5; typed += $6; next }
+    /^total / { ended++; good += $2; bad += $3; failed += $4; columns += $5; typed += $6; single += $7; next }
     { print }
     END {
         printf "%d statements gave what was claimed, %d did not, and SQLite could not run %d. ", good, bad, failed
-        printf "The type of %d%% of their columns was known. The seed was %d\n", 100 * typed / (columns + !columns), seed
+        printf "The type of %d%% of their columns was known, and that %d%% of them give one row at most. ", 100 * typed / (columns + !columns), 100 * single / (good + bad + !(good + bad))
+        printf "The seed was %d\n", seed
         if (ended < batches) print batches - ended " batches of statements did not end"
         exit bad > 0 || ended < batches || good == 0
     }'

@@ -7,8 +7,9 @@
     statements.py SEED COUNT
 
 They have what the checker has to be careful with: conditions that say something of a column,
-outer joins, aggregates, windows, subqueries, recursion, views, compound statements, parameters,
-and names that are also keywords. SQLite reports a mistake in about a third of them.
+or that only one row can fit, outer joins, aggregates, windows, subqueries, recursion, views,
+compound statements, parameters, and names that are also keywords. SQLite reports a mistake in
+about a third of them.
 """
 
 import random
@@ -25,6 +26,10 @@ TABLES = {
     # This has all combinations of a few values and NULL
     "gaps": ["a", "b", "c", "d", "e"],
     "words": ["body"],
+    # This has several kinds of unique columns, and the next two pass over some new rows
+    "label": ["id", "name", "code", "kind", "owner", "place", "alias"],
+    "picky": ["id", "name"],
+    "guarded": ["id", "name"],
     # Views
     "named": ["id", "name"],
     "both": ["id", "name"],
@@ -33,8 +38,31 @@ TABLES = {
     "merged": ["id"],
     "totals": ["n", "oldest", "load"],
     "owners": ["owner", "pets", "first", "load"],
+    "labels": ["code", "title", "owner"],
 }
-NUMBERED = {"person", "pet", "other", "loose", "gaps", "words"}
+NUMBERED = {
+    *["person", "pet", "other", "loose", "gaps", "words", "label", "picky", "guarded"]
+}
+# What tells the rows of a table apart, or almost does
+KEYS = {
+    "person": [["id"], ["rowid"]],
+    "pet": [["id"], ["rowid"]],
+    "other": [["id", "name"], ["rowid"]],
+    "keyed": [["code"]],
+    "loose": [["id"]],
+    "gaps": [["rowid"]],
+    "label": [
+        *[["id"], ["name"], ["code"], ["kind"], ["alias"], ["place"]],
+        *[["owner", "place"]] * 3,
+    ],
+    "picky": [["id"], ["name"]],
+    "guarded": [["id"]],
+    "named": [["id"]],
+    "owners": [["owner"]],
+    "labels": [["code"], ["title"]],
+    "totals": [["n"]],
+    "both": [["id"]],
+}
 COMPUTED = {"initial", "size", "e"}
 # SQLite takes these as names where a keyword can't be
 KEYWORDS = [
@@ -67,8 +95,12 @@ NUMBERS = [
 ]
 # Some that are in many rows, for the columns whose type is known by their name
 FAMILIAR = {
-    **dict.fromkeys(["id", "age", "n", "owner", "pets", "a", "b", "d"], ["0", "1", "5"]),
+    **dict.fromkeys(
+        ["id", "age", "n", "owner", "pets", "a", "b", "d"], ["0", "1", "5"]
+    ),
     **dict.fromkeys(["name", "code", "c", "initial"], ["'5'", "'x'", "''", "'Rex'"]),
+    **dict.fromkeys(["title", "alias"], ["'5'", "'x'", "'X'", "'a'", "'REX'"]),
+    **dict.fromkeys(["kind", "place"], ["'5'", "5", "0", "1", "'1'"]),
 }
 WORDS = ["'x'", "'5'", "''", "'-7'", "'1e5'", "'Rex'", "'0'"]
 OTHERS = ["NULL", "NULL", "NULL", "x'01'", "x''", "x'35'", "TRUE", "FALSE"]
@@ -120,6 +152,7 @@ class Source:
     name: str
     columns: list[str]
     numbered: bool = False
+    keys: list[list[str]] | None = None
 
 
 def one[T](*some: T) -> T:
@@ -536,6 +569,137 @@ def query(depth: int) -> str:
     )
 
 
+def fixed(scope: list[Source], of: str) -> str:
+    """Something that a column of a key can be equal to."""
+    here = familiar(of)
+    known = one("'Ada'", "'5'", "5", "1", ":p1") if chance(0.2) else here
+    if not scope:
+        return one(
+            here, known, f"(SELECT max({R.choice(TABLES['person'])}) FROM person)"
+        )
+    return one(
+        *[here, here, known],
+        *[column(scope)] * 4,
+        f"+{column(scope)}",
+        f"{here} COLLATE {one('NOCASE', 'BINARY', 'RTRIM')}",
+        f"{column(scope)} COLLATE {one('NOCASE', 'BINARY')}",
+        f"CAST({one(here, column(scope))} AS {R.choice(CASTS)})",
+        f"(SELECT max({column(scope)}))",
+        f"(SELECT {one('id', 'name', 'code', 'kind')} FROM label ORDER BY 1 LIMIT 1)",
+        f"(SELECT max({one('id', 'name', 'alias')}) FROM label)",
+        f"(SELECT count(*) FROM pet WHERE pet.owner = {column(scope)})",
+        f"(SELECT {one('random()', 'last_insert_rowid()')})",
+        f"{one('lower', 'upper', 'abs', 'likely')}({one(here, column(scope))})",
+        f"coalesce({column(scope)}, {here})",
+        f"iif({condition(scope, 0)}, {here}, {column(scope)})",
+        *["random() % 3", "last_insert_rowid()", "TRUE", "NULL"],
+    )
+
+
+def same(scope: list[Source], source: Source) -> str:
+    """That a row of a source is the one with some values in its key."""
+    pairs = []
+    for name in R.choice(source.keys or [[each] for each in source.columns]):
+        prefix = f"{source.name}." if source.name else ""
+        plain = f"{prefix}{name}"
+        here = one(
+            *[plain] * 12,
+            f"+{plain}",
+            f"{plain} COLLATE {one('NOCASE', 'BINARY')}",
+            f"CAST({plain} AS TEXT)",
+        )
+        pairs.append((here, fixed(scope, plain)))
+    if len(pairs) > 1 and chance(0.2):
+        some, others = zip(*pairs, strict=True)
+        sides = [f"({', '.join(some)})", f"({', '.join(others)})"]
+        R.shuffle(sides)
+        return f"{sides[0]} {one('=', 'IS')} {sides[1]}"
+    made = []
+    for pair in pairs:
+        left, right = R.sample(pair, 2)
+        made.append(f"{left} {one('=', '=', '=', '==', 'IS')} {right}")
+    return " AND ".join(made)
+
+
+def keyed_source(alias: str) -> tuple[str, Source]:
+    """A table with a key, or something that's made from one."""
+    name = one(*KEYS, *["label"] * 6, *["person", "pet"] * 2)
+    columns, keys = TABLES[name], KEYS[name]
+    if chance(0.88):
+        return f"{name} AS {alias}", Source(alias, columns, name in NUMBERED, keys)
+    picked = R.sample(columns, R.randint(1, min(3, len(columns))))
+    some = ", ".join(picked)
+    made = one(
+        f"SELECT {some} FROM {name}",
+        f"SELECT DISTINCT {some} FROM {name}",
+        f"SELECT {some} FROM {name} GROUP BY {some}",
+        f"SELECT {some} FROM {name} LIMIT 1",
+        f"SELECT {some} FROM {name} GROUP BY {picked[0]}",
+    )
+    kept = [[each for each in key if each in picked] for key in keys]
+    left = [key for key in kept if key] or [picked]
+    return f"({made}) AS {alias}", Source(alias, picked, False, left)
+
+
+def single() -> str:
+    """Rows that some conditions leave one of, or almost."""
+    text, first = keyed_source("t0")
+    sources = [first]
+    joins: list[tuple[str, str, str]] = []
+    for at in range(1, one(1, 1, 2, 2, 3)):
+        more, here = keyed_source(f"t{at}")
+        shared = [name for name in here.columns if name in sources[0].columns]
+        sources.append(here)
+        how = one(*JOINS, *["LEFT JOIN", "RIGHT JOIN", "FULL JOIN"])
+        if how == ",":
+            joins.append((how, more, ""))
+        elif shared and at == 1 and chance(0.2):
+            joins.append((how, more, f"USING ({R.choice(shared)})"))
+        else:
+            said = same(sources, one(here, here, R.choice(sources)))
+            if chance(0.2):
+                other = same(sources, R.choice(sources))
+                said += f" AND {one(other, condition(sources, 0))}"
+            joins.append((how, more, f"ON {said}"))
+    if len(joins) == 2 and joins[0][0] != "," and chance(0.2):
+        # The last two in brackets
+        (outer, second, on_outer), (inner, third, on_inner) = joins
+        text += f" {outer} ({second} {inner} {third} {on_inner}) {on_outer}"
+    else:
+        text += "".join(f" {' '.join(join)}" for join in joins)
+    parts = [same(sources, R.choice(sources)) for _ in range(one(0, 1, 1, 1, 2))]
+    if chance(0.2):
+        parts.append(condition(sources, 1))
+    where = one(" AND ", " AND ", " AND ", " OR ").join(parts)
+    text += f" WHERE {where}" if parts else ""
+    if chance(0.12):
+        return changing_one(text, sources)
+    items = one(
+        *["*", "*", "*", f"DISTINCT {column(sources)}, {column(sources)}"],
+        f"DISTINCT {column(sources)}",
+    )
+    group = f" GROUP BY {column(sources)}" if chance(0.1) else ""
+    return f"SELECT {items} FROM {text}{group}"
+
+
+def changing_one(text: str, sources: list[Source]) -> str:
+    """A change to what can be one row, with the rest of a query after its FROM."""
+    name, key = one(("person", "id"), ("label", "id"), ("label", "code"), ("pet", "id"))
+    value = f"(SELECT {column(sources)} FROM {text})"
+    other = one(sources[0].name, "'x'", "5")
+    return one(
+        f"UPDATE {name} SET {key} = {key} WHERE {name}.{key} = {value} RETURNING *",
+        f"DELETE FROM {name} WHERE {value} IS {name}.{key} RETURNING *",
+        f"INSERT INTO picky (name) SELECT {column(sources)} FROM {text} RETURNING *",
+        "INSERT INTO pet (owner, name) SELECT count(*), 'x' "
+        f"FROM (SELECT * FROM {text}) RETURNING *",
+        f"UPDATE {name} SET {key} = {name}.{key} FROM (SELECT * FROM {text}) AS {other} "
+        f"WHERE {name}.{key} = {fixed([], key)} RETURNING {name}.{key}"
+        if other == sources[0].name
+        else f"UPDATE {name} SET {key} = {key} WHERE {name}.{key} IS {other} RETURNING *",
+    )
+
+
 def narrowing() -> str:
     """Rows of which a condition says something, and nothing else that's difficult."""
     text, sources = joined(0, [], [])
@@ -549,7 +713,12 @@ def narrowing() -> str:
 
 
 def change() -> str:
-    target = table(one("person", "pet", "gaps", "other", "keyed", "loose", "named"))
+    target = table(
+        one(
+            *["person", "pet", "gaps", "other", "keyed", "loose", "named"],
+            *["label", "picky", "guarded"],
+        )
+    )
     columns = [name for name in target.columns if name not in COMPUTED]
     start, withs = with_tables(1, [0, 0, 0, 0, 1], [])
     returned = [
@@ -598,7 +767,9 @@ if __name__ == "__main__":
         PARAMETERS.update(made=0, chance=one(0.0, 0.0, 0.1, 0.4))
         if kind < 0.2:
             print(change())
-        elif kind < 0.4:
+        elif kind < 0.35:
             print(narrowing())
+        elif kind < 0.6:
+            print(single())
         else:
             print(query(R.choice([1, 1, 2, 2, 3])))

@@ -1,6 +1,6 @@
 -- Statements from a file, one on each line. This prints those of which the checker claims
--- something false. The last line has how many statements there were of each kind, and how many
--- of their columns the checker knows the type of.
+-- something false. The last line has how many statements there were of each kind, how many of
+-- their columns the checker knows the type of, and how many give one row at most.
 
 import algebra/semigroup
 import data/list as list
@@ -11,9 +11,10 @@ import effect/fs as fs
 import effect/process as process
 import text/scan as scan
 
-import support/claims (each, tried)
+import checker/rows (AnyNumber)
+import support/claims (Tried, each, tried)
 
-data Counts = { right: Int, wrong: Int, failed: Int, columns: Int, typed: Int }
+data Counts = { right: Int, wrong: Int, failed: Int, columns: Int, typed: Int, single: Int }
 
 main: [IO] Int
 main = do
@@ -36,29 +37,30 @@ try-all statements = do
   let outcomes = list/zip-with outcome-of statements found
   _ <- each (\(_, wrong) -> if list/is-empty wrong then () else print (string/join wrong "\n  ")) outcomes
   let
-    none = Counts { right = 0, wrong = 0, failed = 0, columns = 0, typed = 0 }
+    none = Counts { right = 0, wrong = 0, failed = 0, columns = 0, typed = 0, single = 0 }
     all = list/foldl (\so-far (one, _) -> Counts
       { right = so-far.right + one.right, wrong = so-far.wrong + one.wrong, failed = so-far.failed + one.failed
-      , columns = so-far.columns + one.columns, typed = so-far.typed + one.typed }) none outcomes
-  print (string/join ("total" : map string/from-int [all.right, all.wrong, all.failed, all.columns, all.typed]) " ")
+      , columns = so-far.columns + one.columns, typed = so-far.typed + one.typed, single = so-far.single + one.single }) none outcomes
+  print (string/join ("total" : map string/from-int [all.right, all.wrong, all.failed, all.columns, all.typed, all.single]) " ")
   if all.wrong > 0 then 1 else 0
 
 -- | What became of a statement on all of the databases, and what to print if a claim is false.
-outcome-of: String -> List (String, Result String (List String, List String)) -> (Counts, List String)
+outcome-of: String -> List (String, Result String Tried) -> (Counts, List String)
 outcome-of sql tries =
   let
     wrong = list/concat-map (\(database, one) -> case one of
-      Ok (_, values) -> map (\value -> string/concat-all [database, ": ", value]) values
+      Ok found -> map (\value -> string/concat-all [database, ": ", value]) found.wrong
       Err _ -> []) tries
-    claims = list/filter-map (\(_, one) -> case one of
-      Ok (all, _) -> Some all
+    found = list/filter-map (\(_, one) -> case one of
+      Ok its -> Some its
       Err _ -> None) tries
-    is-run = list/length claims == list/length tries
-    columns = if is-run then option/from [] (list/head claims) else []
+    is-run = list/length found == list/length tries
+    columns = if is-run then option/maybe [] (\its -> its.claims) (list/head found) else []
     count = \is-so -> if is-so then 1 else 0
   in (Counts
     { right = count (is-run && list/is-empty wrong), wrong = count (not (list/is-empty wrong)), failed = count (not is-run && list/is-empty wrong)
-    , columns = list/length columns, typed = list/length (list/filter (\one -> not (string/has-suffix " -" one)) columns) }
+    , columns = list/length columns, typed = list/length (list/filter (\one -> not (string/has-suffix " -" one)) columns)
+    , single = count (is-run && option/maybe False (\its -> its.rows /= AnyNumber) (list/head found)) }
   , if list/is-empty wrong then [] else sql : wrong)
 
 print: String -> [IO] Unit

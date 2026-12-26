@@ -111,7 +111,8 @@ view keeps it inside the function that reads the row.
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions take and give                                                                   |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |
-| `infer`      | works out what each expression and query gives                                                                |
+| `rows`       | knows when conditions leave one row at most                                                                   |
+| `infer`      | works out what each expression and query gives, and how many rows                                             |
 | `parameters` | works out what each parameter holds                                                                           |
 | `results`    | compares what `infer` found with what the file says of a column                                               |
 | `names`      | makes the names in Cinch                                                                                      |
@@ -150,7 +151,8 @@ constraint allows.
 `mise run test:random` tests what the tool says of results. It makes a hundred
 thousand random statements, runs each on four small databases, and compares
 every value with what the tool found for its column: the type, whether it's
-NULL, and the least and the greatest INTEGER. One of the databases has extreme
-values. Parameters get three sets of values, of the types that the tool finds
-for them. A statement that SQLite can read and `parse` can't is a failure there
-too, and so is a parameter that `parameters` doesn't see.
+NULL, and the least and the greatest INTEGER. It also compares the number of
+rows. One of the databases has extreme values. Parameters get three sets of
+values, of the types that the tool finds for them. A statement that SQLite can
+read and `parse` can't is a failure there too, and so is a parameter that
+`parameters` doesn't see.

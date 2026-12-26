@@ -7,13 +7,13 @@ import data/list as list
 import data/string as string
 
 import support/check (run-cases)
-import support/claims (tried)
+import support/claims (Tried, tried)
 
 main: [IO] Int
 main = do
   found <- tried (map (\(sql, _) -> sql) statements)
   run-cases (list/zip-with (\(sql, expected) outcomes -> Case sql (\_ -> map (\(database, outcome) -> case outcome of
-    Ok (claims, wrong) -> assert-eq database (expected, []) (string/join claims ", ", wrong)
+    Ok found -> assert-eq database (expected, []) (string/join found.claims ", ", found.wrong)
     Err why -> assert why False) outcomes)) statements found)
 
 statements: List (String, String)
@@ -22,6 +22,8 @@ statements =
   , ("SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
     , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name TEXT, name COLLATE NOCASE TEXT, extra ANY")
   , ("SELECT DISTINCT count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
+  -- The count belongs to the outer query if the column does
+  , ("SELECT (SELECT count(columns.name) FROM person WHERE 0) AS n FROM pragma_table_info('person') AS columns", "n INTEGER?")
   , ("SELECT count(*) / 0 AS n, EXISTS (SELECT 1) + NULL AS e FROM person", "n INTEGER?, e -")
   , ("SELECT ALL count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
   , ("select Name, COUNT(*) as n from Person group by name", "name TEXT, n INTEGER")

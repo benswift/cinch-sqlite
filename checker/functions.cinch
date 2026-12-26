@@ -16,7 +16,7 @@ import checker/possible (
 )
 import checker/values (Class, Fraction, Whole, Words)
 
-export scalar, with-texts, aggregate, windowed, table-columns, taken
+export scalar, with-texts, is-steady, aggregate, windowed, table-columns, taken
 
 -- | The most that a text or a blob can have, in bytes.
 longest: Int
@@ -98,6 +98,12 @@ with-texts name arguments =
       else number
     found = if name == "unixepoch" then Some (or-null seconds, list/length-nat arguments) else scalar name (map (\(value, _) -> value) arguments)
   in if is-now && has-format then option/map (\(value, count) -> (never-null value, count)) found else found
+
+-- | Whether a function of one row always gives the same for the same arguments. Those for
+-- dates know what `now` is, and SQLite can look at the clock again for each row.
+is-steady: String -> Bool
+is-steady name = option/is-some (scalar name []) && not (list/elem name (scan/string-words
+  "random randomblob changes total_changes last_insert_rowid date time datetime strftime timediff julianday"))
 
 -- | Whether `strftime` knows every conversion in a format.
 is-format: List Char -> Bool

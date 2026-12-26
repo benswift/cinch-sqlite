@@ -1,11 +1,12 @@
 -- What a value can be.
 
+import data/list as list
 -- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-export Class (..), class-name, class-named, affinity
+export Class (..), class-name, class-named, affinity, is-numeric
 
 -- | What a parameter or a column can hold.
 data Class
@@ -48,3 +49,7 @@ affinity name =
     else if has "blob" then Some Raw
     else if has "real" || has "floa" || has "doub" then Some Fraction
     else None
+
+-- | Whether SQLite reads a number from a text if it's for this type.
+is-numeric: String -> Bool
+is-numeric name = not (list/elem (affinity name) [Some Words, Some Raw])

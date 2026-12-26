@@ -1,22 +1,25 @@
 -- What SQLite says of a schema.
 
+import data/bytes as bytes
 import data/list as list
 import data/nat as nat
 import data/option as option
 import data/string as string
+import foreign/managed (with-alive)
 -- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-import checker/tokens (is-word, tokens)
-import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity)
+import checker/tokens (Token, is-sign, is-word, tokens)
+import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity, is-numeric)
 import sqlite (Conn, Error, Row, Text, Value)
 import sqlite as sqlite
+import sqlite/ffi as ffi
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..),
   Link (..)
-export Made (..), read, made-by, dump, table-named, column-named, is-same, meant-for
+export Made (..), read, made-by, dump, table-named, column-named, is-same, meant-for, is-for-numbers
 
 data Schema =
   { tables: List Table
@@ -40,11 +43,15 @@ data Table =
   , columns: List Column
   , indexes: List Index
   , references: List Reference
+  , skips: Bool
+  -- ^ whether a constraint or a trigger of its own can leave out a new row without an error
   }
 
 data Column =
   { name: String
   , declared: String
+  , collation: String
+  -- ^ how SQLite compares its texts, which it doesn't say for a view
   , holds: Option Class
   -- ^ what it always holds if it isn't NULL, where SQLite sees to that
   , nullable: Bool
@@ -78,7 +85,7 @@ read db = do
           "view" -> View
           "virtual" -> Virtual
           _ -> Ordinary
-    Ok (Table { name, shape, strict, rowid = not keyed && shape /= View, sql, columns = [], indexes = [], references = [] }))) []
+    Ok (Table { name, shape, strict, rowid = not keyed && shape /= View, sql, columns = [], indexes = [], references = [], skips = False }))) []
   tables <-? each-ok (complete db) found
   aggregates <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type IN ('a', 'w') ORDER BY name" (\row -> sqlite/text row 0)) []
   Ok (Schema { tables, aggregates })
@@ -100,6 +107,7 @@ complete: forall access. Ref (Conn access) -> Table -> [IO] Result Error Table
 complete db table = do
   indexes <-? indexes-of db table.name
   references <-? references-of db table.name
+  triggers <-? sqlite/query db (sqlite/dynamic "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE" (\row -> sqlite/text row 0)) [Text table.name]
   let is-indexed-key = list/any (\one -> one.origin == "pk") indexes
   columns <-? sqlite/query db (sqlite/dynamic "SELECT name, type, \"notnull\", pk, dflt_value, hidden, (SELECT count(*) FROM pragma_table_xinfo(?1) WHERE pk > 0) FROM pragma_table_xinfo(?1) ORDER BY cid" (\row -> do
     name <-? sqlite/text row 0
@@ -111,13 +119,39 @@ complete db table = do
     size <-? sqlite/integer row 6
     let numbers-rows = key == 1 && size == 1 && table.shape == Ordinary && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
     Ok (Column
-      { name, declared, key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
+      { name, declared, collation = "", key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
       , holds = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
       , nullable = not (required || numbers-rows)
       , generated = hidden == 2 || hidden == 3
       , hidden = hidden == 1
       }))) [Text table.name]
-  Ok ({ ..table, columns, indexes, references })
+  collated <-? each-ok (\one -> do
+    collation <- collation-of (sqlite/raw db) table.name one.name
+    Ok (Column { ..one, collation })) columns
+  let skips = has-row [is-word "CONFLICT", is-word "IGNORE"] (tokens table.sql) || list/any (\sql -> has-row [is-word "RAISE", is-sign "(", is-word "IGNORE"] (tokens sql)) triggers
+  Ok ({ ..table, columns = collated, indexes, references, skips })
+
+foreign import ccall "sqlite3_table_column_metadata" column-metadata: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+
+collation-of: (connection: I64) -> (table: String) -> (column: String) -> [IO] String
+collation-of connection table column = do
+  let slot = bytes/new 8
+  _ <- ffi/with-text table (\of-table _ -> ffi/with-text column (\of-column _ ->
+    with-alive slot (column-metadata connection 0 of-table of-column 0 (bytes-data slot) 0 0 0)))
+  found <- ffi/text-at (ffi/address-in slot)
+  option/from "" found
+
+-- | Whether some words follow each other somewhere.
+has-row: List (Token -> Bool) -> List Token -> Bool
+has-row wanted all = case all of
+  [] -> False
+  _ : rest -> begins-with wanted all || has-row wanted rest
+
+begins-with: List (Token -> Bool) -> List Token -> Bool
+begins-with wanted all = case (wanted, all) of
+  ([], _) -> True
+  (is-it : more, one : rest) -> is-it one && begins-with more rest
+  _ -> False
 
 -- | What a column of a STRICT table holds. SQLite allows no other types there.
 strict-class: String -> Option Class
@@ -135,6 +169,10 @@ meant-for: Table -> Column -> Option Class
 meant-for table column = if option/is-some column.holds then column.holds
   else if table.shape == Virtual then (if is-searched table && not column.hidden then Some Words else None)
   else affinity column.declared
+
+-- | Whether SQLite reads a number from a text that it puts in a column, or compares with one.
+is-for-numbers: Table -> Column -> Bool
+is-for-numbers table column = column.declared /= "" && not (table.strict && column.holds == Some Anything) && is-numeric column.declared
 
 -- | Whether it's a table of FTS5, whose columns are texts.
 is-searched: Table -> Bool

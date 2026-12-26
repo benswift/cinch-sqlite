@@ -1,7 +1,7 @@
--- What the checker claims of the columns of statements, and whether it's true. Each statement
--- runs on databases with different rows, and every value has to be one of those that are
--- possible for its column. Its parameters get values of the types that the checker finds for
--- them.
+-- What the checker claims of statements, and whether it's true. Each statement runs on
+-- databases with different rows. Every value has to be one of those that are possible for its
+-- column, and there can't be more or fewer rows than the checker says. Parameters get values
+-- of the types that the checker finds for them.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -16,6 +16,7 @@ import checker/parameters (Use, types-of, uses, with-types)
 import checker/parse (Grammar, grammar)
 import checker/possible (claimed)
 import checker/results (Known, known)
+import checker/rows (AnyNumber, Count, NoRows, OneAtMost, OneRow, count-name)
 import checker/schema as schema
 import checker/scope (Scope)
 import checker/source (Given)
@@ -26,7 +27,7 @@ import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Utf
 import sqlite as sqlite
 import support/edges (exact, fits, shown)
 
-export each, tried
+export each, Tried (..), tried
 
 each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
 each act all = case all of
@@ -36,10 +37,17 @@ each act all = case all of
     others <- each act rest
     here : others
 
--- | What's claimed of the columns of each statement, and which values show that a claim is
--- false, for each of the databases. If SQLite can't run it, its error is in place of the
--- claims.
-tried: List String -> [IO] List (List (String, Result String (List String, List String)))
+data Tried =
+  { claims: List String
+  -- ^ for each parameter and column
+  , rows: Count
+  , wrong: List String
+  -- ^ what shows that a claim is false
+  }
+
+-- | What's claimed of each statement, for each of the databases. If SQLite can't run it, its
+-- error is in place of the claims.
+tried: List String -> [IO] List (List (String, Result String Tried))
 tried statements = do
   let table = grammar ()
   outcomes <- each (\(label, fill) -> do
@@ -47,7 +55,7 @@ tried statements = do
     map (\one -> (label, one)) found) databases
   list/foldr (\found so-far -> list/zip-with (\one others -> one : others) found so-far) (map (\_ -> []) statements) outcomes
 
-on-database: Grammar -> List String -> String -> [IO] List (Result String (List String, List String))
+on-database: Grammar -> List String -> String -> [IO] List (Result String Tried)
 on-database table statements fill = do
   opened <- sqlite/open-in-memory
   case opened of
@@ -67,7 +75,7 @@ filled table db fill = do
   known-schema <-? schema/read db
   Ok (outermost table known-schema)
 
-each-compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String (List String, List String))
+each-compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String Tried)
 each-compared table scope db statements = case statements of
   [] -> []
   sql : rest -> do
@@ -77,7 +85,7 @@ each-compared table scope db statements = case statements of
       Ok found -> Ok found
       Err failed -> Err (sqlite/explain failed)) : others
 
-compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String, List String)
+compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> String -> [IO] Result Error Tried
 compared table scope db sql = do
   described <-? describe db sql
   let
@@ -87,26 +95,34 @@ compared table scope db sql = do
     used = map name-of (option/maybe [] (uses scope) statement)
     unread = (if option/is-none statement then ["the tool can't read it"] else [])
       <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["the tool doesn't see ", name])) names
-  (claims, wrong) <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
-  Ok (list/zip-with typed names found <> claims, list/nub (unread <> wrong))
+  its <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
+  Ok (Tried { ..its, claims = list/zip-with typed names found <> its.claims, wrong = list/nub (unread <> its.wrong) })
 
 name-of: Use -> String
 name-of one = one.parameter
 
 -- | Run a statement with other values in each turn. The claims are those of the first.
-each-turn: Scope -> Option Statement -> Description -> Ref (Conn ReadWrite) -> String -> List String -> List Int -> [IO] Result Error (List String, List String)
+each-turn: Scope -> Option Statement -> Description -> Ref (Conn ReadWrite) -> String -> List String -> List Int -> [IO] Result Error Tried
 each-turn scope statement described db sql names turns = case turns of
-  [] -> Ok ([], [])
+  [] -> Ok (Tried { claims = [], rows = AnyNumber, wrong = [] })
   turn : rest -> do
     let
       -- Other statements begin with other values
       start = nat/to-int (string/length sql) + 3 * turn
       types = chosen scope statement names start
-      claims = known (with-types scope types) statement described
+      (claims, count) = known (with-types scope types) statement described
       given = map (\(at, (name, (holds, nullable))) -> (name, if nullable && turn == 1 then Null else value-for holds (start + 5 * nat/to-int at))) (list/indexed types)
     rows <-? undone db sql (list/length claims) given
-    (_, others) <-? each-turn scope statement described db sql names rest
-    Ok (map claim claims, list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows <> others)
+    others <-? each-turn scope statement described db sql names rest
+    let miscounted = if is-right count (list/length rows) then [] else [string/concat-all ["it gives ", string/from-int (list/length rows), " rows, and not ", count-name count]]
+    Ok (Tried { claims = map claim claims, rows = count, wrong = miscounted <> list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows <> others.wrong })
+
+is-right: Count -> Int -> Bool
+is-right count found = case count of
+  NoRows -> found == 0
+  OneRow -> found == 1
+  OneAtMost -> found <= 1
+  AnyNumber -> True
 
 -- | The rows that a statement gives. What it changes is undone, so that the next one finds
 -- the same.
@@ -199,9 +215,9 @@ claim one = case claimed one.value of
 databases: List (String, String)
 databases =
   [("empty", "")
-  , ("sparse", "INSERT INTO person (id, name, height, extra) VALUES (1, 'Ada', 2, 5), (2, 'Bob', 1e18, x'00'); INSERT INTO pet (owner, name) VALUES (1, 'Rex'); INSERT INTO other VALUES ('5', 7); INSERT INTO keyed VALUES ('a', 1); INSERT INTO loose VALUES (1, 'x', NULL)")
-  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c'); INSERT INTO gaps SELECT a.value, b.value, c.value, a.value FROM json_each('[null, 0, 1, 5]') AS a, json_each('[null, 1, 5]') AS b, json_each('[null, \"5\", \"x\"]') AS c")
-  , ("extreme", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (-9223372036854775808, '', -9223372036854775808, -9e999, x'', ''), (0, '0', 0, -0.0, x'30', 0), (1, '5', 9223372036854775807, 9e999, NULL, x'05'), (9223372036854775807, '1e5', NULL, 9.3e18, x'41', 9223372036854775807); INSERT INTO pet (id, owner, name, weight) VALUES (0, 0, '-7', 0), (1, 9223372036854775807, '', 9e999), (5, 1, '5', 5e-324), (7, -9223372036854775808, 'x', NULL); INSERT INTO other VALUES ('0', 0), ('5', 9223372036854775807), ('', -1), ('1', 1), ('9223372036854775807', -9223372036854775808); INSERT INTO keyed VALUES ('', 0), ('5', 9223372036854775807); INSERT INTO loose VALUES (0, '0', 0), (1, '1', '1'), (5, '5', 9223372036854775807), (7, '7', 9e999), (8, '-8', NULL); INSERT INTO words VALUES (''), ('5'), (NULL); INSERT INTO gaps SELECT a.value, b.value, c.value, b.value FROM json_each('[null, -9223372036854775808, -1, 0, 9223372036854775807]') AS a, json_each('[null, 0, 5, 9223372036854775807]') AS b, json_each('[null, \"\"]') AS c")]
+  , ("sparse", "INSERT INTO person (id, name, height, extra) VALUES (1, 'Ada', 2, 5), (2, 'Bob', 1e18, x'00'); INSERT INTO pet (owner, name) VALUES (1, 'Rex'); INSERT INTO other VALUES ('5', 7); INSERT INTO keyed VALUES ('a', 1); INSERT INTO loose VALUES (1, 'x', NULL); INSERT INTO label VALUES (1, 'Ada', '5', 5, 1, 1, 'Ada')")
+  , ("full", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (1, 'Ada', 36, 1.5, x'01', 'text'), (2, 'Bob', 41, 2, x'', 1.5), (5, 'Cy', 5, 3, NULL, 7), (7, 'Ada', 36, 2, NULL, 'text'); INSERT INTO pet (id, owner, name, weight) VALUES (1, 1, 'Rex', 3), (2, 2, 'Tib', 4.5), (3, 9, 'Stray', NULL), (5, 1, 'Max', 4.5); INSERT INTO other VALUES ('5', 7), ('x', 8), ('1', 9), ('5', 8); INSERT INTO keyed VALUES ('a', 1), ('b', 2); INSERT INTO loose VALUES (1, 'x', 2.5), (2, 5, 'y'), (3, x'00', x'01'); INSERT INTO words VALUES ('a b c'); INSERT INTO gaps SELECT a.value, b.value, c.value, a.value FROM json_each('[null, 0, 1, 5]') AS a, json_each('[null, 1, 5]') AS b, json_each('[null, \"5\", \"x\"]') AS c; INSERT INTO label VALUES (1, 'a', 'x', 1, 1, NULL, 'x'), (2, 'B', 'X', '1', 1, NULL, 'X'), (3, 'c', NULL, '01', 1, 0, NULL), (5, 'Rex', '5', NULL, 2, 0, NULL), (6, 'e', '05', NULL, 2, 1, '1'), (7, '', '5.0', x'31', NULL, 1, '01'), (8, '5', '1e5', 1.5, NULL, 1, 'y'), (9, 'X', NULL, NULL, 9, 9, NULL); INSERT INTO picky VALUES (1, 'x'), (2, '5'); INSERT INTO guarded VALUES (5, '5')")
+  , ("extreme", "INSERT INTO person (id, name, age, height, photo, extra) VALUES (-9223372036854775808, '', -9223372036854775808, -9e999, x'', ''), (0, '0', 0, -0.0, x'30', 0), (1, '5', 9223372036854775807, 9e999, NULL, x'05'), (9223372036854775807, '1e5', NULL, 9.3e18, x'41', 9223372036854775807); INSERT INTO pet (id, owner, name, weight) VALUES (0, 0, '-7', 0), (1, 9223372036854775807, '', 9e999), (5, 1, '5', 5e-324), (7, -9223372036854775808, 'x', NULL); INSERT INTO other VALUES ('0', 0), ('5', 9223372036854775807), ('', -1), ('1', 1), ('9223372036854775807', -9223372036854775808); INSERT INTO keyed VALUES ('', 0), ('5', 9223372036854775807); INSERT INTO loose VALUES (0, '0', 0), (1, '1', '1'), (5, '5', 9223372036854775807), (7, '7', 9e999), (8, '-8', NULL); INSERT INTO words VALUES (''), ('5'), (NULL); INSERT INTO gaps SELECT a.value, b.value, c.value, b.value FROM json_each('[null, -9223372036854775808, -1, 0, 9223372036854775807]') AS a, json_each('[null, 0, 5, 9223372036854775807]') AS b, json_each('[null, \"\"]') AS c; INSERT INTO label VALUES (0, '', '', 0, 0, 0, ''), (1, 'x', '5', '5', 5, 1, '5'), (5, 'REX', '5.0', 5, 5, NULL, '5.0'), (-1, '1e5', NULL, 9e999, NULL, NULL, NULL), (9223372036854775807, '-7', '-7', -7, NULL, 0, '-7'); INSERT INTO picky VALUES (0, ''), (5, NULL)")]
 
 tables: String
 tables = string/join
@@ -213,6 +229,15 @@ tables = string/join
   , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n)"
   , "CREATE TABLE gaps (a INT, b INT, c TEXT, d REAL, e REAL AS (b / 2)) STRICT"
   , "CREATE VIRTUAL TABLE words USING fts5 (body)"
+  -- What's unique here isn't always what it looks like
+  , "CREATE TABLE label (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE NOT NULL UNIQUE, code TEXT UNIQUE, kind ANY UNIQUE, owner INT, place INT, alias TEXT COLLATE NOCASE) STRICT"
+  , "CREATE UNIQUE INDEX spots ON label (owner, place)"
+  , "CREATE UNIQUE INDEX aliases ON label (alias COLLATE BINARY)"
+  , "CREATE UNIQUE INDEX high_places ON label (place) WHERE place > 8"
+  , "CREATE UNIQUE INDEX sums ON label (place, id + 0)"
+  , "CREATE TABLE picky (id INTEGER PRIMARY KEY, name TEXT UNIQUE ON CONFLICT IGNORE) STRICT"
+  , "CREATE TABLE guarded (id INTEGER PRIMARY KEY, name TEXT) STRICT"
+  , "CREATE TRIGGER guards BEFORE INSERT ON guarded WHEN new.name = 'x' BEGIN SELECT raise(IGNORE); END"
   -- SQLite can read these instead of a table
   , "CREATE INDEX heights ON person (height, age)"
   , "CREATE INDEX ages ON person (age) WHERE age > 5"
@@ -228,6 +253,8 @@ tables = string/join
   , "CREATE VIEW merged AS SELECT id FROM person FULL JOIN other USING (id)"
   , "CREATE VIEW totals (n, oldest, load) AS SELECT count(*), max(age), (SELECT sum(weight) FROM pet) FROM person"
   , "CREATE VIEW owners AS SELECT owner, count(*) AS pets, min(name) AS first, total(weight) AS load FROM pet WHERE owner > 0 GROUP BY owner"
+  , "CREATE VIEW labels AS SELECT label.code, label.name AS title, person.name AS owner FROM label LEFT JOIN person ON person.id = label.owner"
   , "CREATE TRIGGER renames AFTER INSERT ON person BEGIN UPDATE person SET name = 'changed' WHERE id = new.id; END"
   , "CREATE TRIGGER instead_of INSTEAD OF INSERT ON named BEGIN SELECT 1; END"
+  , "CREATE TRIGGER instead_of_update INSTEAD OF UPDATE ON named BEGIN SELECT 1; END"
   , ""] ";\n"

@@ -141,7 +141,8 @@ statement-binding db syntax scope asked =
           let
             statement = read syntax words
             takes = parameters scope statement asked.takes description.parameters
-            (outcomes, wrong-gives) = decided (known (with-types scope takes.types) statement description) asked.gives
+            (columns, _) = known (with-types scope takes.types) statement description
+            (outcomes, wrong-gives) = decided columns asked.gives
             gives = map (\one -> Field { sql = one.name, field = field-name one.name, holds = one.holds, nullable = one.nullable }) outcomes
             problems = takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
             begins = type-name (option/from asked.name asked.row)

@@ -19,8 +19,9 @@ main = do
   shapes <- in-memory "tables" tables
   columns <- in-memory "columns" columns
   linked <- in-memory "indexes and references" linked
+  skipping <- in-memory "rows that are left out" skipping
   copied <- in-memory "a schema as SQL" copied
-  run-cases [shapes, columns, linked, copied]
+  run-cases [shapes, columns, linked, skipping, copied]
 
 tables: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 tables db = do
@@ -38,7 +39,7 @@ outline one = string/concat-all
 
 columns: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 columns db = do
-  _ <-? sqlite/exec-script db "CREATE TABLE s (id INTEGER PRIMARY KEY, a INT NOT NULL DEFAULT 5, b TEXT DEFAULT (upper('x')), c REAL AS (a + 1), d BLOB, e ANY NOT NULL) STRICT; CREATE TABLE k (p TEXT, q INT, x INT, PRIMARY KEY (q, p)) STRICT; CREATE TABLE down (id INTEGER PRIMARY KEY DESC) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, n INTEGER NOT NULL, t); CREATE TABLE text_key (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE w USING fts5 (words)"
+  _ <-? sqlite/exec-script db "CREATE TABLE s (id INTEGER PRIMARY KEY, a INT NOT NULL DEFAULT 5, b TEXT DEFAULT (upper('x')), c REAL AS (a + 1), d BLOB, e ANY NOT NULL) STRICT; CREATE TABLE k (p TEXT, q INT, x INT, PRIMARY KEY (q, p)) STRICT; CREATE TABLE down (id INTEGER PRIMARY KEY DESC) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, n INTEGER NOT NULL, t); CREATE TABLE text_key (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE w USING fts5 (words); CREATE TABLE folded (a TEXT COLLATE NOCASE, b TEXT, UNIQUE (a COLLATE RTRIM)) STRICT; CREATE VIEW seen AS SELECT a FROM folded"
   found <-? schema/read db
   Ok [assert-eq "a STRICT table"
          ["id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null"] (of-table found "s")
@@ -46,7 +47,9 @@ columns db = do
      , assert-eq "a key that isn't the row's number" ["id INTEGER not-null key-1"] (of-table found "down")
      , assert-eq "a table that isn't STRICT" ["id INTEGER not-null key-1 numbers-rows", "n - not-null", "t -"] (of-table found "loose")
      , assert-eq "a key that can be NULL" ["id - key-1"] (of-table found "text_key")
-     , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w")]
+     , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w")
+     , assert-eq "how texts are compared" ["a TEXT NOCASE", "b TEXT"] (of-table found "folded")
+     , assert-eq "a view" ["a - ?"] (of-table found "seen")]
 
 of-table: Schema -> String -> List String
 of-table found name = case schema/table-named found name of
@@ -58,7 +61,8 @@ shown one = string/concat-all
   [one.name, " ", option/maybe "-" class-name one.holds, if one.nullable then "" else " not-null"
   , if one.key == 0 then "" else " key-" <> string/from-nat one.key, if one.numbers-rows then " numbers-rows" else ""
   , option/maybe "" (\text -> " default " <> text) one.default
-  , if one.generated then " generated" else "", if one.hidden then " hidden" else ""]
+  , if one.generated then " generated" else "", if one.hidden then " hidden" else ""
+  , if one.collation == "BINARY" then "" else " " <> (if one.collation == "" then "?" else one.collation)]
 
 linked: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 linked db = do
@@ -90,6 +94,15 @@ reference one = string/concat-all
 
 link: Link -> String
 link one = string/concat-all [one.column, " -> ", option/from "?" one.parent-column]
+
+skipping: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+skipping db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE a (i INT UNIQUE ON CONFLICT IGNORE); CREATE TABLE b (i INT UNIQUE ON CONFLICT REPLACE, ignore INT); CREATE TABLE c (i INT); CREATE TRIGGER c1 BEFORE INSERT ON C WHEN new.i > 5 BEGIN SELECT raise ( ignore ); END; CREATE TABLE d (i INT); CREATE TRIGGER d1 AFTER INSERT ON d BEGIN SELECT raise(ABORT, 'IGNORE'); DELETE FROM c; END"
+  found <-? schema/read db
+  Ok [assert-eq "by a constraint or a trigger" ["a", "c"] (list/filter-map skipping-name found.tables)]
+
+skipping-name: Table -> Option String
+skipping-name table = if table.skips then Some table.name else None
 
 copied: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 copied db = do

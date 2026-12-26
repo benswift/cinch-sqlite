@@ -11,6 +11,7 @@ import text/scan as scan
 import checker/describe (Description, Origin)
 import checker/infer (given-by)
 import checker/possible (Possible, claimed, classes, described, meant, unknown)
+import checker/rows (AnyNumber, Count, NoRows)
 import checker/schema as schema
 import checker/scope (Scope)
 import checker/source (Given)
@@ -31,14 +32,17 @@ data Known =
 
 data Outcome = { name: String, holds: Class, nullable: Bool }
 
--- | What's possible for each column. SQLite says how many there are, and for many of them
--- which table's column it is. If that isn't what the tool has found, it doesn't know.
-known: Scope -> Option Statement -> Description -> List Known
+-- | What's possible for each column, and how many rows there can be. SQLite says how many
+-- columns there are, and for many of them which table's column it is. If that isn't what the
+-- tool has found, it doesn't know.
+known: Scope -> Option Statement -> Description -> (List Known, Count)
 known scope statement described =
   let
-    found = option/from [] (and-then (\one -> given-by scope one) statement)
-    values = if list/length found == list/length described.columns then found else map (\_ -> lost) described.columns
-  in list/zip-with (known-column scope) described.columns values
+    (found, count) = option/maybe (None, AnyNumber) (given-by scope) statement
+    fits = option/maybe False (\values -> list/length values == list/length described.columns) found
+    values = if fits then option/from [] found else map (\_ -> lost) described.columns
+  in (list/zip-with (known-column scope) described.columns values
+    , if list/is-empty described.columns then NoRows else if fits then count else AnyNumber)
 
 known-column: Scope -> Origin -> Possible -> Known
 known-column scope column value = Known

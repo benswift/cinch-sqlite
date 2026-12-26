@@ -13,15 +13,16 @@ import meta/derive/eq
 import text/scan as scan
 
 import checker/possible (Possible, never-null, number, of-class, or-null, unknown, within)
-import checker/schema (Column, Ordinary, Schema, Shape, Table, View)
+import checker/schema (Column, Index, Ordinary, Part, Schema, Shape, Table, View)
 import checker/syntax (Join)
 import checker/tokens (and-then)
+import checker/values (Anything, Words)
 
-export Cell (..), Relation (..), stored-relation, no-relation
+export Cell (..), Unique (..), Relation (..), stored-relation, no-relation
 export Position (..), Seen (..), Level (..), Scope (..), Meaning (..), meaning, own-columns,
-  value-at
+  value-at, source-at
 export Fact (..), known, both, common, assume, holding
-export Joined (..), no-sources, alone, beside
+export Joined (..), Met (..), no-sources, alone, beside
 
 data Cell =
   { name: Option String
@@ -30,6 +31,17 @@ data Cell =
   , hidden: Bool
   -- ^ whether a `*` leaves it out
   }
+
+-- | A column of a key. No two rows of a relation are the same in all columns of one.
+data Unique =
+  { place: Option Nat
+  -- ^ the column's place, or nothing for the number of a row
+  , collation: Option String
+  -- ^ how its texts are compared, in lower case, if it can have any
+  , nullable: Bool
+  -- ^ whether it can be NULL, which any number of rows can be
+  }
+  deriving (Eq)
 
 -- | What rows can be read from: a table, a view, or what a query gives.
 data Relation =
@@ -42,11 +54,15 @@ data Relation =
   -- ^ what it is in the database, unless it's only in the statement
   , some: Bool
   -- ^ whether it always has a row
-  , reads: List Nat
-  -- ^ the depths of the queries around it whose columns it uses, with 0 for one that can't be
-  -- told
+  , keys: List (List Unique)
+  -- ^ what tells its rows apart. A key without columns says that it never has a second row.
+  , steady: Bool
+  -- ^ whether it has the same rows each time that it's read
+  , reads: List (Nat, Nat)
+  -- ^ the sources of the queries around it whose columns it uses, by the depth of the query and
+  -- the place there. A depth of 0 stands for one that can't be told.
   , owners: List Nat
-  -- ^ and of those whose rows an aggregate in it takes together
+  -- ^ the depths of the queries whose rows an aggregate in it takes together
   }
 
 -- | A table of the schema. Nothing is known yet of what's in the columns of a view.
@@ -55,7 +71,7 @@ stored-relation table =
   let number-name = option/from "rowid" (list/find-map numbering table.columns)
   in Relation
     { cells = map (stored-cell table) table.columns, number = if table.rowid then Some (from-table table number-name number) else None
-    , complete = True, shape = Some table.shape, some = False, reads = [], owners = [] }
+    , complete = True, shape = Some table.shape, some = False, keys = if table.shape == Ordinary then keys-of table else [], steady = True, reads = [], owners = [] }
 
 numbering: Column -> Option String
 numbering column = if column.numbers-rows then Some column.name else None
@@ -68,6 +84,30 @@ stored-cell table column =
   in Cell
     { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name (Possible { ..value, null = column.nullable }), hidden = column.hidden }
 
+keys-of: Table -> List (List Unique)
+keys-of table =
+  let
+    number = \place -> [Unique { place, collation = None, nullable = False }]
+    names = list/filter-map (\(at, column) -> if column.numbers-rows then Some (number (Some at)) else None) (list/indexed table.columns)
+  in (if table.rowid then [number None] else []) <> names <> list/filter-map (key-of table) table.indexes
+
+-- | The columns of an index that allows nothing twice. One with a condition, or with an
+-- expression in it, says too little of the columns.
+key-of: Table -> Index -> Option (List Unique)
+key-of table index =
+  let parts = list/filter-map (unique-part table) index.parts
+  in if index.unique && not index.partial && list/length parts == list/length index.parts then Some parts else None
+
+unique-part: Table -> Part -> Option Unique
+unique-part table part = list/find-map (unique-column part) (list/indexed table.columns)
+
+unique-column: Part -> (Nat, Column) -> Option Unique
+unique-column part (at, column)
+  | Some column.name == part.column = Some (Unique
+      { place = Some at, nullable = column.nullable
+      , collation = if option/maybe True (\holds -> list/elem holds [Words, Anything]) column.holds then Some (scan/string-downcase-ascii part.collation) else None })
+unique-column _ _ = None
+
 -- | A value with the column that it's from, unless that's only a view's.
 from-table: Table -> String -> Possible -> Possible
 from-table table column value = if table.shape == View then value
@@ -75,7 +115,7 @@ from-table table column value = if table.shape == View then value
 
 -- | Something that the tool knows nothing of.
 no-relation: Relation
-no-relation = Relation { cells = [], number = None, complete = False, shape = None, some = False, reads = [], owners = [] }
+no-relation = Relation { cells = [], number = None, complete = False, shape = None, some = False, keys = [], steady = False, reads = [], owners = [] }
 
 -- Names
 
@@ -195,6 +235,13 @@ in-star position cell = if cell.hidden then None else Some (cell.name, [position
 value-at: List Level -> Position -> Possible
 value-at levels position = option/from (unknown "the tool lost track of it") (and-then (\level -> value-in level position) (list/find (\one -> one.depth == position.level) levels))
 
+-- | The source that a column is from.
+source-at: List Level -> Position -> Option Seen
+source-at levels position = and-then (source-in position.source) (list/find (\one -> one.depth == position.level) levels)
+
+source-in: Nat -> Level -> Option Seen
+source-in place level = list/head (list/drop place level.sources)
+
 value-in: Level -> Position -> Option Possible
 value-in level position =
   let
@@ -286,24 +333,36 @@ data Joined =
   , star: List (Option String, List Position)
   , clear: Bool
   , groups: List (String, List (Option String, List Position))
-  , joins: List (Nat, (List Nat, List Position))
-  -- ^ by the place of the source that each joins: the outer joins that can leave a side of it
-  -- without a row, and the columns that otherwise aren't NULL because of a USING
+  , places: List Nat
+  , joins: List (Nat, Met)
+  -- ^ by the place of the source that each joins
+  , across: List (Nat, List Nat)
+  -- ^ for each side that an outer join can leave without a row, the places on the other side
   , some: Bool
   -- ^ whether there's always a row
   , pending: Bool
   -- ^ whether one of them is a table of a WITH of which no row is known yet
   }
 
+-- | What a join says by itself, whatever is in its ON.
+data Met =
+  { unless: List Nat
+  -- ^ the outer joins that can leave a side of it without a row. The rest is true otherwise.
+  , present: List Position
+  -- ^ the columns that aren't NULL, because of a USING
+  , same: List (Position, Position)
+  -- ^ those that are equal
+  }
+
 no-sources: Joined
-no-sources = Joined { sources = [], star = [], clear = True, groups = [], joins = [], some = True, pending = False }
+no-sources = Joined { sources = [], star = [], clear = True, groups = [], places = [], joins = [], across = [], some = True, pending = False }
 
 -- | A source with its place among those of a query.
 alone: Nat -> Nat -> String -> Option Relation -> Joined
 alone depth at name found =
   let relation = option/from no-relation found
   in Joined
-    { sources = [Seen { name, relation, pads = [] }], star = visible depth at relation, clear = True, groups = [], joins = [], some = relation.some
+    { sources = [Seen { name, relation, pads = [] }], star = visible depth at relation, clear = True, groups = [], places = [at], joins = [], across = [], some = relation.some
     , pending = option/is-none found }
 
 -- | Two sides of a join, of which the right one begins at some place. An outer join has a
@@ -314,12 +373,14 @@ beside at join left right =
     left-pads = if join.pads-left then [2 * at + 1] else []
     right-pads = if join.pads-right then [2 * at] else []
     padded = \pads seen -> Seen { ..seen, pads = pads <> seen.pads }
-    more = \pads (place, (unless, equal)) -> (place, (pads <> unless, equal))
+    more = \pads (place, met) -> (place, Met { ..met, unless = pads <> met.unless })
     shared = if join.natural then list/filter (\name -> list/elem name (names-in left)) (names-in right) else join.using
     -- After a RIGHT JOIN a shared name stands for the column on the right, and after a FULL
     -- JOIN for either
     merged = \name positions -> if not join.pads-left then positions else if join.pads-right then positions <> places-of name right else places-of name right
     single = \positions -> if list/length positions == 1 then positions else []
+    -- After a RIGHT JOIN, a further USING takes the first column that isn't NULL
+    is-plain = option/maybe False (\first -> list/is-empty first.pads) (list/head left.sources)
     is-free = not join.natural && list/is-empty join.using && list/is-empty join.on
     clear = left.clear && right.clear && (if join.natural then list/all is-known (left.sources <> right.sources)
       else list/all (\name -> list/elem name (names-in left) && list/elem name (names-in right)) shared)
@@ -327,8 +388,11 @@ beside at join left right =
     { sources = map (padded left-pads) left.sources <> map (padded right-pads) right.sources
     , star = if clear then sharing shared (\name positions -> [(Some name, merged name positions)]) left.star <> sharing shared (\_ _ -> []) right.star else [], clear
     , groups = left.groups <> right.groups
-    , joins = map (more left-pads) left.joins <> map (more right-pads) right.joins <> (if list/is-empty left.sources then [] else
-        [(at, (left-pads <> right-pads, list/concat-map (\name -> single (places-of name left) <> single (places-of name right)) shared))])
+    , places = left.places <> right.places
+    , joins = map (more left-pads) left.joins <> map (more right-pads) right.joins <> (if list/is-empty left.sources then [] else [(at, Met
+        { unless = left-pads <> right-pads, present = list/concat-map (\name -> single (places-of name left) <> single (places-of name right)) shared
+        , same = if is-plain then list/concat-map (\name -> list/zip (single (places-of name left)) (single (places-of name right))) shared else [] })])
+    , across = left.across <> right.across <> map (\pad -> (pad, right.places)) left-pads <> map (\pad -> (pad, left.places)) right-pads
     , some = (left.some && right.some && is-free) || (left.some && join.pads-right) || (right.some && join.pads-left)
     , pending = left.pending || right.pending
     }
