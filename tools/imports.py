@@ -14,8 +14,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 SOURCES = [ROOT / "src", ROOT / "checker", ROOT / "tests", ROOT / "examples"]
+# The formatter gives a long list of names lines of its own, and an operator has brackets.
 IMPORT = re.compile(
-    r"import +(?P<module>[^\s(]+)(?: +as +(?P<alias>\S+))?(?: *\((?P<names>.*)\))?"
+    r"^import +(?P<module>[^\s(]+)(?: +as +(?P<alias>\S+))?"
+    r"(?: *\((?P<names>(?:\([^()]*\)|[^()])*)\))?",
+    re.MULTILINE,
 )
 LITERALS_AND_COMMENTS = re.compile(
     r"""'(?:\\u\{\w+\}|\\.|[^'\\])'|\"{3}.*?\"{3}|"(?:\\.|[^"\\])*"|--[^\n]*""",
@@ -24,13 +27,10 @@ LITERALS_AND_COMMENTS = re.compile(
 
 
 def unused(source: str) -> list[str]:
-    lines = LITERALS_AND_COMMENTS.sub("", source).splitlines()
-    code = "\n".join(line for line in lines if not line.startswith("import "))
-    words = set(re.findall(r"[\w!?'-]+/?", code))
+    text = LITERALS_AND_COMMENTS.sub("", source)
+    words = set(re.findall(r"[\w!?'-]+/?", IMPORT.sub("", text)))
     found = []
-    for line in lines:
-        if not (made := IMPORT.match(line)):
-            continue
+    for made in IMPORT.finditer(text):
         if made["names"]:
             names = [name.strip() for name in made["names"].split(",")]
             found += [
