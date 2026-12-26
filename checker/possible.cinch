@@ -12,11 +12,11 @@ import data/string as string
 import text/scan as scan
 
 import checker/tokens (Blob, Decimal, Kind, Number, Text, and-then)
-import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, class-name)
+import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, affinity, class-name)
 
 export Possible (..), nothing, null, unknown, whole-from, truth, counted, number, fraction, text,
   blob, of-class, literal, negative
-export classes, claimed, described, or-null, never-null, because, as-number, within
+export classes, claimed, meant, described, or-null, never-null, because, as-number, within
 export either, any-of, same, widened
 export plus, minus, times, divided, rest, bits, joined-text, compared, cast
 
@@ -25,6 +25,8 @@ data Possible =
   -- ^ the least and the greatest that it can be as an INTEGER
   , fraction: Bool
   -- ^ whether it can be a REAL
+  , grown: Bool
+  -- ^ whether that's only an INTEGER that has got too large to be one
   , zero: Bool
   -- ^ and whether that can be 0.0
   , infinite: Bool
@@ -49,7 +51,7 @@ greatest = 9223372036854775807
 -- | A value that there never is.
 nothing: Possible
 nothing = Possible
-  { whole = None, fraction = False, zero = False, infinite = False, words = False, raw = False, null = False, any = False, origin = None, why = "" }
+  { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, raw = False, null = False, any = False, origin = None, why = "" }
 
 null: Possible
 null = { ..nothing, null = True }
@@ -154,6 +156,13 @@ claimed one = if one.any then Some (Anything, one.null) else case classes one of
   [class] -> Some (class, one.null)
   _ -> None
 
+-- | The type that it's for, which is INTEGER if it's only something else where that has no
+-- room for it.
+meant: Possible -> Option Class
+meant one = case claimed one of
+  Some (class, _) -> Some class
+  None -> if one.grown && classes one == [Whole, Fraction] then Some Whole else None
+
 -- | What it can be, in words.
 described: Possible -> String
 described one = case map class-name (classes one) of
@@ -173,11 +182,15 @@ either one other =
         (Some (low, high), Some (least-other, greatest-other)) -> Some (smaller low least-other, larger high greatest-other)
         (None, found) -> found
         (found, None) -> found
-    , fraction = one.fraction || other.fraction, zero = one.zero || other.zero, infinite = one.infinite || other.infinite
+    , fraction = one.fraction || other.fraction, grown = only-grown one other, zero = one.zero || other.zero, infinite = one.infinite || other.infinite
     , words = one.words || other.words, raw = one.raw || other.raw, null = one.null || other.null, any = one.any || other.any
     , origin = if one.origin == other.origin then one.origin else None
     , why = if one.why /= "" then one.why else other.why
     })
+
+-- | Whether one of two can be a REAL, and only because an INTEGER was too large.
+only-grown: Possible -> Possible -> Bool
+only-grown one other = (one.fraction || other.fraction) && (one.grown || not one.fraction) && (other.grown || not other.fraction)
 
 any-of: List Possible -> Possible
 any-of all = case all of
@@ -193,7 +206,7 @@ larger a b = if a < b then b else a
 -- | Whether two have the same possibilities.
 same: Possible -> Possible -> Bool
 same one other =
-  one.whole == other.whole && classes one == classes other && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.origin == other.origin
+  one.whole == other.whole && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.origin == other.origin
 
 -- | What will be possible if a value goes on changing as it did from the first to the second.
 widened: Possible -> Possible -> Possible
@@ -238,7 +251,7 @@ calculated is-undefined bounds one other =
     has-fraction = (a.fraction && is-number b) || (b.fraction && is-number a)
   in because (if overflows then "a result that's too large for an INTEGER is a REAL" else "a REAL in a calculation makes one") (Possible
     { whole = and-then in-range exact
-    , fraction = has-fraction || overflows, zero = has-fraction, infinite = has-fraction
+    , fraction = has-fraction || overflows, grown = if has-fraction then only-grown a b else overflows, zero = has-fraction, infinite = has-fraction
     , words = False, raw = False, null = a.null || b.null || is-undefined a b, any = False, origin = None
     , why = if has-fraction then (if a.why /= "" then a.why else b.why) else ""
     })
@@ -304,16 +317,15 @@ joined-text one other = { ..text, null = one.null || other.null }
 compared: List Possible -> Possible
 compared all = { ..truth, null = list/any (\one -> one.null) all }
 
--- | A CAST to a type. SQLite goes by some letters in its name.
+-- | A CAST to a type.
 cast: String -> Possible -> Possible
 cast name one =
   let
-    has part = scan/string-contains part name
     from-text = one.words || one.raw
-    result = if has "int" then (if classes one == [Whole] then Possible { ..nothing, whole = one.whole } else number)
-      else if list/any has ["char", "clob", "text"] then text
-      else if has "blob" then blob
-      else if list/any has ["real", "floa", "doub"] then
-        { ..fraction, zero = from-text || can-be-zero one, infinite = from-text || one.infinite }
-      else as-number one
-  in { ..result, null = one.null }
+    result = case affinity name of
+      Some Whole -> if classes one == [Whole] then Possible { ..nothing, whole = one.whole } else number
+      Some Words -> text
+      Some Raw -> blob
+      Some Fraction -> Possible { ..fraction, zero = from-text || can-be-zero one, infinite = from-text || one.infinite }
+      _ -> as-number one
+  in Possible { ..result, null = one.null }

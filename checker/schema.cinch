@@ -9,13 +9,14 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-import checker/values (Anything, Class, Fraction, Raw, Whole, Words)
+import checker/tokens (is-word, tokens)
+import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity)
 import sqlite (Conn, Error, Row, Text, Value)
 import sqlite as sqlite
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..),
   Link (..)
-export Made (..), read, made-by, dump, table-named, column-named, is-same
+export Made (..), read, made-by, dump, table-named, column-named, is-same, meant-for
 
 data Schema =
   { tables: List Table
@@ -128,6 +129,20 @@ strict-class declared = case scan/string-upcase-ascii declared of
   "BLOB" -> Some Raw
   "ANY" -> Some Anything
   _ -> None
+
+-- | What a column is for, by its declaration. SQLite only insists on that in a STRICT table.
+meant-for: Table -> Column -> Option Class
+meant-for table column = if option/is-some column.holds then column.holds
+  else if table.shape == Virtual then (if is-searched table && not column.hidden then Some Words else None)
+  else affinity column.declared
+
+-- | Whether it's a table of FTS5, whose columns are texts.
+is-searched: Table -> Bool
+is-searched table =
+  let (_, using) = list/break (\one -> is-word "USING" one) (tokens table.sql)
+  in case using of
+    _ : one : _ -> is-word "FTS5" one
+    _ -> False
 
 indexes-of: forall access. Ref (Conn access) -> String -> [IO] Result Error (List Index)
 indexes-of db table = do

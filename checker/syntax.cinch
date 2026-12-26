@@ -19,7 +19,7 @@ import checker/tokens (Kind, Token, Word)
 
 export Expr (..), Call (..), Window (..)
 export Select (..), Combining (..), Arm (..), With (..), Item (..), Join (..), Source (..)
-export Statement (..), Change (..), What (..), Upsert (..), read
+export Statement (..), Change (..), What (..), Upsert (..), read, plain-join
 
 -- | Names are in lower case, because SQLite's don't differ by case. A Bool says whether there's
 -- a NOT. A clause that can be left out is a list, which is empty then.

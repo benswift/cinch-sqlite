@@ -24,15 +24,17 @@ import checker/scope (
   own-columns, stored-relation, value-at
 )
 import checker/syntax (
-  All, AllOf, Arm, Between, Binary, Call, Calls, Cast, Changes, Choice, Collate, Combining, Delete,
-  Except, Exists, Expr, Function, Group, In, InRows, Intersect, Is, Item, Join, Like, Literal,
-  Named, Now, Null, Placeholder, Reads, Rows, Scalar, Select, Single, Source, Statement, Strange,
-  Table, Unary, Union, UnionAll, Vector, View, Window, With, read
+  All, AllOf, Arm, Between, Binary, Call, Calls, Cast, Change, Changes, Choice, Collate, Combining,
+  Delete, Except, Exists, Expr, Function, Group, In, InRows, Intersect, Is, Item, Join, Like,
+  Literal, Named, Now, Null, Placeholder, Reads, Rows, Scalar, Select, Single, Source, Statement,
+  Strange, Table, Unary, Union, UnionAll, Update, Vector, View, Window, With, plain-join, read
 )
 import checker/tokens (Number, Text, and-then, tokens)
 import checker/values (Fraction, Whole)
 
 export outermost, given-by
+export value-of, values-in, with-tables, clauses-of, in-brackets, width, item-width, changed,
+  returning
 
 -- | What's known of an expression. The lists of depths have 0 for a query that can't be told.
 data About =
@@ -67,6 +69,9 @@ needing value needed parts =
 
 flipped-if: Bool -> About -> About
 flipped-if negated one = if negated then About { ..one, yes = one.no, no = one.yes } else one
+
+value-of: Scope -> Expr -> Possible
+value-of scope expr = (about scope expr).value
 
 values-of: List About -> List Possible
 values-of all = list/map (\one -> one.value) all
@@ -271,7 +276,7 @@ chosen scope operand branches otherwise = case branches of
 called: Scope -> Call -> About
 called scope call =
   let
-    is-together = list/is-empty call.over && list/elem call.function scope.aggregates && not (list/length call.arguments > 1 && list/elem call.function ["max", "min"])
+    is-together = list/is-empty call.over && list/elem call.function scope.schema.aggregates && not (list/length call.arguments > 1 && list/elem call.function ["max", "min"])
     inside = if is-together then Scope { ..scope, levels = present scope.levels } else scope
     arguments = list/map (\one -> about inside one) call.arguments
     filter = list/map (\one -> about inside one) call.filter
@@ -352,6 +357,17 @@ rows scope select =
     [] -> None
     (_, first) : others -> Some (limited select.limit (list/foldl (\so-far (how, one) -> combined how so-far one) first others))
 
+-- | What each column of a query can be, as far as it's clear.
+values-in: Scope -> Select -> List Possible
+values-in scope select = option/maybe [] (\found -> values-of-rows found) (rows scope select)
+
+values-of-rows: Shown -> List Possible
+values-of-rows found = map (\(_, value) -> value) found.columns
+
+-- | The scope of the clauses in an arm of a query.
+clauses-of: Scope -> Arm -> Scope
+clauses-of scope arm = (opened scope arm).later
+
 combined: Combining -> Shown -> Shown -> Shown
 combined how one other =
   let
@@ -383,31 +399,55 @@ limited limit found =
 arm-rows: Scope -> Bool -> List Expr -> Arm -> Option Shown
 arm-rows scope is-alone order arm = if not (list/is-empty arm.values) then Some (listed scope arm.values) else
   let
+    parts = opened scope arm
+    depth = parts.level.depth
+    sources = parts.found.sources
+    results = list/concat-map (\one -> option/from [] one) parts.items
+    others = list/map (\one -> about parts.later one) arm.groups <> list/map (\one -> about parts.later one) arm.having
+      <> (if is-alone then list/map (\one -> about parts.later one) order else []) <> list/concat-map (\(_, window) -> window-parts parts.later window) arm.windows
+    all = plain nothing (map from-source sources <> parts.filter <> map (\(_, one) -> one) parts.joins <> map (\(_, one) -> one) results <> others)
+    is-lone = list/is-empty arm.groups && list/elem depth all.owners
+    without = Scope { ..parts.inside, levels = absent sources parts.inside.levels }
+    final = if is-lone && parts.level.empty then list/concat-map (\one -> option/from [] one) (list/map (\one -> item without one) arm.items) else results
+    outside = list/filter (\one -> one < depth)
+  in if parts.found.pending then None else Some (Shown
+    { columns = map (\(name, one) -> (name, one.value)) final, complete = list/all option/is-some parts.items
+    , some = (if is-lone then not (list/elem 0 all.owners) else parts.certain) && list/is-empty arm.having
+    , reads = outside all.reads, owners = outside all.owners })
+
+-- | An arm of a query with what's known in each part of it.
+data Opened =
+  { found: Joined
+  , level: Level
+  , joins: List (Nat, About)
+  , filter: List About
+  , certain: Bool
+  -- ^ whether there's always a row, if no aggregate takes them together
+  , inside: Scope
+  -- ^ where its conditions are true
+  , items: List (Option (List (Option String, About)))
+  , later: Scope
+  -- ^ for the clauses that can use the names of its results
+  }
+
+opened: Scope -> Arm -> Opened
+opened scope arm =
+  let
     depth = list/length-nat scope.levels + 1
     found = joined scope depth 0 arm.from
-    is-certain = found.some && list/is-empty arm.filter
+    certain = found.some && list/is-empty arm.filter
     level = Level
       { depth, sources = found.sources, star = found.star, clear = found.clear, groups = found.groups
       , aliases = map (\name -> (name, unknown "it's the name of a result")) (list/filter-map alias-of arm.items)
-      , empty = list/is-empty arm.groups && not is-certain, absent = None, framed = list/any has-frame arm.windows }
+      , empty = list/is-empty arm.groups && not certain, absent = None, framed = list/any has-frame arm.windows }
     open = Scope { ..scope, levels = level : scope.levels }
     filter = list/map (\one -> about open one) arm.filter
     joins = conditions open 0 arm.from
     facts = holding level (map (said-of found) joins) (list/foldl (\so-far one -> both so-far one.yes) [] filter)
     inside = Scope { ..open, levels = assume open.levels facts }
     items = list/map (\one -> item inside one) arm.items
-    results = list/concat-map (\one -> option/from [] one) items
-    later = Scope { ..inside, levels = with-aliases (list/concat-map (\(one, found) -> aliases-of one found) (list/zip arm.items items)) inside.levels }
-    others = list/map (\one -> about later one) arm.groups <> list/map (\one -> about later one) arm.having
-      <> (if is-alone then list/map (\one -> about later one) order else []) <> list/concat-map (\(_, window) -> window-parts later window) arm.windows
-    all = plain nothing (map from-source found.sources <> filter <> map (\(_, one) -> one) joins <> map (\(_, one) -> one) results <> others)
-    is-lone = list/is-empty arm.groups && list/elem depth all.owners
-    final = if is-lone && level.empty then list/concat-map (\one -> option/from [] one) (list/map (\one -> item (Scope { ..inside, levels = absent found.sources inside.levels }) one) arm.items) else results
-    outside = list/filter (\one -> one < depth)
-  in if found.pending then None else Some (Shown
-    { columns = map (\(name, one) -> (name, one.value)) final, complete = list/all option/is-some items
-    , some = (if is-lone then not (list/elem 0 all.owners) else is-certain) && list/is-empty arm.having
-    , reads = outside all.reads, owners = outside all.owners })
+    later = Scope { ..inside, levels = with-aliases (list/concat-map (\(one, its) -> aliases-of one its) (list/zip arm.items items)) inside.levels }
+  in Opened { found, level, joins, filter, certain, inside, items, later }
 
 has-frame: (String, Window) -> Bool
 has-frame (_, window) = window.framed
@@ -449,6 +489,10 @@ item scope one =
     Single expr name -> Some [(label expr name, about scope expr)]
     All -> option/map all (and-then every-column (list/head scope.levels))
     AllOf table -> option/map all (and-then (\level -> own-columns level table) (list/head scope.levels))
+
+-- | How many columns a part of a result list gives.
+item-width: Scope -> Item -> Option Nat
+item-width scope one = option/map list/length-nat (item scope one)
 
 -- | What `*` gives, if it's known.
 every-column: Level -> Option (List (Option String, List Position))
@@ -621,7 +665,7 @@ outermost: Grammar -> Schema -> Scope
 outermost grammar all =
   let views = list/filter-map (view-in grammar) all.tables
   in with-views (list/length-nat views)
-    (Scope { tables = map (\table -> (name-of table, stored-relation table)) all.tables, withs = [], levels = [], aggregates = all.aggregates, parameters = [] }) views
+    (Scope { schema = all, tables = map (\table -> (name-of table, stored-relation table)) all.tables, withs = [], levels = [], parameters = [] }) views
 
 name-of: schema/Table -> String
 name-of table = scan/string-downcase-ascii table.name
@@ -656,21 +700,42 @@ given-by scope statement = case statement of
     _ -> None
   Changes change ->
     let
-      name = option/from "" (list/last change.table)
       inside = with-tables scope change.withs
-      target = option/from no-relation (table-for (Scope { ..scope, withs = [] }) change.table)
-      -- What's put into a table has to fit its columns, and nothing checks that for a view
-      row = if target.shape == Some schema/Ordinary then target
-        else Relation { ..target, cells = map (\cell -> Cell { ..cell, value = unknown (name <> " isn't a table of its own") }) target.cells }
-      level = \relation -> let found = alone 1 0 name (Some relation) in Level
-        { depth = 1, sources = found.sources, star = found.star, clear = True, groups = [], aliases = [], empty = False, absent = None, framed = False }
       is-gone = case change.what of
         Delete _ -> True
         _ -> False
-      shown = \one -> item (Scope { ..inside, levels = [level (if is-gone || is-column one then row else Relation { ..row, cells = map passed-on row.cells })] }) one
-      items = map shown change.returning
+      items = list/map (\one -> item (returning inside change (is-gone || is-column one)) one) change.returning
     in if list/all option/is-some items then Some (values-of (list/concat-map (\one -> list/map (\(_, its) -> its) (option/from [] one)) items)) else None
   View _ _ -> None
+
+-- | The scope of a RETURNING, which is about a row of the table. What an expression makes of
+-- one that has just been written isn't the same as for one that's read.
+returning: Scope -> Change -> Bool -> Scope
+returning scope change is-read =
+  let
+    name = option/from "" (list/last change.table)
+    target = target-of scope change
+    -- What's put into a table has to fit its columns, and nothing checks that for a view
+    row = if target.shape == Some schema/Ordinary then target
+      else Relation { ..target, cells = map (\cell -> Cell { ..cell, value = unknown (name <> " isn't a table of its own") }) target.cells }
+  in Scope { ..scope, levels = [level-of (alone 1 0 name (Some (if is-read then row else Relation { ..row, cells = map passed-on row.cells })))] }
+
+target-of: Scope -> Change -> Relation
+target-of scope change = option/from no-relation (table-for (Scope { ..scope, withs = [] }) change.table)
+
+level-of: Joined -> Level
+level-of found = Level
+  { depth = 1, sources = found.sources, star = found.star, clear = found.clear, groups = found.groups, aliases = [], empty = False, absent = None, framed = False }
+
+-- | The scope of the other clauses of a change. An UPDATE can read from more than its table.
+changed: Scope -> Change -> Scope
+changed scope change =
+  let
+    target = alone 1 0 (called-by change.table change.alias) (Some (target-of scope change))
+    all = case change.what of
+      Update _ from _ -> if list/is-empty from then target else beside 1 plain-join target (joined scope 1 1 from)
+      _ -> target
+  in Scope { ..scope, levels = [level-of (Joined { ..all, groups = ("excluded", target.star) : all.groups })] }
 
 -- | Whether a part of a result list is only columns, and doesn't calculate anything.
 is-column: Item -> Bool

@@ -5,6 +5,7 @@
 
 import algebra/semigroup
 import data/list as list
+import data/nat as nat
 import data/option as option
 import data/string as string
 import text/scan as scan
@@ -13,8 +14,9 @@ import checker/possible (
   Possible, any-of, because, blob, counted, fraction, never-null, nothing, null, number, or-null,
   text, truth, whole-from, within
 )
+import checker/values (Class, Fraction, Whole, Words)
 
-export scalar, with-texts, aggregate, windowed, table-columns
+export scalar, with-texts, aggregate, windowed, table-columns, taken
 
 -- | The most that a text or a blob can have, in bytes.
 longest: Int
@@ -118,7 +120,7 @@ absolute: Possible -> Possible
 absolute one =
   let from-text = one.words || one.raw
   in because (if from-text then "the absolute value of a text is a REAL" else one.why) ({ ..nothing
-    , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text
+    , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text, grown = one.grown && not from-text
     , zero = one.zero || from-text, infinite = one.infinite || from-text })
 
 -- | What an aggregate gives, with whether there can be no row for it.
@@ -174,4 +176,30 @@ table-columns name =
   in if is "json_each json_tree jsonb_each jsonb_tree" then Some
       [("key", label), ("value", or-null value), ("type", text), ("atom", or-null from-json), ("id", number), ("parent", or-null number)
       , ("fullkey", text), ("path", text)]
+    else None
+
+-- | What a function is meant to be given in a place, counted from 0, if that's one type.
+-- SQLite takes other values too, and turns them into one of these.
+taken: String -> Nat -> Option Class
+taken name at =
+  let
+    is names = list/elem name (scan/string-words names)
+    is-even = nat/to-int at % 2 == 0
+    only condition class = if condition then Some class else None
+  in if is "lower upper trim ltrim rtrim like glob match regexp replace unicode unistr unhex json jsonb json_error_position json_type json_array_length"
+    || is "json_extract jsonb_extract json_remove jsonb_remove json_pretty json_patch jsonb_patch json_each json_tree jsonb_each jsonb_tree" then Some Words
+    else if is "char zeroblob randomblob ntile" then Some Whole
+    else if is "substr substring" then only (at > 0) Whole
+    else if is "lag lead nth_value" then only (at == 1) Whole
+    else if is "round" then Some (if at == 0 then Fraction else Whole)
+    else if is "json_valid" then Some (if at == 0 then Words else Whole)
+    else if is "format printf concat_ws" then only (at == 0) Words
+    else if is "group_concat string_agg" then only (at == 1) Words
+    -- Here each name or path is before its value
+    else if is "json_object jsonb_object" then only is-even Words
+    else if is "json_insert json_replace json_set json_array_insert jsonb_insert jsonb_replace jsonb_set jsonb_array_insert" then only (at == 0 || not is-even) Words
+    else if is "highlight snippet" then only (at > 0) (if at == 1 || at == 5 then Whole else Words)
+    else if is "bm25" then only (at > 0) Fraction
+    else if is "date time datetime julianday unixepoch" then only (at > 0) Words
+    else if is "strftime" then only (at /= 1) Words
     else None

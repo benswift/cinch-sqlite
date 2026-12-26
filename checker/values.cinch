@@ -3,8 +3,9 @@
 -- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
 import meta/derive/eq
 import meta/derive/show
+import text/scan as scan
 
-export Class (..), class-name, class-named
+export Class (..), class-name, class-named, affinity
 
 -- | What a parameter or a column can hold.
 data Class
@@ -36,3 +37,14 @@ class-named name = case name of
   "ANY" -> Some Anything
   "UTF8" -> Some RawWords
   _ -> None
+
+-- | What SQLite makes of any name for a type, by some letters in it. There's nothing for one
+-- like DATE or DECIMAL, which SQLite takes to be for any number.
+affinity: String -> Option Class
+affinity name =
+  let has part = scan/string-contains part (scan/string-downcase-ascii name)
+  in if has "int" then Some Whole
+    else if has "char" || has "clob" || has "text" then Some Words
+    else if has "blob" then Some Raw
+    else if has "real" || has "floa" || has "doub" then Some Fraction
+    else None

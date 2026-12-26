@@ -13,7 +13,7 @@ import meta/derive/eq
 import text/scan as scan
 
 import checker/possible (Possible, never-null, number, of-class, or-null, unknown, within)
-import checker/schema (Column, Ordinary, Shape, Table, View)
+import checker/schema (Column, Ordinary, Schema, Shape, Table, View)
 import checker/syntax (Join)
 import checker/tokens (and-then)
 
@@ -115,13 +115,14 @@ data Level =
   }
 
 data Scope =
-  { tables: List (String, Relation)
+  { schema: Schema
+  , tables: List (String, Relation)
   , withs: List (String, Option Relation)
   -- ^ the tables of the WITH clauses. There's nothing for one of which no row is known yet.
   , levels: List Level
   -- ^ the innermost first
-  , aggregates: List String
   , parameters: List (String, Possible)
+  -- ^ those that have a type, by their names with the sign
   }
 
 data Meaning
