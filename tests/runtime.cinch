@@ -24,12 +24,13 @@ main = do
   again <- in-memory "a statement after an error" recovery
   cursors <- in-memory "cursors" cursors
   views <- in-memory "reading in place" views
+  large <- in-memory "large values" large
   kept <- in-memory "transactions" transactions
   lost <- in-memory "a transaction that SQLite has undone" gone
   late <- in-memory "a transaction that can't be committed" late-failure
   stopped <- in-memory "interrupting" interruption
   files <- in-file
-  run-cases [values, strict, counted, shapes, results, nested, many, again, cursors, views, kept, lost, late, stopped, files]
+  run-cases [values, strict, counted, shapes, results, nested, many, again, cursors, views, large, kept, lost, late, stopped, files]
 
 one-value: Ref Row -> [IO] Result Error Value
 one-value row = sqlite/value row 0
@@ -325,6 +326,47 @@ views db = do
   Ok [ assert-eq "a text's length and a byte" (6, Some 175) first
      , assert-eq "beyond the end, and another class" (None, "column 7 should hold TEXT, and holds INTEGER") second
      , assert-eq "a copy" (Blob (string/to-bytes "\u{1}\u{2}")) copy ]
+
+-- | A statement that runs in one go reads a large blob in the program's memory. That may not
+-- show, whatever the program does with the blob afterwards.
+large: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+large db = do
+  _ <-? sqlite/exec-script db "CREATE TABLE big (at INTEGER PRIMARY KEY, body BLOB UNIQUE, note ANY) STRICT"
+  let
+    add = sqlite/command "INSERT INTO big VALUES (?, ?, ?)"
+    returning = sqlite/dynamic "INSERT INTO big VALUES (?, ?, ?) RETURNING body" (\row -> sqlite/blob row 0)
+    long = string/repeat 5000 "ä"
+    changed = many-of 1
+  _ <-? sqlite/exec db add [Integer 1, Blob changed, Text long]
+  change changed
+  again <- sqlite/exec db add [Integer 2, Blob (many-of 1), Null]
+  _ <-? sqlite/exec-each db add [[Integer 3, Blob (many-of 3), Utf8 (string/to-bytes long)], [Integer 4, Blob (many-of 4), Null], [Integer 5, Null, Null]]
+  back <-? sqlite/query-one db returning [Integer 6, Blob (many-of 6), Text "short"]
+  each <-? sqlite/query-each db (sqlite/dynamic "SELECT at FROM big WHERE body = ?" (\row -> sqlite/integer row 0)) [[Blob (many-of 4)], [Blob (many-of 5)], [Blob (many-of 3)]]
+  named <-? sqlite/query-one db (sqlite/dynamic-named "SELECT count(*) FROM big WHERE body = :body OR note = :note" (\row -> sqlite/integer row 0)) [(":note", Utf8 (string/to-bytes long)), (":body", Blob (many-of 6))]
+  stored <-? sqlite/query db (sqlite/dynamic "SELECT body, note FROM big WHERE body IS NOT NULL ORDER BY at" (\row -> do
+    body <-? sqlite/blob row 0
+    note <-? sqlite/value row 1
+    Ok (body, note))) []
+  let meddled = many-of 7
+  rows <-? sqlite/query db (sqlite/dynamic "SELECT ?1 FROM big" (\row -> do
+    body <-? sqlite/blob row 0
+    change meddled
+    Ok (body == many-of 7))) [Blob meddled]
+  Ok [ assert "what was stored" (list/map (\pair -> case pair of (body, _) -> body) stored == [many-of 1, many-of 3, many-of 4, many-of 6])
+     , assert "long texts beside them" (list/map (\pair -> case pair of (_, note) -> note) stored == [Text long, Text long, Null, Text "short"])
+     , failing "the same one again" (\failed -> sqlite/is-unique failed) again
+     , assert "one that a statement gives back" (back == many-of 6)
+     , assert-eq "looking for several" [Some 4, None, Some 3] each
+     , assert-eq "by name" 3 named
+     , assert-eq "one that changes while the rows are read" [True, True, True, True, True] rows ]
+
+many-of: U8 -> Bytes
+many-of one = bytes/from-u8s (list/replicate 5000 one)
+
+-- | Change the first byte in place.
+change: Bytes -> [IO] Unit
+change raw = if 0 < bytes/len raw then bytes/set-u8 raw 0 9 else ()
 
 add: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error Unit
 add db number = sqlite/exec db (sqlite/command "INSERT INTO n VALUES (?)") [Integer number]

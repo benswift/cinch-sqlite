@@ -87,9 +87,15 @@ names the differences.
 
 ### Memory
 
-SQLite copies a text or a blob when it's bound, so nothing that it keeps points
-into Cinch's memory. Going the other way, `text` and `blob` copy, and a view
-doesn't. The type of a view keeps it inside the function that reads the row.
+SQLite copies a text or a blob when it's bound, with one exception. If a
+statement runs to its end in one call, as with `exec` and `query-one`, SQLite
+reads a `Blob` or a `Utf8` of 4 KiB or more where it is. The library keeps such
+a value alive until SQLite has let go of it. A program can change its `Bytes` in
+place, so this is only done where none of the program's code runs before the
+last step. The functions that hand over rows one at a time always copy.
+
+Going the other way, `text` and `blob` copy, and a view doesn't. The type of a
+view keeps it inside the function that reads the row.
 
 ## The tool
 
