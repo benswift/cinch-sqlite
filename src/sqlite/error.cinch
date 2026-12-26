@@ -3,6 +3,8 @@ import data/machine
 import data/nat as nat
 import data/option as option
 import data/string as string
+-- The compiler that's written in Cinch needs this for `deriving (Eq)`
+import meta/derive/eq
 import text/show (Show, show)
 
 import sqlite/ffi as ffi
