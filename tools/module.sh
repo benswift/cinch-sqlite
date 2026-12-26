@@ -1,0 +1,61 @@
+#!/bin/sh
+# Check, run or build a Cinch file with the library:
+#
+#   tools/module.sh check FILE...
+#   tools/module.sh run FILE [ARGUMENT]...
+#   tools/module.sh build FILE OUTPUT
+#
+# The compiler looks for modules beside its entry file, and writes there too. So each file
+# gets a temporary folder with links to the library's sources. That folder is outside the
+# project, because in here the compiler would follow package.toml, which has no tests and
+# links the system's SQLite.
+#
+# A program that's run gets an empty folder to work in. LEVEL=3 builds an optimised program,
+# and SQLITE names another object file of SQLite's.
+set -eu
+cd "$(dirname "$0")/.."
+
+root=
+trap 'rm -rf "$root"' EXIT
+trap 'exit 1' INT TERM
+
+folder() {
+    rm -rf "$root"
+    root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
+    for entry in src/* tests/support "$(dirname "$1")"/*.json; do
+        [ ! -e "$entry" ] || ln -s "$PWD/$entry" "$root/"
+    done
+    cp "$1" "$root/entry.cinch"
+}
+
+build() {
+    folder "$1"
+    [ "${LEVEL:-0}" = 0 ] || export CINCH_BASE_ARTIFACT=0
+    sh tools/cinch.sh build "$root/entry.cinch" --opt-level "${LEVEL:-0}" \
+        --native-object "${SQLITE:-.work/sqlite3.o}" -o "$root/program"
+}
+
+action=$1
+shift
+case "$action" in
+    check)
+        for file in "$@"; do
+            folder "$file"
+            sh tools/cinch.sh check "$root/entry.cinch"
+        done
+        ;;
+    run)
+        build "$1"
+        shift
+        mkdir "$root/files"
+        (cd "$root/files" && ../program "$@")
+        ;;
+    build)
+        build "$1"
+        mv "$root/program" "$2"
+        ;;
+    *)
+        echo "usage: tools/module.sh check|run|build FILE..." >&2
+        exit 2
+        ;;
+esac

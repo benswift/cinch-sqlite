@@ -1,0 +1,33 @@
+[tools]
+rust = "1.100.1"
+shellcheck = "latest"
+uv = "latest"
+
+[env]
+_.path = [
+  ".work/llvm/usr/lib/llvm-21/bin",
+  "/usr/lib/llvm-21/bin",
+  ".work/cinch/seed/target/release",
+]
+
+[tasks.setup]
+description = "Fetch and build the compiler and SQLite"
+run = "sh tools/setup.sh"
+
+[tasks.test]
+description = "Run the test programs, and check that wrong programs don't compile"
+run = ["sh tools/test.sh", "sh tools/refuse.sh"]
+
+[tasks."test:memory"]
+description = "Run the test programs with memory overwritten when it's freed, and SQLite checking its callers"
+env = { CINCH_RC_DEBUG = "1", SQLITE = ".work/sqlite3-checked.o" }
+run = "sh tools/test.sh"
+
+[tasks."test:optimised"]
+description = "Run the test programs as optimised builds"
+env = { LEVEL = "3" }
+run = "sh tools/test.sh"
+
+[tasks.lint]
+description = "Check the shell scripts and the imports"
+run = ["shellcheck tools/*.sh", "uv run tools/imports.py"]
