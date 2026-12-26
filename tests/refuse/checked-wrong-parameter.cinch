@@ -1,8 +1,8 @@
 -- A checked statement takes the type that its parameter is compared with.
 -- refuse: type mismatch: expected String, got I64
-import sqlite/reflect
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error)
+import sqlite/reflect
 
 snapshot checked = "checked.json"
 

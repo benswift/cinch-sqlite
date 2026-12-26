@@ -1,7 +1,7 @@
 -- So does a statement that reads its rows with the connection.
 -- refuse: cannot consume `db` while it is still borrowed
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 nested: Ref (Conn ReadWrite) -> Statement ReadWrite (List Value) I64
 nested db = sqlite/dynamic "SELECT 1" (\_ ->

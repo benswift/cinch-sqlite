@@ -9,7 +9,7 @@ import data/string as string
 import sqlite/conn (Conn, ReadWrite, changes)
 import sqlite/error (Error)
 import sqlite/row (Row)
-import sqlite/statement (Statement, Positional, exec, query-opt, query-unique)
+import sqlite/statement (Positional, Statement, exec, query-opt, query-unique)
 import sqlite/value (Value)
 
 export Setting (..), Table (..), NoKey, insert, find, update, delete, put, put-set

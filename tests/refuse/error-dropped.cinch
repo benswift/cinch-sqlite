@@ -1,7 +1,7 @@
 -- A failure cannot be ignored by accident.
 -- refuse: discarding a `Result`-typed expression
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 work: Ref (Conn ReadWrite) -> [IO] Unit
 work db = do

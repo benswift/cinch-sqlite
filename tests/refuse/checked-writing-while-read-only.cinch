@@ -1,8 +1,8 @@
 -- SQLite says which statements write, so the type of a checked one can't be wrong.
 -- refuse: type mismatch: expected ReadWrite, got ReadOnly
-import sqlite/reflect
+import sqlite (Conn, Error, ReadOnly)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, Error)
+import sqlite/reflect
 
 snapshot checked = "checked.json"
 

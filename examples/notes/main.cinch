@@ -2,8 +2,8 @@
 import data/option as option
 import data/string as string
 
+import sqlite (Conn, Error, ReadWrite, Unset)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Unset)
 import sqlite/reflect
 
 snapshot notes = "notes.json"
@@ -43,8 +43,8 @@ add-and-list: Ref (Conn ReadWrite) -> [IO] Result Error (List TaggedRow)
 add-and-list db = sqlite/transaction db (\_ -> do
   prune <-? sqlite/insert db note-table (NoteNew { id = Unset, text = "Prune the plum tree", due = Some 20820 })
   _ <-? sqlite/exec-each db tag-note
-    [ TagNoteParams { note = 1, name = "garden" }
-    , TagNoteParams { note = prune.id, name = "garden" } ]
+    [TagNoteParams { note = 1, name = "garden" }
+    , TagNoteParams { note = prune.id, name = "garden" }]
   sqlite/query db tagged "garden")
 
 -- | A file from the first version, which had dates as text. A test of an upgrade starts like

@@ -13,10 +13,13 @@ import data/string as string
 import text/scan as scan
 
 import checker/describe (Description, Origin)
+import checker/schema (Column, Schema, Table, View)
 import checker/schema as schema
-import checker/schema (Schema, Table, Column, View)
-import checker/source (Class, Whole, Fraction, Anything, class-name, Given)
-import checker/tokens (Token, Tree, Leaf, Group, tokens, flat, leaves, every, between-commas, is-word, any-word, is-sign, named)
+import checker/source (Anything, Class, Fraction, Given, Whole, class-name)
+import checker/tokens (
+  Group, Leaf, Token, Tree, any-word, between-commas, every, flat, is-sign, is-word, leaves, named,
+  tokens
+)
 
 export Known (..), Outcome (..), known, decided
 

@@ -9,12 +9,14 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/schema (Made, made-by, is-same)
+import checker/schema (Made, is-same, made-by)
 import checker/source (Place, Problem, error-line)
-import checker/tokens (Token, Kind, Word, Quoted, Literal, Parameter, Sign, tokens, is-word, any-word, is-sign, named)
+import checker/tokens (
+  Kind, Literal, Parameter, Quoted, Sign, Token, Word, any-word, is-sign, is-word, named, tokens
+)
 import checker/trial (trial)
+import sqlite (Conn, Error, Migration, Migrations, ReadWrite, Text)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Migration, Migrations, Text)
 import sqlite/migration as migration
 
 export Known (..), Rehearsal (..), history, rehearse

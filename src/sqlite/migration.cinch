@@ -10,11 +10,14 @@ import data/string as string
 import text/fnv (fnv64a)
 
 import sqlite/conn (Conn, ReadWrite, exec-script, in-transaction, settle)
-import sqlite/error (Error, Failed, Failure, Unsuitable, Unfit, Incompatible, Newer, Replaced, Unknown, Changed, Dangling)
+import sqlite/error (
+  Changed, Dangling, Error, Failed, Failure, Incompatible, Newer, Replaced, Unfit, Unknown,
+  Unsuitable
+)
 import sqlite/row as row
 import sqlite/statement (command, dynamic, exec, query, query-one)
 import sqlite/transaction (transaction)
-import sqlite/value (Value, Text)
+import sqlite/value (Text, Value)
 
 export Migration (..), Migrations (..), migrate, pending, up-to, shape, fingerprint
 

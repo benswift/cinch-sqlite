@@ -1,7 +1,7 @@
 -- And only once.
 -- refuse: db must be used exactly once on every path, but is used 2 time(s)
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 main: [IO] Int
 main = do

@@ -1,7 +1,7 @@
 -- A cursor borrows its connection, which has to stay open.
 -- refuse: cannot consume `db` while it is still borrowed
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 work: Statement ReadWrite Unit I64 -> [IO] Result Error Unit
 work numbers = do

@@ -1,8 +1,8 @@
 -- A row has the columns of its statement and no others.
 -- refuse: unknown record field age on CalledRow
-import sqlite/reflect
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error)
+import sqlite/reflect
 
 snapshot checked = "checked.json"
 

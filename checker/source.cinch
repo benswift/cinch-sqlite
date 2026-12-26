@@ -19,11 +19,12 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-import checker/tokens (Token, tokens, is-sign)
+import checker/tokens (Token, is-sign, tokens)
 import sqlite (Error, Failed, Failure)
 import sqlite/error (line-at)
 
-export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Place (..), Problem (..), read, shown
+export Class (..), class-name, Given (..), Asked (..), Wanted (..), Source (..), Place (..),
+  Problem (..), read, shown
 export error-line
 
 -- | What a parameter or a column can hold.

@@ -2,15 +2,15 @@
 -- `sqlite/catalog`. Each fact is on a line of its own, so that a change to a statement is a
 -- change to its lines.
 import algebra/semigroup
-import data/json (Json, JStr, JNum, JBool, JObj, JObjEnd)
+import data/json (JBool, JNum, JObj, JObjEnd, JStr, Json)
 import data/list as list
 import data/nat as nat
 import data/option as option
 import data/string as string
 import text/json as json
 
-import checker/bindings (Bindings, Statement-binding, Table-binding, Field)
-import checker/schema (Schema, Table, Column, Index, Part, Reference, Link, View, Virtual)
+import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
+import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/source (Class, class-name)
 import sqlite (Migration, Migrations)
 
@@ -22,9 +22,9 @@ render version schema migrations bindings =
     tables = bindings.tables
     statements = bindings.statements
   in string/concat-all
-    [ "{\n"
+    ["{\n"
     , string/join (map facts
-        [ ("SqliteSnapshotFact", [[("format", JNum 1), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
+        [("SqliteSnapshotFact", [[("format", JNum 1), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
         , ("SqliteMigrationFact", option/maybe [] (\all -> map migration-fact (list/indexed all.steps)) migrations)
         , ("SqliteShapeFact", option/maybe [] (\all -> [[("shape", optional all.shape)]]) migrations)
         , ("SqliteTableFact", map table-fact tables)
@@ -36,7 +36,7 @@ render version schema migrations bindings =
         , ("SqliteParameterFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.takes)) statements)
         , ("SqliteResultFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.gives)) statements)
         ]) ",\n"
-    , "\n}\n" ]
+    , "\n}\n"]
 
 -- | What a snapshot has in it if this version of SQLite made it.
 made-with: (version: String) -> String
@@ -58,15 +58,15 @@ optional text = JStr (option/from "" text)
 
 migration-fact: (Nat, Migration) -> List (String, Json)
 migration-fact (at, one) =
-  [ ("number", number (at + 1))
+  [("number", number (at + 1))
   , ("migration_name", JStr one.name)
   , ("checksum", JStr one.checksum)
   , ("fingerprint", JStr one.fingerprint)
-  , ("sql", JStr one.sql) ]
+  , ("sql", JStr one.sql)]
 
 table-fact: Table-binding -> List (String, Json)
 table-fact one =
-  [ ("table_name", JStr one.table.name)
+  [("table_name", JStr one.table.name)
   , ("kind", JStr (case one.table.shape of
       View -> "view"
       Virtual -> "virtual"
@@ -75,11 +75,11 @@ table-fact one =
   , ("has_rowid", JBool one.table.rowid)
   , ("types_name", optional one.base)
   , ("value_name", JStr one.value)
-  , ("sql", JStr one.table.sql) ]
+  , ("sql", JStr one.table.sql)]
 
 column-facts: Table-binding -> List (List (String, Json))
 column-facts one = map (\(at, (column, field)) ->
-  [ ("table_name", JStr one.table.name)
+  [("table_name", JStr one.table.name)
   , ("ordinal", number at)
   , ("column_name", JStr column.name)
   , ("field_name", JStr field)
@@ -91,11 +91,11 @@ column-facts one = map (\(at, (column, field)) ->
   , ("has_default", JBool (option/is-some column.default))
   , ("default_sql", optional column.default)
   , ("is_generated", JBool column.generated)
-  , ("is_hidden", JBool column.hidden) ]) (list/indexed (list/zip one.table.columns one.fields))
+  , ("is_hidden", JBool column.hidden)]) (list/indexed (list/zip one.table.columns one.fields))
 
 index-fact: Table -> Index -> List (String, Json)
 index-fact table one =
-  [ ("index_name", JStr one.name)
+  [("index_name", JStr one.name)
   , ("table_name", JStr table.name)
   , ("is_unique", JBool one.unique)
   , ("is_partial", JBool one.partial)
@@ -103,42 +103,42 @@ index-fact table one =
       "pk" -> "primary key"
       "u" -> "unique"
       _ -> "index"))
-  , ("sql", optional one.sql) ]
+  , ("sql", optional one.sql)]
 
 -- | An expression has no column name.
 part-facts: Index -> List (List (String, Json))
 part-facts one = map (\(at, part) ->
-  [ ("index_name", JStr one.name)
+  [("index_name", JStr one.name)
   , ("ordinal", number at)
   , ("column_name", optional part.column)
   , ("is_descending", JBool part.descending)
-  , ("collation", JStr part.collation) ]) (list/indexed one.parts)
+  , ("collation", JStr part.collation)]) (list/indexed one.parts)
 
 reference-facts: Table -> (Nat, Reference) -> List (List (String, Json))
 reference-facts table (key, one) = map (\(at, link) ->
-  [ ("table_name", JStr table.name)
+  [("table_name", JStr table.name)
   , ("key_number", number key)
   , ("ordinal", number at)
   , ("column_name", JStr link.column)
   , ("parent_table", JStr one.parent)
   , ("parent_column", optional link.parent-column)
   , ("on_update", JStr one.on-update)
-  , ("on_delete", JStr one.on-delete) ]) (list/indexed one.links)
+  , ("on_delete", JStr one.on-delete)]) (list/indexed one.links)
 
 statement-fact: Statement-binding -> List (String, Json)
 statement-fact one =
-  [ ("statement_name", JStr one.name)
+  [("statement_name", JStr one.name)
   , ("reads_only", JBool one.reads-only)
   , ("params_type", optional one.params)
   , ("row_type", optional one.row)
   , ("makes_row", JBool (one.makes-row && option/is-some one.row))
-  , ("sql", JStr one.sql) ]
+  , ("sql", JStr one.sql)]
 
 field-fact: String -> (Nat, Field) -> List (String, Json)
 field-fact statement (at, one) =
-  [ ("statement_name", JStr statement)
+  [("statement_name", JStr statement)
   , ("ordinal", number at)
   , ("sql_name", JStr one.sql)
   , ("field_name", JStr one.field)
   , ("holds", JStr (class-name one.holds))
-  , ("is_nullable", JBool one.nullable) ]
+  , ("is_nullable", JBool one.nullable)]

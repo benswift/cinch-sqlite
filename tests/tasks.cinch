@@ -3,8 +3,8 @@ import data/machine
 import data/string as string
 import sqlite/reflect
 
+import sqlite (Conn, Error, Integer, Migrations, ReadWrite, Set, Unset)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Migrations, Integer, Set, Unset)
 
 snapshot checked = "checked.json"
 

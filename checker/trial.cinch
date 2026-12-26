@@ -13,12 +13,12 @@ import data/string as string
 import meta/derive/eq
 import text/scan as scan
 
+import checker/schema (Column, Index, Ordinary, Part, Table)
 import checker/schema as schema
-import checker/schema (Table, Column, Index, Part, Ordinary)
-import checker/source (Class, Whole, Fraction, Words, Raw, Anything, error-line)
-import checker/tokens (Token, Literal, tokens)
+import checker/source (Anything, Class, Fraction, Raw, Whole, Words, error-line)
+import checker/tokens (Literal, Token, tokens)
+import sqlite (Conn, Error, Failed, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Failed)
 
 export trial
 
@@ -292,9 +292,9 @@ copy-first db table times = case times of
   (turn, _) : rest -> do
     let changed = list/filter-map (\one -> option/or-else (list/nth turn one) (list/head one)) (keys table)
     copied <- sqlite/exec-script db (string/concat-all
-      [ "INSERT OR IGNORE INTO main.", quoted table.name, " (", names table, ") SELECT "
+      ["INSERT OR IGNORE INTO main.", quoted table.name, " (", names table, ") SELECT "
       , string/join (row-of table (\at column -> if list/elem column.name changed then value table at column (10 + turn) else quoted column.name)) ", "
-      , " FROM main.", quoted table.name, " LIMIT 1" ])
+      , " FROM main.", quoted table.name, " LIMIT 1"])
     ignore copied
     copy-first db table rest
 

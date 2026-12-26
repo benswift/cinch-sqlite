@@ -3,14 +3,14 @@ import algebra/semigroup
 import data/string as string
 import effect/test (Case, Check, assert-eq)
 
-import checker/parameters (Use, uses, settled)
-import checker/schema as schema
+import checker/parameters (Use, settled, uses)
 import checker/schema (Schema)
-import checker/source (Given, Whole, Fraction, Words, Anything, RawWords, class-name)
-import checker/tokens (trees, tokens)
+import checker/schema as schema
+import checker/source (Anything, Fraction, Given, RawWords, Whole, Words, class-name)
+import checker/tokens (tokens, trees)
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error)
-import support/check (run-cases, in-memory)
+import support/check (in-memory, run-cases)
 
 main: [IO] Int
 main = do
@@ -37,7 +37,7 @@ compared: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 compared db = do
   known <-? with-schema db
   Ok (map (\(sql, expected) -> check known sql expected)
-    [ ("SELECT 1 FROM person WHERE id = :id", [":id INTEGER person.id"])
+    [("SELECT 1 FROM person WHERE id = :id", [":id INTEGER person.id"])
     , ("SELECT 1 FROM person WHERE :id=id", [":id INTEGER person.id"])
     , ("SELECT 1 FROM person WHERE age >= :low AND :high > age", [":low INTEGER person.age", ":high INTEGER person.age"])
     , ("SELECT 1 FROM person WHERE height BETWEEN :low AND :high AND name <> :name", [":low REAL person.height", ":high REAL person.height", ":name TEXT person.name"])
@@ -70,7 +70,7 @@ names: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 names db = do
   known <-? with-schema db
   Ok (map (\(sql, expected) -> check known sql expected)
-    [ ("SELECT 1 FROM person p JOIN pet AS q ON q.owner = p.id WHERE p.age = :age AND q.age = :other", [":age INTEGER person.age", ":other TEXT pet.age"])
+    [("SELECT 1 FROM person p JOIN pet AS q ON q.owner = p.id WHERE p.age = :age AND q.age = :other", [":age INTEGER person.age", ":other TEXT pet.age"])
     , ("SELECT 1 FROM person, pet WHERE owner = :owner AND name = :name", [":owner INTEGER pet.owner", ":name TEXT person.name"])
     , ("SELECT 1 FROM person, pet WHERE age = :age", [])
     , ("SELECT 1 FROM person WHERE person.id = :a AND main.person.id = :b AND \"person\".\"ID\" = :c", [":a INTEGER person.id", ":b INTEGER person.id", ":c INTEGER person.id"])
@@ -96,7 +96,7 @@ around: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 around db = do
   known <-? with-schema db
   Ok (map (\sql -> check known sql [":x TEXT word.word"])
-    [ "SELECT word = :x FROM word"
+    ["SELECT word = :x FROM word"
     , "SELECT 1, word = :x, 2 FROM word"
     , "SELECT DISTINCT word = :x AS same FROM word"
     , "SELECT DISTINCT word, CASE word WHEN word THEN word ELSE word END FROM word WHERE word = :x"
@@ -139,13 +139,13 @@ around db = do
     , "UPDATE word SET word = word AND word = :x"
     , "UPDATE word SET word = 1 OR word = :x"
     , "UPDATE word SET word = CASE word = :x WHEN 1 THEN 2 END"
-    , "UPDATE word SET word = CASE WHEN 1 THEN word = :x ELSE 2 END" ])
+    , "UPDATE word SET word = CASE WHEN 1 THEN word = :x ELSE 2 END"])
 
 stored: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 stored db = do
   known <-? with-schema db
   Ok (map (\(sql, expected) -> check known sql expected)
-    [ ("INSERT INTO person (name, age, extra) VALUES (:name, :age, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":extra ANY? stored person.extra"])
+    [("INSERT INTO person (name, age, extra) VALUES (:name, :age, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":extra ANY? stored person.extra"])
     , ("INSERT INTO pet VALUES (:id, :owner, 'x', :age), (NULL, :two, :name, upper(:c))", [":id INTEGER stored pet.id", ":owner INTEGER stored pet.owner", ":age TEXT? stored pet.age", ":two INTEGER stored pet.owner", ":name TEXT? stored pet.name"])
     , ("INSERT INTO person VALUES (1, :name, :age, :height, :photo, :extra)", [":name TEXT stored person.name", ":age INTEGER? stored person.age", ":height REAL? stored person.height", ":photo BLOB? stored person.photo", ":extra ANY? stored person.extra"])
     , ("REPLACE INTO loose (id, name) VALUES (:id, :name)", [":id INTEGER stored loose.id"])
@@ -167,7 +167,7 @@ others: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 others db = do
   known <-? with-schema db
   Ok (map (\(sql, expected) -> check known sql expected)
-    [ ("SELECT :x", [])
+    [("SELECT :x", [])
     , ("SELECT coalesce(:x, age) FROM person", [])
     , ("SELECT age = :x FROM person", [":x INTEGER person.age"])
     , ("SELECT 1 FROM person WHERE id = :id AND :id <> 3", [":id INTEGER person.id"])
@@ -188,7 +188,7 @@ decided db = do
     by-age = "SELECT 1 FROM person WHERE age = :x"
     store-name = "UPDATE person SET name = :x"
     store-age = "UPDATE person SET age = :x"
-  Ok [ assert-eq "nothing to go by" ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
+  Ok [assert-eq "nothing to go by" ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\"" (decide "SELECT :x" None)
      , assert-eq "nothing to go by, but said" "TEXT?" (decide "SELECT :x" (said Words True))
      , assert-eq "two kinds" ":x is used with person.age, which holds INTEGER, and with person.name, which holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" None)
      , assert-eq "two kinds, but said" ":x can't be INTEGER: person.name holds TEXT" (decide "SELECT 1 FROM person WHERE age = :x AND name = :x" (said Whole False))
@@ -206,4 +206,4 @@ decided db = do
      , assert-eq "a whole number to compare with a fraction" "INTEGER" (decide by-height (said Whole False))
      , assert-eq "a text to compare with a fraction" ":x can't be TEXT: person.height holds REAL" (decide by-height (said Words False))
      , assert-eq "a fraction to compare with" "REAL" (decide by-age (said Fraction False))
-     , assert-eq "a fraction to store" ":x can't be REAL: person.age holds INTEGER" (decide store-age (said Fraction False)) ]
+     , assert-eq "a fraction to store" ":x can't be REAL: person.age holds INTEGER" (decide store-age (said Fraction False))]

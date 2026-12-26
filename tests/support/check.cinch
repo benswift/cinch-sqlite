@@ -5,8 +5,8 @@ import data/string as string
 import effect/test as test
 import text/show (Show, show)
 
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error)
 
 export run-cases, in-memory, failing, because, assert-list
 

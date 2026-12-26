@@ -172,12 +172,12 @@ failure connection sql = do
   Failed (Failure
     { code, extended, sql
     , message = string/concat-all
-        [ case said of
+        [case said of
             Some words -> words
             None -> "SQLite is out of memory"
         , case reason of
             Some words -> string/concat ": " words
-            None -> "" ]
+            None -> ""]
     , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) })
 
 -- | The error of a call that gives only a result code.

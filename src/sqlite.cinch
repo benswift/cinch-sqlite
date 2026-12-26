@@ -5,22 +5,25 @@
 --   import sqlite as sqlite
 --   import sqlite (Conn, ReadWrite, Error, Integer, Text)
 import sqlite/backup as backup
-import sqlite/conn as conn
 import sqlite/conn (Conn, Mode, ReadOnly, ReadWrite)
+import sqlite/conn as conn
+import sqlite/error (
+  Error, Failed, Failure, FromError, Incompatible, Mismatch, Mismatched, NoRow, Reason, SeveralRows,
+  Unfit, Unsuitable
+)
+import sqlite/error (Changed, Dangling, Newer, Replaced, Unknown)
 import sqlite/error as error
-import sqlite/error (Error, Failure, Unfit, Mismatch, Reason, FromError, Failed, Unsuitable, Mismatched, NoRow, SeveralRows, Incompatible)
-import sqlite/error (Newer, Replaced, Unknown, Changed, Dangling)
-import sqlite/migration as migration
 import sqlite/migration (Migration, Migrations)
-import sqlite/row as row
+import sqlite/migration as migration
 import sqlite/row (Row, View)
+import sqlite/row as row
+import sqlite/statement (Broken, Cursor, End, Named, Next, Positional, Statement, Step, Values)
 import sqlite/statement as statement
-import sqlite/statement (Statement, Values, Cursor, Step, Positional, Named, Next, End, Broken)
+import sqlite/table (NoKey, Set, Setting, Table, Unset)
 import sqlite/table as table
-import sqlite/table (Setting, Unset, Set, Table, NoKey)
 import sqlite/transaction as transaction
+import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 import sqlite/value as value
-import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
 
 export Conn, ReadOnly, ReadWrite
 export conn/open, conn/open-existing, conn/open-read-only, conn/open-in-memory, conn/close

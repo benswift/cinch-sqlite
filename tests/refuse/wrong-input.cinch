@@ -1,7 +1,7 @@
 -- A statement takes the type that it says.
 -- refuse: type mismatch: expected String, got I64
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 work: Ref (Conn ReadWrite) -> Statement ReadWrite I64 I64 -> [IO] Result Error (List I64)
 work db by-number = sqlite/query db by-number "seven"

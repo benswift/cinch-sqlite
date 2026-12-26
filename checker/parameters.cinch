@@ -9,10 +9,13 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
+import checker/schema (Column, Schema, Table)
 import checker/schema as schema
-import checker/schema (Schema, Table, Column)
-import checker/source (Class, Whole, Fraction, Words, Anything, RawWords, class-name, Given)
-import checker/tokens (Token, Tree, Leaf, Group, Parameter, Sign, flat, leaves, every, after, between-commas, and-then, is-word, any-word, is-sign, named)
+import checker/source (Anything, Class, Fraction, Given, RawWords, Whole, Words, class-name)
+import checker/tokens (
+  Group, Leaf, Parameter, Sign, Token, Tree, after, and-then, any-word, between-commas, every, flat,
+  is-sign, is-word, leaves, named
+)
 
 export Use (..), uses, settled, bare
 
@@ -101,8 +104,8 @@ names-given level = case level of
 
 before-names: List String
 before-names =
-  [ "SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "HAVING", "BY", "RETURNING"
-  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "CASE", "WHEN", "THEN", "ELSE" ]
+  ["SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "INTO", "UPDATE", "SET", "WHERE", "ON", "HAVING", "BY", "RETURNING"
+  , "AND", "OR", "NOT", "IN", "IS", "BETWEEN", "LIKE", "GLOB", "MATCH", "REGEXP", "CASE", "WHEN", "THEN", "ELSE"]
 
 -- Columns
 
@@ -273,8 +276,8 @@ begins before = case before of
 -- | Whether nothing after a comparison belongs to its second part.
 ends: List Tree -> Bool
 ends rest = is-edge
-  [ "AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
-  , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE" ] rest
+  ["AND", "OR", "THEN", "WHEN", "ELSE", "END", "WHERE", "FROM", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "RETURNING", "UNION", "INTERSECT", "EXCEPT"
+  , "ON", "JOIN", "INNER", "CROSS", "NATURAL", "LEFT", "RIGHT", "FULL", "ASC", "DESC", "AS", "COLLATE", "ESCAPE"] rest
 
 -- | Whether some trees are none, or start with a comma or one of these keywords.
 is-edge: List String -> List Tree -> Bool

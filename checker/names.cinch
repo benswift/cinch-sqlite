@@ -55,7 +55,7 @@ apart-from names at taken = case names of
 -- | What neither compiler takes as the name of a field or a function.
 keywords: List String
 keywords =
-  [ "as", "case", "catch", "ccall", "class", "codata", "component", "contract", "corec", "data", "do", "effect", "else", "erased", "export", "extend", "fact"
+  ["as", "case", "catch", "ccall", "class", "codata", "component", "contract", "corec", "data", "do", "effect", "else", "erased", "export", "extend", "fact"
   , "forall", "foreign", "forget", "generate", "handle", "handler", "if", "import", "in", "infix", "infixl", "infixr", "instance", "law", "let", "letrec", "macro"
   , "meta", "module", "of", "opaque", "own", "prim", "proof", "record", "refine", "refines", "resolve", "resume", "return", "rewrite", "signature", "snapshot"
-  , "spec", "stage", "target", "then", "try", "type", "upgrade", "using", "when", "where", "with" ]
+  , "spec", "stage", "target", "then", "try", "type", "upgrade", "using", "when", "where", "with"]

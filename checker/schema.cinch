@@ -8,11 +8,12 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-import checker/source (Class, Whole, Fraction, Words, Raw, Anything)
+import checker/source (Anything, Class, Fraction, Raw, Whole, Words)
+import sqlite (Conn, Error, Row, Text, Value)
 import sqlite as sqlite
-import sqlite (Conn, Error, Row, Value, Text)
 
-export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..), Link (..)
+export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..),
+  Link (..)
 export Made (..), read, made-by, dump, table-named, column-named, is-same
 
 data Schema =

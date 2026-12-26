@@ -1,8 +1,8 @@
 -- A new row needs a value for each column that has no default.
 -- refuse: record construction is missing field name
-import sqlite/reflect
+import sqlite (Conn, Error, ReadWrite, Unset)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Unset)
+import sqlite/reflect
 
 snapshot checked = "checked.json"
 

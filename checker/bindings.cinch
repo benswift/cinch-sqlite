@@ -5,15 +5,15 @@ import data/option as option
 import data/string as string
 
 import checker/describe (Description, Origin, describe)
-import checker/names (field-name, type-name, is-value-name, is-plain, apart)
-import checker/parameters (Use, uses, settled, bare)
-import checker/results (Outcome, known, decided)
+import checker/names (apart, field-name, is-plain, is-value-name, type-name)
+import checker/parameters (Use, bare, settled, uses)
+import checker/results (Outcome, decided, known)
+import checker/schema (Column, Ordinary, Schema, Table)
 import checker/schema as schema
-import checker/schema (Schema, Table, Column, Ordinary)
-import checker/source (Class, Given, Asked, Wanted, Source, Place, Problem)
-import checker/tokens (Tree, Token, trees, tokens, any-word)
-import sqlite as sqlite
+import checker/source (Asked, Class, Given, Place, Problem, Source, Wanted)
+import checker/tokens (Token, Tree, any-word, tokens, trees)
 import sqlite (Conn, Error, Failed, Failure)
+import sqlite as sqlite
 import sqlite/error (line-at)
 
 export Field (..), Statement-binding (..), Table-binding (..), Bindings (..), bindings

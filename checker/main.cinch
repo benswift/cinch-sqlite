@@ -15,9 +15,9 @@ import checker/bindings (bindings)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
-import checker/source (Source, Place, Problem, read, shown, error-line)
+import checker/source (Place, Problem, Source, error-line, read, shown)
+import sqlite (Conn, Error, Migrations, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Migrations)
 
 usage: String
 usage = """usage:

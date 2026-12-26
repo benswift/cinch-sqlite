@@ -8,9 +8,9 @@ import data/nat as nat
 import data/result (map)
 import data/string as string
 
-import sqlite/error (Error, Mismatched, Mismatch)
+import sqlite/error (Error, Mismatch, Mismatched)
 import sqlite/ffi as ffi
-import sqlite/value (Value, Null, Integer, Real, Text, Blob, class-name)
+import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
 
 export Row (..), integer, real, text, blob, value, nullable
 export View, text-view, blob-view, view-length, view-byte, view-copy

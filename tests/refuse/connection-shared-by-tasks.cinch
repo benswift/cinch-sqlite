@@ -1,7 +1,7 @@
 -- Two tasks cannot have one connection.
 -- refuse: db must be used exactly once on every path, but is used 2 time(s)
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 count: Conn ReadWrite %1 -> [IO r] Result LoadError I64
 count db = do

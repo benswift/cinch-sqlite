@@ -9,13 +9,13 @@ import data/machine
 import data/string as string
 import foreign/managed (with-alive)
 
-import sqlite/cache (Compiled, acquire, release, address-of, is-new)
+import sqlite/cache (Compiled, acquire, address-of, is-new, release)
 import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
-import sqlite/error (Error, Unsuitable, Unfit, NoRow, SeveralRows, failure)
+import sqlite/error (Error, NoRow, SeveralRows, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
-import sqlite/row (Row, MkRow)
-import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8)
+import sqlite/row (MkRow, Row)
+import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
 export Statement (..), Values (..)
 export dynamic, dynamic-named, command, command-named

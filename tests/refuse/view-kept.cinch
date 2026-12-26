@@ -1,7 +1,7 @@
 -- So is a view of a text.
 -- refuse: would escape its `forall` (through View s
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 main: [IO] Int
 main = do

@@ -3,7 +3,7 @@ import data/machine
 
 import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
-import sqlite/error (Error, failure, coded)
+import sqlite/error (Error, coded, failure)
 import sqlite/ffi as ffi
 
 export backup

@@ -3,14 +3,14 @@ import algebra/semigroup
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/source (Asked, Given, Wanted, Place, read, shown, class-name)
+import checker/source (Asked, Given, Place, Wanted, class-name, read, shown)
 import support/check (run-cases)
 
 main: [IO] Int
 main = run-cases
-  [ Case "a file" (\_ ->
+  [Case "a file" (\_ ->
       let (source, problems) = read "people.sql" (string/join
-            [ "-- People and their pets."
+            ["-- People and their pets."
             , "-- table: person, pet"
             , ""
             , "-- name: person-by-id"
@@ -31,16 +31,16 @@ main = run-cases
             , "-- name: last"
             , "SELECT 1;;"
             ] "\n")
-      in [ assert-eq "no problems" [] (map shown problems)
+      in [assert-eq "no problems" [] (map shown problems)
          , assert-eq "the tables" ["person 2", "pet 2"] (map (\one -> one.table <> " " <> string/from-nat one.place.line) source.tables)
          , assert-eq "the statements"
-             [ "person-by-id 4 7 [id INTEGER] [] SELECT id, name -- not the rest\nFROM person\nWHERE id = :id"
+             ["person-by-id 4 7 [id INTEGER] [] SELECT id, name -- not the rest\nFROM person\nWHERE id = :id"
              , "rename/person 13 18 [name TEXT, nick TEXT?, age INTEGER, height REAL, photo BLOB?, old name UTF8, extra ANY] [ANY] UPDATE person SET name = ':;' || :name"
-             , "last 19 20 [] [] SELECT 1" ]
-             (map asked source.statements) ])
+             , "last 19 20 [] [] SELECT 1"]
+             (map asked source.statements)])
   , Case "mistakes in one" (\_ ->
       let (source, problems) = read "people.sql" (string/join
-            [ "SELECT 0;"
+            ["SELECT 0;"
             , "-- takes: id INTEGER"
             , "-- name: one"
             , "-- takes: id NUMBER"
@@ -49,29 +49,28 @@ main = run-cases
             , "SELECT 1; SELECT 2;"
             , "-- gives: INTEGER"
             ] "\n")
-      in [ assert-eq "each is reported"
-             [ "people.sql:1: a statement needs a name before it, as in \"-- name: person-by-id\""
+      in [assert-eq "each is reported"
+             ["people.sql:1: a statement needs a name before it, as in \"-- name: person-by-id\""
              , "people.sql:2: \"takes:\" has to come between the name of a statement and its SQL"
              , "people.sql:4: \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL"
              , "people.sql:5: UTF8 is only for parameters: a column of text is TEXT"
              , "people.sql:3: one has no SQL"
              , "people.sql:8: \"gives:\" has to come between the name of a statement and its SQL"
-             , "people.sql:6: two has more than one statement" ]
+             , "people.sql:6: two has more than one statement"]
              (map shown problems)
-         , assert-eq "what can be read is" ["two 6 7 [] [] SELECT 1"] (map asked source.statements) ])
+         , assert-eq "what can be read is" ["two 6 7 [] [] SELECT 1"] (map asked source.statements)])
   ]
-
 
 asked: Asked -> String
 asked one = string/concat-all
-  [ one.name, case one.row of
+  [one.name, case one.row of
       Some row -> "/" <> row
       None -> ""
-  , " ", string/from-nat one.place.line, " ", string/from-nat one.first, " [", string/join (map given one.takes) ", ", "] [", string/join (map given one.gives) ", ", "] ", one.sql ]
+  , " ", string/from-nat one.place.line, " ", string/from-nat one.first, " [", string/join (map given one.takes) ", ", "] [", string/join (map given one.gives) ", ", "] ", one.sql]
 
 given: Given -> String
 given one = string/concat-all
-  [ case one.name of
+  [case one.name of
       Some name -> name <> " "
       None -> ""
-  , class-name one.holds, if one.nullable then "?" else "" ]
+  , class-name one.holds, if one.nullable then "?" else ""]

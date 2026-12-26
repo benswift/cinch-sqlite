@@ -15,7 +15,7 @@ main = do
 
 statements: List (String, String)
 statements =
-  [ ("SELECT * FROM person", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
+  [("SELECT * FROM person", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
   , ("SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
     , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name -, name COLLATE NOCASE -, extra ANY")
   , ("SELECT DISTINCT count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
@@ -147,4 +147,4 @@ statements =
   , ("UPDATE person SET height = other.name FROM other WHERE person.id = other.id RETURNING person.id, height", "id INTEGER, height REAL")
   , ("UPDATE pet SET name = person.name FROM person LEFT JOIN other WHERE person.id = pet.owner RETURNING pet.name, weight", "name TEXT, weight REAL?")
   , ("DELETE FROM person RETURNING *", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
-  , ("WITH some AS (SELECT 1 AS id UNION SELECT 2) DELETE FROM pet WHERE id IN (SELECT id FROM some) RETURNING id, name, weight", "id INTEGER, name TEXT, weight REAL?") ]
+  , ("WITH some AS (SELECT 1 AS id UNION SELECT 2) DELETE FROM pet WHERE id IN (SELECT id FROM some) RETURNING id, name, weight", "id INTEGER, name TEXT, weight REAL?")]

@@ -6,12 +6,12 @@ import data/string as string
 import effect/test (Case, Check, assert-eq)
 import text/show (show)
 
+import checker/schema (Column, Index, Link, Part, Reference, Schema, Table)
 import checker/schema as schema
-import checker/schema (Schema, Table, Column, Index, Part, Reference, Link)
 import checker/source (class-name)
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error)
-import support/check (run-cases, in-memory)
+import support/check (in-memory, run-cases)
 
 main: [IO] Int
 main = do
@@ -25,11 +25,11 @@ tables: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 tables db = do
   _ <-? sqlite/exec-script db "CREATE TABLE a (i INT) STRICT; CREATE TABLE b (i INT PRIMARY KEY) WITHOUT ROWID; CREATE VIEW c AS SELECT i FROM a; CREATE VIRTUAL TABLE d USING fts5 (words); CREATE TRIGGER e AFTER INSERT ON a BEGIN DELETE FROM b; END"
   found <-? schema/read db
-  Ok [ assert-eq "each with its shape"
+  Ok [assert-eq "each with its shape"
          ["a Ordinary strict", "b Ordinary keyed", "c View keyed", "d Virtual"]
          (map outline found.tables)
      , assert-eq "aggregates" [True, True, True, False] (map (\one -> list/elem one found.aggregates) ["count", "group_concat", "max", "upper"])
-     , assert-eq "by any case" (Some "a Ordinary strict") (option/map outline (schema/table-named found "A")) ]
+     , assert-eq "by any case" (Some "a Ordinary strict") (option/map outline (schema/table-named found "A"))]
 
 outline: Table -> String
 outline one = string/concat-all
@@ -39,13 +39,13 @@ columns: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 columns db = do
   _ <-? sqlite/exec-script db "CREATE TABLE s (id INTEGER PRIMARY KEY, a INT NOT NULL DEFAULT 5, b TEXT DEFAULT (upper('x')), c REAL AS (a + 1), d BLOB, e ANY NOT NULL) STRICT; CREATE TABLE k (p TEXT, q INT, x INT, PRIMARY KEY (q, p)) STRICT; CREATE TABLE down (id INTEGER PRIMARY KEY DESC) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, n INTEGER NOT NULL, t); CREATE TABLE text_key (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE w USING fts5 (words)"
   found <-? schema/read db
-  Ok [ assert-eq "a STRICT table"
-         [ "id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null" ] (of-table found "s")
+  Ok [assert-eq "a STRICT table"
+         ["id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null"] (of-table found "s")
      , assert-eq "a key of two columns" ["p TEXT not-null key-2", "q INTEGER not-null key-1", "x INTEGER"] (of-table found "k")
      , assert-eq "a key that isn't the row's number" ["id INTEGER not-null key-1"] (of-table found "down")
      , assert-eq "a table that isn't STRICT" ["id INTEGER not-null key-1 numbers-rows", "n - not-null", "t -"] (of-table found "loose")
      , assert-eq "a key that can be NULL" ["id - key-1"] (of-table found "text_key")
-     , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w") ]
+     , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w")]
 
 of-table: Schema -> String -> List String
 of-table found name = case schema/table-named found name of
@@ -54,10 +54,10 @@ of-table found name = case schema/table-named found name of
 
 shown: Column -> String
 shown one = string/concat-all
-  [ one.name, " ", option/maybe "-" class-name one.holds, if one.nullable then "" else " not-null"
+  [one.name, " ", option/maybe "-" class-name one.holds, if one.nullable then "" else " not-null"
   , if one.key == 0 then "" else " key-" <> string/from-nat one.key, if one.numbers-rows then " numbers-rows" else ""
   , option/maybe "" (\text -> " default " <> text) one.default
-  , if one.generated then " generated" else "", if one.hidden then " hidden" else "" ]
+  , if one.generated then " generated" else "", if one.hidden then " hidden" else ""]
 
 linked: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 linked db = do
@@ -70,14 +70,14 @@ linked db = do
     references name = case schema/table-named found name of
       Some table -> map reference table.references
       None -> []
-  Ok [ assert-eq "its keys" ["sqlite_autoindex_o_1 u unique (b)", "sqlite_autoindex_o_2 pk unique (a, b)"] (indexes "o")
+  Ok [assert-eq "its keys" ["sqlite_autoindex_o_1 u unique (b)", "sqlite_autoindex_o_2 pk unique (a, b)"] (indexes "o")
      , assert-eq "other indexes" ["some c partial (x desc, y NOCASE)", "sum c unique (?)"] (indexes "p")
-     , assert-eq "references" ["o NO ACTION (x -> a, y -> b)", "o CASCADE (z -> ?)"] (references "p") ]
+     , assert-eq "references" ["o NO ACTION (x -> a, y -> b)", "o CASCADE (z -> ?)"] (references "p")]
 
 index: Index -> String
 index one = string/concat-all
-  [ one.name, " ", one.origin, if one.unique then " unique" else "", if one.partial then " partial" else "", " ("
-  , string/join (map part one.parts) ", ", ")" ]
+  [one.name, " ", one.origin, if one.unique then " unique" else "", if one.partial then " partial" else "", " ("
+  , string/join (map part one.parts) ", ", ")"]
 
 part: Part -> String
 part one = string/concat-all

@@ -6,9 +6,9 @@ import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 import sqlite/reflect
 
+import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Set, Text, Unset, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Value, Null, Integer, Real, Text, Blob, Set, Unset)
-import support/check (run-cases, in-memory, because, assert-list)
+import support/check (assert-list, because, in-memory, run-cases)
 import text/show (show)
 
 snapshot checked = "checked.json"
@@ -40,23 +40,23 @@ kinds db = do
   all <-? sqlite/query db things ()
   other <-? sqlite/query-one db retyped 3
   wrong <- sqlite/query-one db retyped 1
-  Ok [ assert-list "the new keys" [1, 2] [one, two]
+  Ok [assert-list "the new keys" [1, 2] [one, two]
      , assert-list "each value comes back"
-         [ "1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
+         ["1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
          , "2 1 1.5e0 one 2 any - - - - NULL"
-         , "3 0 0e0 bytes 0 0 - - - - NULL" ] (map shown all)
+         , "3 0 0e0 bytes 0 0 - - - - NULL"] (map shown all)
      , assert-eq "a text from bytes" (Some "bytes") words
      , assert-list "a text that can be missing" [Some "two", None] [some, none]
      , assert-eq "a value of any class" 2 count
      , assert-eq "types that the file gives" "0 0e0 bytes 3 -" (string/join
          [string/from-i64 other.anything, fraction other.whole, show other.words, string/from-i64 other.row-number, option/maybe "-" string/from-i64 other.maybe-whole] " ")
-     , because "a value of another type than the file gives" "column anything should hold INTEGER, and holds TEXT" wrong ]
+     , because "a value of another type than the file gives" "column anything should hold INTEGER, and holds TEXT" wrong]
 
 shown: ThingRow -> String
 shown one = string/join
-  [ string/from-i64 one.id, string/from-i64 one.whole, fraction one.fraction, one.words, string/from-nat (bytes/len one.raw), show one.anything
+  [string/from-i64 one.id, string/from-i64 one.whole, fraction one.fraction, one.words, string/from-nat (bytes/len one.raw), show one.anything
   , option/maybe "-" string/from-i64 one.maybe-whole, option/maybe "-" fraction one.maybe-fraction, option/from "-" one.maybe-words
-  , option/maybe "-" (\raw -> string/from-nat (bytes/len raw)) one.maybe-raw, show one.maybe-anything ] " "
+  , option/maybe "-" (\raw -> string/from-nat (bytes/len raw)) one.maybe-raw, show one.maybe-anything] " "
 
 fraction: F64 -> String
 fraction number = show (Real number)
@@ -84,7 +84,7 @@ statements db = do
   ageless <-? sqlite/query-one db average-age 2000
   _ <-? sqlite/exec-each db add-page [AddPageParams { title = "SQL", body = "tables of rows" }, AddPageParams { title = "Cinch", body = "types" }]
   pages <-? sqlite/query db pages-about "rows"
-  Ok [ assert-list "one parameter in two places" ["Ada", "Bob"] (map (\one -> one.name) same)
+  Ok [assert-list "one parameter in two places" ["Ada", "Bob"] (map (\one -> one.name) same)
      , assert-list "two statements with one record" ["Ada", "Bob", "Cy"] (map name-of (list/append same young))
      , assert-list "a parameter that's NULL" [1] nickless
      , assert-list "and one that isn't" [3] nicked
@@ -97,7 +97,7 @@ statements db = do
      , assert-eq "a value of any class" (Integer 5) loose.what
      , assert-eq "an average" (Some "7.833333333333333e1") (option/map fraction age)
      , assert "an average of nothing" (option/is-none ageless)
-     , assert-eq "full-text search" ["1 SQL tables of [rows]"] (map (\one -> string/join [string/from-i64 one.rowid, one.title, one.found] " ") pages) ]
+     , assert-eq "full-text search" ["1 SQL tables of [rows]"] (map (\one -> string/join [string/from-i64 one.rowid, one.title, one.found] " ") pages)]
 
 name-of: CalledRow -> String
 name-of one = one.name
@@ -118,19 +118,19 @@ tables db = do
   gone-again <-? sqlite/delete db person-table 9
   empty <-? sqlite/insert db note-table (NoteNew { body = Unset, at = Unset })
   full <-? sqlite/insert db note-table (NoteNew { body = Set "text", at = Set None })
-  Ok [ assert-eq "a new row, with what SQLite chose" "1 Ada - 1815 home - 1 A" (person ada)
+  Ok [assert-eq "a new row, with what SQLite chose" "1 Ada - 1815 home - 1 A" (person ada)
      , assert-eq "a new row, with its own values" "9 Bob B 1970 - two - B" (person bob)
      , because "a key that's taken" "UNIQUE constraint failed: person.id" twice
      , assert-list "whether there was such a row" [True, False, True, False, True, False] [changed, nobody, same, nobody-same, gone, gone-again]
      , assert-eq "a changed row" (Some "9 Robert - 1970 - two 7 R") (option/map person robert)
      , assert-eq "no such row" True (option/is-none nothing)
      , assert-eq "all of it left to SQLite" ("empty", Some 5) (empty.body, empty.at)
-     , assert-eq "none of it" ("text", None) (full.body, full.at) ]
+     , assert-eq "none of it" ("text", None) (full.body, full.at)]
 
 person: PersonRow -> String
 person one = string/join
-  [ string/from-i64 one.id, one.name, option/from "-" one.nick, string/from-i64 one.born, option/from "-" one.where-col, option/from "-" one.line2
-  , option/maybe "-" string/from-i64 one.an-odd-name, one.initial ] " "
+  [string/from-i64 one.id, one.name, option/from "-" one.nick, string/from-i64 one.born, option/from "-" one.where-col, option/from "-" one.line2
+  , option/maybe "-" string/from-i64 one.an-odd-name, one.initial] " "
 
 keys: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 keys db = do
@@ -143,10 +143,10 @@ keys db = do
   _ <-? sqlite/update db friendship-table both (FriendshipChange { ..friendship-unchanged, since = Set (Some 1999) })
   later <-? sqlite/find db friendship-table both
   german <-? sqlite/find db language-table "DE"
-  Ok [ assert-eq "a key of two columns" (Some None) (option/map (\one -> one.since) found)
+  Ok [assert-eq "a key of two columns" (Some None) (option/map (\one -> one.since) found)
      , assert "the other way round" (option/is-none other)
      , assert-eq "after a change" (Some (Some 1999)) (option/map (\one -> one.since) later)
-     , assert-eq "a key without case" (Some "German") (option/map (\one -> one.name) german) ]
+     , assert-eq "a key without case" (Some "German") (option/map (\one -> one.name) german)]
 
 changed: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 changed db = do
@@ -154,6 +154,6 @@ changed db = do
   fewer <- sqlite/query db things ()
   other <- sqlite/query db called "Ada"
   missing <- sqlite/query db called "Bob"
-  Ok [ because "a column that has gone" "it has no column \"fraction\"" fewer
+  Ok [because "a column that has gone" "it has no column \"fraction\"" fewer
      , because "a column of another type" "column id should hold INTEGER, and holds TEXT" other
-     , because "a NULL that shouldn't be there" "column id should hold INTEGER, and holds NULL" missing ]
+     , because "a NULL that shouldn't be there" "column id should hold INTEGER, and holds NULL" missing]

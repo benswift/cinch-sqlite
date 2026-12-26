@@ -1,7 +1,7 @@
 -- A row is only lent to the function that reads it.
 -- refuse: would escape its `forall` (through Ref s
+import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)
 import sqlite as sqlite
-import sqlite (Conn, ReadOnly, ReadWrite, Error, Row, Statement, Value, Integer)
 
 main: [IO] Int
 main = do

@@ -2,10 +2,10 @@
 import data/machine
 import data/option as option
 
+import sqlite (Conn, Error)
+import sqlite as sqlite
 import sqlite/cache (prepare)
 import sqlite/ffi as ffi
-import sqlite as sqlite
-import sqlite (Conn, Error)
 
 export Description (..), Origin (..), describe
 

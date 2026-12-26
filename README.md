@@ -70,8 +70,8 @@ types for what it takes and gives. `-- table: author` asks for the types of that
 table's rows too:
 
 ```cinch
+import sqlite (Conn, Error, ReadWrite, Text, Unset)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Text, Unset)
 import sqlite/reflect
 
 snapshot books = "books.json"
@@ -87,8 +87,8 @@ fill db = sqlite/transaction db (\_ -> do
   _ <-? sqlite/insert db author-table
     (AuthorNew { id = Unset, name = "Ursula K. Le Guin", born = Some 1929 })
   _ <-? sqlite/exec-each db add-book
-    [ AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
-    , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 } ]
+    [AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
+    , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 }]
   later <-? sqlite/query db books-by (BooksByParams { author = "Greg Egan", since = 1995 })
   _ <-? sqlite/exec-each db mark-read (map (\book -> book.id) later)
   sqlite/query db shelf ())

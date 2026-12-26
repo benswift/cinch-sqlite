@@ -9,7 +9,7 @@ import data/option as option
 import data/string as string
 
 import sqlite/cache (check-transaction, compile-raw)
-import sqlite/error (Error, Failed, Failure, Unsuitable, Unfit, failure)
+import sqlite/error (Error, Failed, Failure, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
 
 export run-script

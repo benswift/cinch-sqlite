@@ -10,7 +10,7 @@ import data/string as string
 import foreign/managed (with-alive)
 
 import sqlite/cache as cache
-import sqlite/error (Error, Failed, Failure, failure, coded)
+import sqlite/error (Error, Failed, Failure, coded, failure)
 import sqlite/ffi as ffi
 import sqlite/script (run-script)
 

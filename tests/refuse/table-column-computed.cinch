@@ -1,8 +1,8 @@
 -- SQLite computes a generated column, so a new row can't set it.
 -- refuse: unknown record field initial
-import sqlite/reflect
+import sqlite (Conn, Error, ReadWrite, Unset)
 import sqlite as sqlite
-import sqlite (Conn, ReadWrite, Error, Unset)
+import sqlite/reflect
 
 snapshot checked = "checked.json"
 

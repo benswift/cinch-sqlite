@@ -4,13 +4,15 @@ import data/string as string
 import effect/test (Case, Check, assert-eq)
 import text/scan as scan
 
-import checker/tokens (Token, Tree, Word, Quoted, Literal, Parameter, Sign, Leaf, Group, tokens, trees)
+import checker/tokens (
+  Group, Leaf, Literal, Parameter, Quoted, Sign, Token, Tree, Word, tokens, trees
+)
 import support/check (run-cases)
 
 main: [IO] Int
 main = run-cases
-  [ Case "words" (\_ ->
-      [ assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, l:1.5e-3 s:+ l:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
+  [Case "words" (\_ ->
+      [assert-eq "names, numbers and signs" "w:SELECT w:a s:. w:b_1 s:, l:1.5e-3 s:+ l:0x1f s:>= p:?2" (shown "SELECT a.b_1, 1.5e-3+0x1f >= ?2")
       , assert-eq "exponents, and what isn't one" "l:1e+5 s:- l:2E-7 s:- l:0xe s:- l:1 s:+ l:0X1E s:+ l:2" (shown "1e+5-2E-7-0xe-1+0X1E+2")
       , assert-eq "a text with a quote and a comment in it" "w:SELECT l:it's -- not one w:FROM w:t" (shown "SELECT 'it''s -- not one' FROM t")
       , assert-eq "comments" "w:SELECT l:1 s:- l:2 s:/ l:3" (shown "SELECT /* 'one */ 1 -- 'two\n - 2 / 3 --")
@@ -19,11 +21,11 @@ main = run-cases
       , assert-eq "a blob, and a name that ends like one" "l:00ff s:, w:max l:a" (shown "x'00ff', max'a'")
       , assert-eq "parameters" "p::first s:= p:@second s:|| p:$third" (shown ":first=@second||$third")
       , assert-eq "letters beyond ASCII" "w:prénom s:<> w:名前" (shown "prénom<>名前")
-      , assert-eq "nothing" "" (shown "  -- nothing") ])
+      , assert-eq "nothing" "" (shown "  -- nothing")])
   , Case "where words are" (\_ ->
-      [ assert-eq "their offsets" [(1, 7), (8, 13), (14, 15), (16, 18)] (map (\one -> (one.start, one.end)) (tokens " SELECT 'né ' ; :é")) ])
+      [assert-eq "their offsets" [(1, 7), (8, 13), (14, 15), (16, 18)] (map (\one -> (one.start, one.end)) (tokens " SELECT 'né ' ; :é"))])
   , Case "brackets" (\_ ->
-      [ assert-eq "one inside another" "count (a , (b)) ()" (nested (trees (tokens "count(a, (b)) ()"))) ])
+      [assert-eq "one inside another" "count (a , (b)) ()" (nested (trees (tokens "count(a, (b)) ()")))])
   ]
 
 shown: String -> String

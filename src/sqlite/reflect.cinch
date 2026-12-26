@@ -32,15 +32,18 @@ import meta/compiler (decl, diag)
 import relation/eq ((/=), (==))
 import relation/ord ((>), (>=))
 
-import sqlite/catalog (SqliteSnapshotFact, SqliteMigrationFact, SqliteShapeFact, SqliteTableFact, SqliteColumnFact, SqliteStatementFact, SqliteParameterFact, SqliteResultFact)
+import sqlite/catalog (
+  SqliteColumnFact, SqliteMigrationFact, SqliteParameterFact, SqliteResultFact, SqliteShapeFact,
+  SqliteSnapshotFact, SqliteStatementFact, SqliteTableFact
+)
 import sqlite/conn (ReadWrite)
 import sqlite/error (Error)
 import sqlite/migration (Migration, Migrations)
-import sqlite/row as row
 import sqlite/row (Row)
-import sqlite/statement (Statement, Values, Positional)
-import sqlite/table (Table, Setting, Unset, Set, NoKey, put, put-set)
-import sqlite/value (Value, Null, Integer, Real, Text, Blob, Utf8, or-null)
+import sqlite/row as row
+import sqlite/statement (Positional, Statement, Values)
+import sqlite/table (NoKey, Set, Setting, Table, Unset, put, put-set)
+import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value, or-null)
 
 -- Types
 
@@ -132,8 +135,8 @@ meta reading-from: List ExprAst -> Nat -> ExprAst -> ExprAst
 meta reading-from reads at built = case reads of
   Nil -> quote-value { Ok $(built) }
   Cons read rest -> case-of read
-    [ ast/alt (quote-value { Ok $(ast/var ("v" <> from-nat at)) }) (reading-from rest (at + 1) built)
-    , ast/alt (quote-value { Err $(ast/var "failed") }) (quote-value { Err $(ast/var "failed") }) ]
+    [ast/alt (quote-value { Ok $(ast/var ("v" <> from-nat at)) }) (reading-from rest (at + 1) built)
+    , ast/alt (quote-value { Err $(ast/var "failed") }) (quote-value { Err $(ast/var "failed") })]
 
 -- Statements
 
