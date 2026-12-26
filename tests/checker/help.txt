@@ -11,7 +11,8 @@ an older snapshot can't have changed. With --check it writes nothing, and fails 
 snapshot isn't what it would write.
 
 The second copies a database, runs the migrations of the snapshot that it lacks on the
-copy, and says which ones they are.
+copy, and says which ones they are. It also says where the SQL of the copy's tables, indexes,
+views and triggers then differs from what the migrations make, which migrate doesn't notice.
 
 The third prints the schema of a database, without its rows.
 exit 0

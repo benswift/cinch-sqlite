@@ -17,7 +17,7 @@ import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error, Migration, Migrations, Text)
 import sqlite/migration as migration
 
-export Known (..), history, rehearse
+export Known (..), Rehearsal (..), history, rehearse
 
 -- | What earlier snapshots have of the migrations.
 data Known =
@@ -290,32 +290,52 @@ differs words all files steps = case steps of
     [] -> [at-end all (words.missing step.name)]
     file : rest -> if checksum file == step.checksum then differs words all rest others else [at file 1 words.changed]
 
--- | Run the migrations of a snapshot on a copy of a database, and name all that the copy has
--- run by then and those that the database lacked.
-rehearse: forall access. Ref (Conn access) -> (snapshot: String) -> [IO] Result String (List String, List String)
+-- | What the migrations of a snapshot would do with a database.
+data Rehearsal =
+  { all: List String
+  -- ^ those that it would have run by the end
+  , lacking: List String
+  -- ^ those that it hasn't run yet
+  , unlike: List String
+  -- ^ where its SQL would differ from that of a new database. `migrate` accepts that
+  }
+
+-- | Run the migrations of a snapshot on a copy of a database.
+rehearse: forall access. Ref (Conn access) -> (snapshot: String) -> [IO] Result String Rehearsal
 rehearse db snapshot = do
   -- SQLite keeps this one in a temporary file, for the sake of large databases
   opened <- sqlite/open ""
   case opened of
     Err failed -> Err (sqlite/message failed)
     Ok copy -> do
-      outcome <- rehearse-on db (borrow copy) snapshot
+      steps <- steps-in (borrow copy) snapshot
+      shape <- sqlite/query-opt (borrow copy) (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
+      outcome <- (case (steps, shape) of
+        (Some all, Ok shape) | not (list/is-empty all) -> do
+          run <- rehearse-on db (borrow copy) (Migrations { steps = all, shape })
+          case run of
+            Ok found -> Ok found
+            Err failed -> Err (sqlite/message failed)
+        _ -> Err "the snapshot has no migrations")
       sqlite/close copy
       outcome
 
-rehearse-on: forall access. Ref (Conn access) -> Ref (Conn ReadWrite) -> String -> [IO] Result String (List String, List String)
-rehearse-on db copy snapshot = do
-  steps <- steps-in copy snapshot
-  shape <- sqlite/query-opt copy (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
-  copied <- sqlite/backup db copy
-  case (steps, (shape, copied)) of
-    (Some all, (Ok shape, Ok _)) | not (list/is-empty all) -> do
-      run <- sqlite/migrate copy (Migrations { steps = all, shape })
-      case run of
-        Ok names -> Ok (map (\one -> one.name) all, names)
-        Err failed -> Err (sqlite/message failed)
-    (_, (_, Err failed)) -> Err (sqlite/message failed)
-    _ -> Err "the snapshot has no migrations"
+rehearse-on: forall access. Ref (Conn access) -> Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error Rehearsal
+rehearse-on db copy known = do
+  _ <-? sqlite/backup db copy
+  lacking <-? sqlite/migrate copy known
+  reached <-? made-by copy
+  new <-? sqlite/open-in-memory
+  migrated <- sqlite/migrate (borrow new) known
+  made <- made-by (borrow new)
+  sqlite/close new
+  _ <-? migrated
+  goal <-? made
+  let unlike = list/filter-map (\one -> do
+        other <-? list/find (is-one one) reached
+        (theirs, ours) <-? apart other one
+        Some (string/concat-all [one.name, " has \"", theirs, "\" where the migrations make \"", ours, "\""])) goal
+  Ok (Rehearsal { all = map (\one -> one.name) known.steps, lacking, unlike })
 
 -- What they make
 
@@ -325,9 +345,9 @@ differing schemas files goal reached = list/append
     let place = place-of one schemas
     in case list/find (is-one one) reached of
       None -> Some (Problem { place, why = string/concat-all ["the migrations don't make the ", one.kind, " ", one.name] })
-      Some other -> case unlike [] (tokens one.sql) [] (tokens other.sql) of
+      Some other -> case apart one other of
         None -> None
-        Some (here, there) -> Some (Problem { place, why = string/concat-all ["the migrations make another ", one.name, ", with \"", part other.sql there, "\" where this has \"", part one.sql here, "\""] })) goal)
+        Some (here, there) -> Some (Problem { place, why = string/concat-all ["the migrations make another ", one.name, ", with \"", there, "\" where this has \"", here, "\""] })) goal)
   (list/filter-map (\one ->
     if list/any (is-one one) goal then None
       else Some (Problem { place = place-of one (list/reverse (map (\file -> (file.path, file.sql)) files)), why = string/concat-all ["the migrations make the ", one.kind, " ", one.name, ", and the schema hasn't got it"] })) reached)
@@ -348,6 +368,12 @@ makes: String -> List Token -> Bool
 makes name words = case words of
   create : rest -> is-word "CREATE" create && list/any (\one -> named one == Some (scan/string-downcase-ascii name)) (list/take 7 rest)
   [] -> False
+
+-- | A few words of each from the first place where their SQL differs.
+apart: Made -> Made -> Option (String, String)
+apart one other = case unlike [] (tokens one.sql) [] (tokens other.sql) of
+  None -> None
+  Some (here, there) -> Some (part one.sql here, part other.sql there)
 
 -- | The first place where two statements differ, as some words of each around it.
 unlike: List Token -> List Token -> List Token -> List Token -> Option (List Token, List Token)

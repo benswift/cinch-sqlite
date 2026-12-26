@@ -33,7 +33,8 @@ an older snapshot can't have changed. With --check it writes nothing, and fails 
 snapshot isn't what it would write.
 
 The second copies a database, runs the migrations of the snapshot that it lacks on the
-copy, and says which ones they are.
+copy, and says which ones they are. It also says where the SQL of the copy's tables, indexes,
+views and triggers then differs from what the migrations make, which migrate doesn't notice.
 
 The third prints the schema of a database, without its rows.
 """
@@ -228,8 +229,9 @@ try-on snapshot path = do
       outcome <- rehearse db (string/concat-all (map (\(_, text) -> text) texts))
       sqlite/close db
       case (unread, outcome) of
-        ([], Ok (all, lacking)) -> do
-          write 1 (string/concat-all (map (\name -> string/concat name (if list/elem name lacking then " would run\n" else " has run\n")) all))
+        ([], Ok found) -> do
+          write 1 (string/concat-all (map (\name -> string/concat name (if list/elem name found.lacking then " would run\n" else " has run\n")) found.all))
+          write 1 (string/concat-all (map (_ <> "\n") found.unlike))
           0
         ([], Err why) -> complain [string/concat-all [path, ": ", why]]
         _ -> complain unread

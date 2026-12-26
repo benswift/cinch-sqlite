@@ -113,6 +113,12 @@ is "what an old database lacks" "0001-first has run
 exit 0" "$(try_on people.json old.sqlite)"
 is "the same again, because only the copy has them" "0001-first has run
 0002-ages would run" "$(try_on people.json old.sqlite | sed -n 1,2p)"
+"$python3" -c 'import sqlite3; sqlite3.connect("checked.sqlite").execute("CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (length(name) > 1)) STRICT")'
+is "a constraint that the migrations don't make" "0001-first has run
+0002-ages would run
+0003-others would run
+person has \"NOT NULL CHECK (length(name\" where the migrations make \"NOT NULL, age INTEGER CHECK (\"
+exit 0" "$(try_on people.json checked.sqlite)"
 is "a snapshot without migrations" "old.sqlite: the snapshot has no migrations
 exit 1" "$(try_on ../people.json old.sqlite)"
 "$python3" -c 'import sqlite3; sqlite3.connect("strange.sqlite").execute("CREATE TABLE other (i)")'

@@ -187,7 +187,10 @@ cinch-sqlite notes.json --try copy.db
 ```
 
 It prints each migration with `has run` or `would run`, or the error with which
-`migrate` would stop.
+`migrate` would stop. If the SQL of a table, an index, a view or a trigger would
+then differ from what the files make, it prints the first difference. `migrate`
+doesn't notice another CHECK constraint, for example, or another trigger of the
+same name.
 
 ## In CI
 
@@ -211,6 +214,8 @@ so that it makes the tables of those databases. `cinch-sqlite --dump DATABASE`
 prints their SQL.
 
 `migrate` then recognises such a database by its tables and begins the record.
-If there are databases from several versions, the tables of each version have to
-be what one of the files leaves. In the record, `applied` is NULL for the
-migrations that such a database already had, because nobody knows when they ran.
+Try the files on one of each kind [with `--try`](#going-back), because the
+tables can look the same to `migrate` and still have other constraints. If there
+are databases from several versions, the tables of each version have to be what
+one of the files leaves. In the record, `applied` is NULL for the migrations
+that such a database already had, because nobody knows when they ran.

@@ -93,7 +93,8 @@ something, in a database that has others.
   use it fail when they run. Rows of another type fail when they're read.
 - Which CHECK constraints the database has, how it sorts the text of a column,
   how it computes a generated column or a default, and what its views and
-  triggers do. `migrate` doesn't compare them.
+  triggers do. `migrate` doesn't compare them. `cinch-sqlite --try` compares the
+  words of their SQL.
 - What `-- takes:` says of a parameter. SQLite reports a value of the wrong type
   only when it's stored in a STRICT table.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when

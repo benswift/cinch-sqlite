@@ -53,7 +53,8 @@ computed, or what a view or a trigger does. They give a type and a default as
 they were written, so the comparison leaves out a default that's an expression,
 and the length in `VARCHAR(80)`. Otherwise, a database could seem to have other
 tables because a file was laid out again after it had run. The tool compares all
-of these, because it has the SQL.
+of these by their words, because it has the SQL: the migrations with
+`schema.sql`, and with `--try` those of a database.
 
 Other tables, indexes and triggers are no error. Litestream keeps tables of its
 own in a database, for example, and an index that somebody adds by hand changes
