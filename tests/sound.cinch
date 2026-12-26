@@ -19,6 +19,7 @@ statements =
   , ("SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
     , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name -, name COLLATE NOCASE -, extra ANY")
   , ("SELECT DISTINCT count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
+  , ("SELECT count(*) / 0 AS n, EXISTS (SELECT 1) + NULL AS e FROM person", "n -, e -")
   , ("SELECT ALL count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")
   , ("select Name, COUNT(*) as n from Person group by name", "name TEXT, n INTEGER")
   , ("SELECT * FROM keyed", "code TEXT, n INTEGER")
@@ -48,6 +49,8 @@ statements =
   , ("select person.name, pet.name from person left join pet on pet.owner = person.id", "name TEXT?, name TEXT?")
   , ("SELECT person.name IS DISTINCT FROM 'x', pet.name FROM person LEFT JOIN pet ON pet.owner = person.id", "person.name IS DISTINCT FROM 'x' -, name TEXT?")
   , ("SELECT window.name, pet.name FROM person AS window LEFT JOIN pet ON pet.owner = window.id", "name TEXT?, name TEXT?")
+  , ("SELECT person.name FROM (SELECT 1 AS one) AS first LEFT JOIN person ON person.id = first.one", "name TEXT?")
+  , ("SELECT person.name FROM json_each('[1, 9]') AS wanted LEFT JOIN person ON person.id = wanted.value", "name TEXT?")
   , ("SELECT * FROM merged", "id -")
   -- Several places
   , ("SELECT id FROM person UNION SELECT id FROM other", "id -")

@@ -38,6 +38,8 @@ kinds db = do
   none <-? sqlite/query-one db maybe-words-of two
   count <-? sqlite/query-one db having-anything (Text "any")
   all <-? sqlite/query db things ()
+  other <-? sqlite/query-one db retyped 3
+  wrong <- sqlite/query-one db retyped 1
   Ok [ assert-eq "the new keys" [1, 2] [one, two]
      , assert-eq "each value comes back"
          [ "1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
@@ -45,7 +47,10 @@ kinds db = do
          , "3 0 0e0 bytes 0 0 - - - - NULL" ] (map shown all)
      , assert-eq "a text from bytes" (Some "bytes") words
      , assert-eq "a text that can be missing" [Some "two", None] [some, none]
-     , assert-eq "a value of any class" 2 count ]
+     , assert-eq "a value of any class" 2 count
+     , assert-eq "types that the file gives" "0 0e0 bytes 3 -" (string/join
+         [string/from-i64 other.anything, fraction other.whole, show other.words, string/from-i64 other.row-number, option/maybe "-" string/from-i64 other.maybe-whole] " ")
+     , because "a value of another type than the file gives" "column anything should hold INTEGER, and holds TEXT" wrong ]
 
 shown: ThingRow -> String
 shown one = string/join

@@ -175,7 +175,7 @@ begins-clause: Option Token -> List Tree -> Bool
 begins-clause before level = case level of
   Leaf one : Leaf name : Leaf word : _ | is-word "WINDOW" one -> option/is-some (named name) && is-word "AS" word
   Leaf one : _ | is-word "FROM" one -> not (option/maybe False (is-word "DISTINCT") before)
-  Leaf one : _ -> any-word ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT"] one
+  Leaf one : _ -> any-word ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT"] one
   _ -> False
 
 -- | An expression for each of so many columns. A `*` stands for several, and what can't be

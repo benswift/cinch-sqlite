@@ -24,6 +24,11 @@ SELECT maybe_words FROM thing WHERE id = :id;
 -- name: having-anything
 SELECT count(*) FROM thing WHERE anything = :anything;
 
+-- Columns with other types than the table's, and names that aren't words
+-- name: retyped
+-- gives: anything INTEGER, whole REAL, words ANY
+SELECT anything, whole, words, id AS "row number", maybe_whole AS "maybe-whole" FROM thing WHERE id = ?;
+
 -- One parameter, wherever it's used
 -- name: called
 -- row: called
