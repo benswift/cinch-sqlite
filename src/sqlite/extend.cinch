@@ -18,7 +18,8 @@ import sqlite/conn as conn
 import sqlite/error (Error, coded, failure)
 import sqlite/ffi as ffi
 import sqlite/function (
-  Callbacks, Change, EachGroup, EachRow, Function, Group, answer, call, flags, refused
+  Callbacks, Change, EachGroup, EachPair, EachRow, Function, Group, answer, call, flags, ordered,
+  refused
 )
 import sqlite/keep (keep, kept, let-go, put, taken)
 import sqlite/row (MkArguments)
@@ -58,12 +59,20 @@ add connection one = if ffi/has-zero one.name then do
         values <- value-address 0
         inverses <- inverse-address 0
         ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) word steps finals values inverses drops)
+      EachPair compare -> do
+        word <- keep compare
+        orders <- compare-address 0
+        added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 word orders drops)
+        -- Here SQLite doesn't let go of the word if it fails
+        _ <- if added == 0 then () else let-go word
+        added
     if code == 0 then Ok () else do
       failed <- failure connection ""
       Err failed
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_collation_v2" create-collation: I64 -> I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
 foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
 
@@ -151,6 +160,13 @@ run-final context = do
 no-callbacks: Callbacks
 no-callbacks = Callbacks { on-step = \_ -> (), on-inverse = \_ -> (), on-value = \_ -> (), on-final = \_ -> () }
 
+run-compare: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
+run-compare word one-size one other-size other = do
+  compare <- kept (\_ _ -> EQ) word
+  first <- ffi/copy-from one (i32-to-i64 one-size)
+  second <- ffi/copy-from other (i32-to-i64 other-size)
+  ordered compare first second
+
 drop-function: I64 -> [IO] Unit
 drop-function word = let-go word
 
@@ -159,6 +175,7 @@ foreign export ccall "cinch_export_sqlite_step" run-step: I64 -> I32 -> I64 -> [
 foreign export ccall "cinch_export_sqlite_inverse" run-inverse: I64 -> I32 -> I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_value" run-value: I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_final" run-final: I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_compare" run-compare: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
 foreign export ccall "cinch_export_sqlite_drop" drop-function: I64 -> [IO] Unit
 
 -- Their addresses, from the table that the linker makes. `\40` is an @, which the compiler
@@ -231,6 +248,20 @@ prim final-address: I64 -> [IO] I64
   } when os linux when arch aarch64
   unsafe llvm {
     %a = call i64 asm "adrp $0, _cinch_export_sqlite_final\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_final\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim compare-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_compare\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_compare\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_compare]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_compare\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_compare\40GOTPAGEOFF]", "=r"()
     ret i64 %a
   } when os darwin when arch aarch64
 

@@ -1,0 +1,151 @@
+-- Orders of texts that are written in Cinch, on a connection. Three of them are SQLite's own,
+-- so that everything SQL does with an order can be compared with those.
+
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+import text/scan as scan
+
+import sqlite (Broken, Conn, End, Error, Function, Next, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import support/check (assert-list, because, failing, in-memory, run-cases)
+
+main: [IO] Int
+main = do
+  same <- in-memory "SQLite's own orders again" same
+  strange <- in-memory "texts that aren't UTF-8" strange
+  broken <- in-memory "an order that isn't one" broken
+  stored <- in-memory "orders in a schema" schema
+  wide <- in-memory "a database in UTF-16" wide
+  replaced <- in-memory "one order in place of another" replaced
+  run-cases [same, strange, broken, stored, wide, replaced]
+
+by-bytes: String -> String -> Ordering
+by-bytes one other = if one < other then LT else if other < one then GT else EQ
+
+own-binary: Function
+own-binary = sqlite/collation "own_binary" by-bytes
+
+own-nocase: Function
+own-nocase = sqlite/collation "own_nocase" (\one other -> by-bytes (scan/string-downcase-ascii one) (scan/string-downcase-ascii other))
+
+own-rtrim: Function
+own-rtrim = sqlite/collation "own_rtrim" (\one other -> by-bytes (without-spaces one) (without-spaces other))
+
+without-spaces: String -> String
+without-spaces text = string/pack (list/foldr (\c rest -> if c == ' ' && list/is-empty rest then rest else c : rest) [] (string/unpack text))
+
+backwards: Function
+backwards = sqlite/collation "backwards" (\one other -> by-bytes other one)
+
+count: Ref (Conn ReadWrite) -> String -> [IO] Result Error I64
+count db sql = sqlite/query-one db (sqlite/dynamic sql (\row -> sqlite/integer row 0)) []
+
+one-text: Ref (Conn ReadWrite) -> String -> [IO] Result Error String
+one-text db sql = sqlite/query-one db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+
+same: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+same db = do
+  _ <-? add-functions db [own-binary, own-nocase, own-rtrim]
+  -- Texts of up to four of these, and each of them more than once
+  _ <-? sqlite/exec-script db """
+    CREATE TABLE sign (s TEXT NOT NULL) STRICT;
+    INSERT INTO sign VALUES (''), ('a'), ('A'), ('b'), ('Z'), ('é'), ('É'), ('🦆'), (' '), ('_');
+    CREATE TABLE word (id INTEGER PRIMARY KEY, w TEXT NOT NULL) STRICT;
+    INSERT INTO word (w) SELECT a.s || b.s || c.s FROM sign a, sign b, sign c;
+    """
+  binary <-? alike db "BINARY" "own_binary"
+  nocase <-? alike db "NOCASE" "own_nocase"
+  rtrim <-? alike db "RTRIM" "own_rtrim"
+  Ok (list/concat [binary, nocase, rtrim])
+
+-- | What two orders do with the same texts.
+alike: Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Check)
+alike db one other = do
+  -- The name of an order goes where the @ is
+  let of-both sql = string/concat-all ["SELECT (", string/join (scan/string-split-on "@" sql) one, ") IS (", string/join (scan/string-split-on "@" sql) other, ")"]
+  _ <-? sqlite/exec-script db (string/concat-all ["DROP INDEX IF EXISTS word_w; CREATE INDEX word_w ON word (w COLLATE ", other, ")"])
+  pairs <-? count db (string/concat-all
+    ["SELECT count(*) FROM word a, word b WHERE a.id % 7 = 0 AND ((a.w < b.w COLLATE ", one, ") <> (a.w < b.w COLLATE ", other, ") OR (a.w = b.w COLLATE ", one, ") <> (a.w = b.w COLLATE ", other, "))"])
+  sorted <-? count db (of-both "SELECT group_concat(id) FROM (SELECT id FROM word ORDER BY +w COLLATE @, id)")
+  least <-? count db (of-both "SELECT min(w COLLATE @) || max(w COLLATE @) FROM word WHERE w > 'a'")
+  groups <-? count db (of-both "SELECT group_concat(n) FROM (SELECT count(*) AS n FROM word GROUP BY w COLLATE @)")
+  distinct <-? count db (of-both "SELECT count(DISTINCT w COLLATE @) FROM word")
+  found <-? count db (of-both "SELECT group_concat(id) FROM (SELECT id FROM word WHERE w = 'A ' COLLATE @ ORDER BY id)")
+  plan <-? sqlite/query-one db (sqlite/dynamic (string/concat-all ["EXPLAIN QUERY PLAN SELECT id FROM word WHERE w = 'A' COLLATE ", other]) (\row -> sqlite/text row 3)) []
+  Ok [assert-eq (string/concat one ": pairs that differ") 0 pairs
+     , assert-eq (string/concat one ": sorted") 1 sorted
+     , assert-eq (string/concat one ": the least and the greatest") 1 least
+     , assert-eq (string/concat one ": groups") 1 groups
+     , assert-eq (string/concat one ": different ones") 1 distinct
+     , assert-eq (string/concat one ": equal to a text") 1 found
+     , assert (string/concat-all [one, ": an index: ", plan]) (string/has-prefix "SEARCH word" plan && scan/string-contains "word_w" plan)]
+
+strange: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+strange db = do
+  _ <-? add-functions db [backwards]
+  sorted <-? one-text db "SELECT group_concat(hex(x), ' ') FROM (SELECT CAST(column1 AS TEXT) AS x FROM (VALUES (x'41'), (x'FF'), (x''), (x'4200'), (x'42'), (x'C3'), (x'FF41'), (x'C3A9')) ORDER BY x COLLATE backwards)"
+  equal <-? count db "SELECT CAST(x'FF' AS TEXT) = CAST(x'FF' AS TEXT) COLLATE backwards"
+  Ok [assert-eq "after all others, by their bytes" "C3A9 4200 42 41  C3 FF FF41" sorted, assert-eq "equal" 1 equal]
+
+-- | SQLite says that the results are undefined, but it has to come back with some.
+broken: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+broken db = do
+  _ <-? add-functions db [sqlite/collation "always_later" (\_ _ -> GT), sqlite/collation "always_equal" (\_ _ -> EQ)]
+  itself <-? count db "SELECT 'a' = 'a' COLLATE always_later"
+  sorted <-? count db "SELECT count(*) FROM (SELECT value FROM json_each('[\"c\", \"a\", \"b\"]') ORDER BY value COLLATE always_later LIMIT 9)"
+  one-group <-? count db "SELECT count(DISTINCT value COLLATE always_equal) FROM json_each('[\"c\", \"a\", \"b\"]')"
+  Ok [assert-eq "a text is equal to itself" 1 itself, assert-eq "all are there" 3 sorted, assert-eq "all are equal" 1 one-group]
+
+schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+schema db = do
+  before <- sqlite/exec-script db "CREATE TABLE early (x TEXT COLLATE own_nocase)"
+  _ <-? add-functions db [own-nocase, backwards]
+  _ <-? sqlite/exec-script db "CREATE TABLE word (w TEXT COLLATE own_nocase PRIMARY KEY, n TEXT COLLATE backwards) STRICT, WITHOUT ROWID; INSERT INTO word VALUES ('a', 'x'), ('C', 'y'), ('b', 'z')"
+  twice <- sqlite/exec-script db "INSERT INTO word VALUES ('A', 'x')"
+  sorted <-? sqlite/query db (sqlite/dynamic "SELECT w FROM word ORDER BY w" (\row -> sqlite/text row 0)) []
+  back <-? sqlite/query db (sqlite/dynamic "SELECT n FROM word ORDER BY n" (\row -> sqlite/text row 0)) []
+  zero <- add-functions db [sqlite/collation "a\u{0}b" by-bytes]
+  Ok [because "before it's there" "no such collation sequence: own_nocase" before
+     , because "a key" "UNIQUE constraint failed: word.w" twice
+     , assert-list "sorted" ["a", "b", "C"] sorted
+     , assert-list "sorted by the other column" ["z", "y", "x"] back
+     , failing "a name with a zero in it" (\_ -> True) zero]
+
+wide: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+wide db = do
+  _ <-? sqlite/pragma db "encoding = 'UTF-16'"
+  _ <-? add-functions db [backwards]
+  _ <-? sqlite/exec-script db "CREATE TABLE word (w TEXT COLLATE backwards) STRICT; INSERT INTO word VALUES ('a'), ('🦆'), ('é')"
+  encoding <-? one-text db "PRAGMA encoding"
+  sorted <-? one-text db "SELECT group_concat(w, ' ' ORDER BY w) FROM word"
+  Ok [assert (string/concat "it is: " encoding) (string/has-prefix "UTF-16" encoding), assert-eq "sorted" "🦆 é a" sorted]
+
+-- | SQLite doesn't let go of an order that a statement is using.
+replaced: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+replaced db = do
+  let
+    other = sqlite/collation "backwards" by-bytes
+    sorted = "SELECT value FROM json_each('[\"a\", \"b\"]') ORDER BY value COLLATE backwards"
+  _ <-? add-functions db [backwards]
+  busy <-? while-reading db sorted other
+  before <-? sqlite/query db (sqlite/dynamic sorted (\row -> sqlite/text row 0)) []
+  _ <-? add-functions db [other]
+  after <-? sqlite/query db (sqlite/dynamic sorted (\row -> sqlite/text row 0)) []
+  Ok [because "in use" "unable to delete/modify collation sequence due to active statements" busy
+     , assert-list "still the first" ["b", "a"] before, assert-list "the second" ["a", "b"] after]
+
+while-reading: Ref (Conn ReadWrite) -> String -> Function -> [IO] Result Error (Result Error Unit)
+while-reading db sql other = do
+  cursor <-? sqlite/open-cursor db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+  stepped <- sqlite/next cursor
+  case stepped of
+    Next _ rest -> do
+      outcome <- add-functions db [other]
+      closed <- sqlite/close-cursor rest
+      _ <-? closed
+      Ok outcome
+    End -> Ok (Ok ())
+    Broken failed -> Err failed

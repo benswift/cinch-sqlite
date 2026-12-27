@@ -5,7 +5,6 @@
 -- without a word, and a database can come from elsewhere.
 
 import data/machine
-import data/nat as nat
 import data/result (map)
 import data/string as string
 
@@ -54,7 +53,7 @@ text row column = do
   if kind == 3 then do
       address <- text-in row column
       size <- size-in row column
-      raw <- ffi/copy-from address (length size)
+      raw <- ffi/copy-from address (i32-to-i64 size)
       case string/from-bytes raw of
         Some words -> Ok words
         None -> mismatched row column "TEXT" "text that isn't UTF-8"
@@ -66,7 +65,7 @@ blob row column = do
   if kind == 4 then do
       address <- blob-in row column
       size <- size-in row column
-      raw <- ffi/copy-from address (length size)
+      raw <- ffi/copy-from address (i32-to-i64 size)
       Ok raw
     else mismatch row column kind "BLOB"
 
@@ -166,11 +165,6 @@ size-in row column = case row of
 argument: I64 -> I32 -> [IO] I64
 argument start at = ffi/load (wrapping-add-i64 start (wrapping-mul-i64 (i32-to-i64 at) 8))
 
-length: I32 -> Nat
-length size = case nat/checked-from-i64 (i32-to-i64 size) of
-  Some known -> known
-  None -> 0
-
 mismatch: forall a. Ref Row -> I32 -> I32 -> String -> [IO] Result Error a
 mismatch row column kind wanted = mismatched row column wanted (class-name kind)
 
@@ -235,6 +229,4 @@ view-byte (MkView address size) at =
     else None
 
 view-copy: forall (r: Region). View r -> [IO] Bytes
-view-copy (MkView address size) = ffi/copy-from address (case nat/checked-from-i64 size of
-  Some known -> known
-  None -> 0)
+view-copy (MkView address size) = ffi/copy-from address size

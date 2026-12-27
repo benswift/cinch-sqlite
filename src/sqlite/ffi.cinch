@@ -127,10 +127,13 @@ prim load-byte: I64 -> [IO] I64
     ret i64 %v
   }
 
--- | Copy memory that C owns.
-copy-from: I64 -> (size: Nat) -> [IO] Bytes
+-- | Copy memory that C owns. It never gives a size below 0.
+copy-from: I64 -> (size: I64) -> [IO] Bytes
 copy-from address size = do
-  let out = bytes/new size
+  let
+    out = bytes/new (case nat/checked-from-i64 size of
+      Some known -> known
+      None -> 0)
   _ <- with-alive out (memmove (bytes-data out) address (bytes/len-i64 out))
   out
 
@@ -139,9 +142,7 @@ copy-from address size = do
 text-at: I64 -> [IO] Option String
 text-at address = if address == 0 then None else do
   size <- strlen address
-  raw <- copy-from address (case nat/checked-from-i64 size of
-    Some known -> known
-    None -> 0)
+  raw <- copy-from address size
   string/from-bytes raw
 
 -- | Call C with the address of a text and its length in bytes. A zero follows the text.

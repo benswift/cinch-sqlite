@@ -4,8 +4,8 @@
 -- `sqlite/extension` to any program that loads them from a shared library.
 --
 -- Where the SQL files declare a function, as in `-- function: slug(TEXT) TEXT`, the compiler
--- makes its `Function`. `function`, `action`, `from-aggregate` and `from-window` make one
--- without that.
+-- makes its `Function`. `function`, `action`, `from-aggregate`, `from-window` and `collation`
+-- make one without that.
 
 import data/bytes as bytes
 import data/machine
@@ -17,9 +17,9 @@ import sqlite/ffi as ffi
 import sqlite/row (MkArguments, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
-export Function (..), function, action, from-aggregate, from-window
+export Function (..), function, action, from-aggregate, from-window, collation
 export Aggregate, Window, aggregate, window
-export Run (..), Group (..), Change (..), Callbacks (..), refused, flags, call, answer
+export Run (..), Group (..), Change (..), Callbacks (..), refused, flags, call, answer, ordered
 
 data Function =
   { name: String
@@ -34,6 +34,8 @@ data Function =
 data Run
   | EachRow: (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> Run
   | EachGroup: ((forall s. Group s -> Callbacks) -> Callbacks) -> Run
+  | EachPair: (String -> String -> Ordering) -> Run
+  -- ^ for a collation, which says what comes first of two texts
 
 -- | A function over the rows of a group, such as a sum or a median. It gives a `b` for the
 -- `a` of each row. The type of its state is only known to the function that it's made of.
@@ -150,6 +152,17 @@ is-null failed = case failed of
   Mismatched known -> known.found == "NULL"
   _ -> False
 
+-- | An order of texts, which SQL uses with `COLLATE`:
+--
+--   collation "shortest" (\one other ->
+--     if string/length one < string/length other then LT
+--     else if string/length other < string/length one then GT
+--     else EQ)
+--
+-- Texts that are `EQ` are equal in SQL too, so that one takes "cat" and "dog" to be the same.
+collation: String -> (String -> String -> Ordering) -> Function
+collation name compare = Function { name, arguments = 2, is-pure = True, run = EachPair compare }
+
 -- | An error with the message of a function.
 refused: String -> Error
 refused message = Failed (Failure { code = 1, extended = 1, message, sql = "", offset = None })
@@ -161,13 +174,27 @@ refused message = Failed (Failure { code = 1, extended = 1, message, sql = "", o
 flags: (is-pure: Bool) -> I32
 flags is-pure = if is-pure then 2099201 else 524289
 
+-- | What SQLite takes for an order: less than 0 if the first text comes first. The same text
+-- is always equal to itself. Those that aren't UTF-8 come after all others, by their bytes.
+ordered: (String -> String -> Ordering) -> Bytes -> Bytes -> I32
+ordered compare one other =
+  let by-bytes = bytes/compare one other
+  in if by-bytes == 0 then 0 else case (string/from-bytes one, string/from-bytes other) of
+    (Some first, Some second) -> case compare first second of
+      LT -> -1
+      EQ -> 0
+      GT -> 1
+    (Some _, None) -> -1
+    (None, Some _) -> 1
+    (None, None) -> if by-bytes < 0 then -1 else 1
+
 -- | Run a function of a row for SQLite.
 call: Function -> (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit
 call one context count values = case one.run of
   EachRow run -> do
     outcome <- run (borrow (MkArguments values count))
     answer context one.name outcome
-  EachGroup _ -> ()
+  _ -> ()
 
 -- | Give SQLite the outcome of a function.
 answer: (context: I64) -> (name: String) -> Result Error Value -> [IO] Unit

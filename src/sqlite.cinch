@@ -57,7 +57,7 @@ export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/v
 
 -- `sqlite/extend` gives a connection these, and programs import that by itself.
 export Function, function/function, function/action, function/from-aggregate, function/from-window
-export Aggregate, Window, function/aggregate, function/window
+export Aggregate, Window, function/aggregate, function/window, function/collation
 
 export Table (..), Setting (..), NoKey, table/insert, table/find, table/update, table/delete
 

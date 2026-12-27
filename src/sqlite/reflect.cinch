@@ -48,7 +48,9 @@ import sqlite/catalog (
 )
 import sqlite/conn (ReadWrite)
 import sqlite/error (Error)
-import sqlite/function (Aggregate, EachRow, Function, Window, from-aggregate, from-window, refused)
+import sqlite/function (
+  Aggregate, EachRow, Function, Window, collation, from-aggregate, from-window, refused
+)
 import sqlite/migration (Migration, Migrations)
 import sqlite/row (Row)
 import sqlite/row as row
@@ -446,6 +448,7 @@ meta function-type: SqliteFunctionFact -> List SqliteArgumentFact -> reflect/Typ
 meta function-type f takes = case f.kind of
   "group" -> quote-type { Aggregate $(together (argument-types f takes)) $(returned f) }
   "window" -> quote-type { Window $(together (argument-types f takes)) $(returned f) }
+  "collation" -> quote-type { String -> String -> Ordering }
   _ -> arrows f (argument-types f takes)
 
 meta argument-types: SqliteFunctionFact -> List SqliteArgumentFact -> List reflect/TypeExpr
@@ -518,6 +521,7 @@ meta described f takes call =
   in case f.kind of
     "group" -> from-groups (quote-value { from-aggregate })
     "window" -> from-groups (quote-value { from-window })
+    "collation" -> quote-value { collation $(quoteString f.function_name) $(call) }
     _ -> quote-value
       Function
         { name = $(quoteString f.function_name)
