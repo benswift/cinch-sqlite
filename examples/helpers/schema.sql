@@ -1,0 +1,5 @@
+CREATE TABLE release (
+  id INTEGER PRIMARY KEY,
+  version TEXT NOT NULL COLLATE by_number UNIQUE,
+  seconds REAL NOT NULL
+) STRICT;

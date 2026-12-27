@@ -1,0 +1,57 @@
+-- Some things that SQLite lacks.
+
+import algebra/semigroup
+import data/list as list
+import data/machine
+import data/string as string
+
+import sqlite (Aggregate)
+import sqlite as sqlite
+
+export by-number, median
+
+-- | An order of texts in which digits in a row are a number, so "1.9" comes before "1.10".
+by-number: String -> String -> Ordering
+by-number one other = from-place one other (string/byte-length-i64 one) 0 EQ
+
+-- | The order of two texts that are alike up to a place, except for the number that it may be
+-- in. `digits` is the order of the digits before it, which counts if the numbers are equally long.
+from-place: String -> String -> (size: I64) -> (at: I64) -> (digits: Ordering) -> Ordering
+from-place one other size at digits =
+  let
+    first = byte-at one at
+    second = byte-at other at
+    in-number = is-digit (byte-at one (wrapping-sub-i64 at 1))
+    so-far = digits <> compared first second
+  in case (is-digit first, is-digit second) of
+    (True, True) | at < size -> from-place one other size (wrapping-add-i64 at 1) so-far
+    (True, False) | in-number -> GT
+    (False, True) | in-number -> LT
+    _ -> case so-far of
+      EQ | at < size -> from-place one other size (wrapping-add-i64 at 1) EQ
+      _ -> so-far
+
+-- | A byte of a text, or -1 if there's none.
+byte-at: String -> I64 -> I64
+byte-at text at = if 0 <= at && at < string/byte-length-i64 text then u8-to-i64 (string/get-u8-at text at) else -1
+
+is-digit: I64 -> Bool
+is-digit byte = 48 <= byte && byte <= 57
+
+compared: I64 -> I64 -> Ordering
+compared one other = if one < other then LT else if other < one then GT else EQ
+
+-- | The one in the middle, or halfway between the two that are.
+median: Aggregate F64 (Option F64)
+median = sqlite/aggregate [] (\all one -> one : all) middle
+
+middle: List F64 -> Option F64
+middle all =
+  let
+    sorted = list/sort-by (\a b -> if flt-f64 a b then LT else if flt-f64 b a then GT else EQ) all
+    count = list/length-nat sorted
+  in if count > 0 then do
+      low <-? list/nth ((count - 1) / 2) sorted
+      high <-? list/nth (count / 2) sorted
+      Some (mul-f64 (add-f64 low high) 0.5)
+    else None

@@ -1,0 +1,47 @@
+-- Some things that SQLite lacks, written in Cinch: an order in which "1.9" comes before "1.10",
+-- and a median.
+
+import data/string as string
+
+import helpers (by-number, median)
+import sqlite (Conn, Error, ReadWrite, Unset)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot helpers = "helpers.json"
+
+main: [IO] Int
+main = do
+  outcome <- fill-and-ask
+  case outcome of
+    Ok lines -> say 0 lines
+    Err failed -> say 1 [sqlite/explain failed]
+
+fill-and-ask: [IO] Result Error (List String)
+fill-and-ask = do
+  db <-? sqlite/open-in-memory
+  found <- answers (borrow db)
+  sqlite/close db
+  found
+
+answers: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+answers db = do
+  _ <-? add-functions db (functions (Functions { by-number, median }))
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/transaction db (\_ -> add-each db [("1.10", 41.5), ("1.9", 44.0), ("1.2", 97.0), ("2.0", 40.0), ("1.11", 40.5)])
+  newer <-? sqlite/query db since "1.9"
+  usual <-? sqlite/query-one db usual-time ()
+  Ok [string/concat "Since 1.9: " (string/join newer ", "), string/concat "The build usually takes " usual]
+
+add-each: Ref (Conn ReadWrite) -> List (String, F64) -> [IO] Result Error Unit
+add-each db all = case all of
+  [] -> Ok ()
+  (version, seconds) : rest -> do
+    _ <-? sqlite/insert db release-table (ReleaseNew { id = Unset, version, seconds })
+    add-each db rest
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code
