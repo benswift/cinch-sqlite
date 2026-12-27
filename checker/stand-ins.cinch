@@ -1,0 +1,280 @@
+-- Stand-ins for the functions that a program has for SQL.
+--
+-- SQLite only compiles a call of a function that the connection has, and an index only takes
+-- one that always gives the same. The tool can't call those of the program, so it has stand-ins
+-- for them. They make up a value of the type that a function gives, or NULL where it would be
+-- NULL without a call. Other arguments give another value, for the sake of UNIQUE columns, and
+-- so do other rows for an aggregate. One for a collation compares bytes. The snapshot has none
+-- of these values.
+
+import algebra/semigroup
+import data/bytes as bytes
+import data/char as char
+import data/list as list
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+import foreign/managed (with-alive)
+import text/show (show)
+
+import checker/functions (
+  Argument, Declared, Kind, OfGroup, OfPair, OfRow, OfWindow, expected-by, is-strict
+)
+import checker/tokens (named, tokens)
+import checker/values (Anything, Fraction, Held, Raw, Whole, class-named)
+import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
+import sqlite as sqlite
+import sqlite/error (failure)
+import sqlite/ffi as ffi
+import sqlite/function (answer, flags)
+import sqlite/row (MkArguments)
+
+export stand-in-for, declared-in, sort-again, stood-in
+
+-- | Give a connection a stand-in for each function.
+stand-in-for: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Unit
+stand-in-for db all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    let
+      count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
+    calls <- stand-in-address 0
+    steps <- group-step-address 0
+    values <- group-value-address 0
+    orders <- order-address 0
+    code <- ffi/with-text one.name (\name _ -> case one.kind of
+      OfRow -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) calls 0 0 0
+      OfPair -> create-collation (sqlite/raw db) name 1 0 orders 0
+      _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) steps values values steps 0)
+    if code == 0 then stand-in-for db rest else do
+      failed <- failure (sqlite/raw db) ""
+      Err failed
+
+foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_collation_v2" create-collation: I64 -> I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
+foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
+
+-- | What a stand-in needs, in the one word that SQLite passes on to it: what the function
+-- gives in the lowest four bits, whether it has effects in the next, and from the ninth on
+-- whether each argument is strict. The last bit is also for those after it.
+as-word: Declared -> I64
+as-word one =
+  let strict = map (\(_, held) -> is-strict held) (expected-by one (list/replicate 56 ()))
+  in bit-or-i64 (bit-or-i64 (kind-of one.gives) (if one.is-pure then 0 else 16)) (marks strict 256)
+
+marks: List Bool -> I64 -> I64
+marks all bit = case all of
+  [] -> 0
+  one : rest -> bit-or-i64 (if one then bit else 0) (marks rest (after bit))
+
+-- | The next bit, or the last one again.
+after: I64 -> I64
+after bit = if bit > 0 then wrapping-add-i64 bit bit else bit
+
+kind-of: Held -> I64
+kind-of one = case one.typed of
+  Some "Bool" -> 5
+  Some "Date" -> 6
+  Some "DateTime" -> 7
+  _ -> case one.holds of
+    Whole -> 0
+    Fraction -> 1
+    Raw -> 3
+    _ -> 2
+
+stand-in: I64 -> I32 -> I64 -> [IO] Unit
+stand-in context count values = do
+  word <- user-data context
+  words <- texts-of (borrow (MkArguments values count)) 0 (i32-to-i64 count) word 256
+  more <- (if bit-and-i64 word 16 == 0 then "" else some-digits)
+  answer context "" (Ok (case words of
+    Some all -> made-up (bit-and-i64 word 15) (string/concat-all (all <> [more]))
+    None -> Null))
+
+-- | Add a row to a group, as a sum of digests. A row that's taken back is added too, which
+-- also gives another value.
+group-step: I64 -> I32 -> I64 -> [IO] Unit
+group-step context count values = do
+  word <- user-data context
+  words <- texts-of (borrow (MkArguments values count)) 0 (i32-to-i64 count) word 256
+  slot <- aggregate-context context 8
+  case words of
+    Some all | slot /= 0 -> do
+      before <- ffi/load slot
+      _ <- ffi/store slot (wrapping-add-i64 before (wrapping-add-i64 1 (digest (string/concat-all all))))
+      ()
+    _ -> ()
+
+group-value: I64 -> [IO] Unit
+group-value context = do
+  word <- user-data context
+  slot <- aggregate-context context 0
+  sum <- if slot == 0 then 0 else ffi/load slot
+  answer context "" (Ok (made-up (bit-and-i64 word 15) (string/from-i64 sum)))
+
+by-bytes: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
+by-bytes _ one-size one other-size other = do
+  first <- ffi/copy-from one (i32-to-i64 one-size)
+  second <- ffi/copy-from other (i32-to-i64 other-size)
+  let found = bytes/compare first second
+  if found < 0 then -1 else if found > 0 then 1 else 0
+
+-- | Digits that are others each time, as what a function with effects gives can be.
+some-digits: [IO] String
+some-digits = do
+  let slot = bytes/new 8
+  _ <- with-alive slot (randomness 8 (bytes-data slot))
+  string/from-i64 (ffi/address-in slot)
+
+foreign import ccall "sqlite3_randomness" randomness: I32 -> I64 -> [IO] Unit
+
+-- | The arguments from one on as texts, so many of them, or nothing if one of them makes the
+-- result NULL.
+texts-of: Ref Row -> I32 -> I64 -> (word: I64) -> (bit: I64) -> [IO] Option (List String)
+texts-of row at left word bit = if left > 0 then do
+    found <- sqlite/value row at
+    others <- texts-of row (wrapping-add-i32 at 1) (wrapping-sub-i64 left 1) word (after bit)
+    case (found, others) of
+      (Ok Null, _) | bit-and-i64 word bit /= 0 -> None
+      (Ok (Text words), Some more) -> Some (words : more)
+      (Ok value, Some more) -> Some (show value : more)
+      (_, Some more) -> Some more
+      (_, None) -> None
+  else Some []
+
+-- | A value for a type, which depends on some text.
+made-up: I64 -> String -> Value
+made-up kind seed =
+  if kind == 0 then Integer (digest seed)
+    else if kind == 1 then Real (add-f64 (i64-to-f64 (digest seed)) 0.5)
+    else if kind == 3 then Blob (string/to-bytes seed)
+    else if kind == 5 then Integer 1
+    else if kind == 6 then Text "2000-01-01"
+    else if kind == 7 then Text "2000-01-01 00:00:00"
+    else Text seed
+
+-- | A number from a text, which fits in 31 bits.
+digest: String -> I64
+digest text = list/foldl (\sum c -> bit-and-i64 (wrapping-add-i64 (wrapping-mul-i64 sum 31) (code-of c)) 2147483647) 7 (string/unpack text)
+
+code-of: Char -> I64
+code-of c = option/from 0 (nat/checked-to-i64 (char/code c))
+
+foreign export ccall "cinch_export_sqlite_stand_in" stand-in: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_group_step" group-step: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_group_value" group-value: I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_order" by-bytes: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
+
+-- Around them
+
+-- | What a stand-in needs to know of the functions in the text of a snapshot.
+declared-in: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Declared)
+declared-in db snapshot = sqlite/query db (sqlite/dynamic """
+  SELECT f.value ->> 'function_name', f.value ->> 'holds', f.value ->> 'type_name', f.value ->> 'is_pure', f.value ->> 'repeats',
+    ifnull(f.value ->> 'kind', 'row'),
+    (SELECT count(*) FROM json_each(?1, '$.SqliteArgumentFact') a WHERE a.value ->> 'function_name' = f.value ->> 'function_name')
+  FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionFact') f
+  """ (\row -> do
+  name <-? sqlite/text row 0
+  holds <-? sqlite/text row 1
+  type-of <-? sqlite/text row 2
+  is-pure <-? sqlite/integer row 3
+  repeats <-? sqlite/integer row 4
+  kind <-? sqlite/text row 5
+  count <-? sqlite/integer row 6
+  let
+    gives = Held { holds = option/from Anything (class-named holds), typed = if type-of == "" then None else Some type-of, nullable = False }
+    arguments = list/replicate (option/from 0 (nat/checked-from-i64 count)) (Argument { label = None, held = gives })
+  Ok (Declared { name, kind = kind-called kind, arguments, repeats = repeats == 1, gives, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
+
+kind-called: String -> Kind
+kind-called name = case name of
+  "group" -> OfGroup
+  "window" -> OfWindow
+  "collation" -> OfPair
+  _ -> OfRow
+
+-- | What to add to a problem with some SQL that calls functions.
+stood-in: List Declared -> String -> String
+stood-in all sql =
+  let
+    names = list/filter-map named (tokens sql)
+    (orders, others) = list/partition is-order (list/filter (\one -> list/elem one.name names) all)
+    said used instead = if list/is-empty used then "" else string/concat-all [". The tool can't call ", string/join (map name-of used) " or ", ", and ", instead]
+  in string/concat (said others "made up what it gives") (said orders "compared bytes")
+
+name-of: Declared -> String
+name-of one = one.name
+
+is-order: Declared -> Bool
+is-order one = one.kind == OfPair
+
+-- | Sort what an existing database has sorted by the program's collations as the stand-ins do,
+-- because a search in an index only works with the order that made it.
+sort-again: Ref (Conn ReadWrite) -> List Declared -> [IO] Result Error Unit
+sort-again db all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? (if is-order one then sqlite/exec-script db ("REINDEX " <> one.name) else Ok ())
+    sort-again db rest
+
+-- Their addresses. `sqlite/extend` has more on this.
+
+prim stand-in-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_stand_in\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_stand_in\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_stand_in]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_stand_in\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_stand_in\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim group-step-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_group_step\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_group_step\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_group_step]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_group_step\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_group_step\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim group-value-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_group_value\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_group_value\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_group_value]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_group_value\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_group_value\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim order-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_order\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_order\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_order]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_order\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_order\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64

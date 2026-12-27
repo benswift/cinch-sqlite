@@ -14,11 +14,11 @@ import data/string as string
 import meta/derive/eq
 import text/scan as scan
 
-import checker/declared (stand-in-for, stood-in)
 import checker/functions (Declared)
 import checker/schema (Column, Index, Ordinary, Part, Reference, Table)
 import checker/schema as schema
 import checker/source (error-line)
+import checker/stand-ins (stand-in-for, stood-in)
 import checker/tokens (Token, is-literal, tokens)
 import checker/values (Anything, Class, Fraction, Raw, Whole, Words)
 import sqlite (Conn, Error, Failed, ReadWrite)

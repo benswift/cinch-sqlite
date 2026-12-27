@@ -10,10 +10,11 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/declared (declared-in, sort-again, stand-in-for, stood-in, with-hint)
+import checker/declared (with-hint)
 import checker/functions (Declared)
 import checker/schema (Made, is-same, made-by)
 import checker/source (Place, Problem, error-line)
+import checker/stand-ins (declared-in, sort-again, stand-in-for, stood-in)
 import checker/tokens (
   Kind, Parameter, Piece, Quoted, Sign, Token, Word, any-word, is-word, named, pieces-of, tokens
 )

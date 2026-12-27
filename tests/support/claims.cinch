@@ -12,7 +12,6 @@ import data/option as option
 import data/string as string
 
 import checker/checks (checked)
-import checker/declared (stand-in-for)
 import checker/describe (Description, describe)
 import checker/functions (Argument, Declared, OfGroup, OfPair, OfRow, OfWindow)
 import checker/infer (outermost)
@@ -24,6 +23,7 @@ import checker/rows (AnyNumber, Count, NoRows, OneAtMost, OneRow, count-name)
 import checker/schema as schema
 import checker/scope (Scope)
 import checker/source (Given, Place, Typing)
+import checker/stand-ins (stand-in-for)
 import checker/syntax (Statement, read)
 import checker/tokens (tokens)
 import checker/types (typed)

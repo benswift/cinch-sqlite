@@ -13,12 +13,13 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
-import checker/declared (declared, own-names, stand-in-for, unknown-in, unsafe, unusable, with-hint)
+import checker/declared (declared, own-names, unknown-in, unsafe, unusable, with-hint)
 import checker/functions (Declared)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
 import checker/source (Place, Problem, Source, error-line, read, shown)
+import checker/stand-ins (stand-in-for)
 import checker/uses (broken-in)
 import sqlite (Conn, Error, Migrations, ReadWrite)
 import sqlite as sqlite
