@@ -7,10 +7,12 @@ import data/result as result
 import data/string as string
 
 import checker/checks (checked)
+import checker/declared (with-hint)
 import checker/describe (Description, Origin, describe)
+import checker/functions (Declared)
 import checker/infer (outermost)
 import checker/names (apart, constructors, field-name, is-plain, is-value-name, type-name)
-import checker/parameters (bare, types-of, with-types)
+import checker/parameters (bare, misuses, types-of, with-types)
 import checker/parse (Grammar, grammar)
 import checker/possible (could-be)
 import checker/results (Outcome, decided, known)
@@ -18,13 +20,12 @@ import checker/rows (Count)
 import checker/schema (Column, Ordinary, Schema, Table)
 import checker/schema as schema
 import checker/scope (Scope)
-import checker/source (Asked, Given, Place, Problem, Source, Typing, Wanted)
+import checker/source (Asked, Given, Place, Problem, Promised, Source, Typing, Wanted)
 import checker/syntax (Statement, read)
 import checker/tokens (any-word, tokens)
 import checker/types (Made-type, typed)
 import checker/values (Held, Whole, class-name, library-class)
 import sqlite (Conn, Error, Failed, Failure)
-import sqlite as sqlite
 import sqlite/error (line-at)
 
 export Field (..), Statement-binding (..), Table-binding (..), Bindings (..), bindings
@@ -67,6 +68,8 @@ data Table-binding =
 
 data Bindings =
   { tables: List Table-binding
+  , functions: List (Declared, String)
+  -- ^ each with the name of its field
   , types: List (Made-type, List String)
   -- ^ each with its constructors
   , named: List (String, String)
@@ -92,9 +95,14 @@ bindings db stored source = do
       Err all -> all) bound
     rows = list/filter-map table-row tables
     (shared, unlike) = share rows statements
-    records = record-names tables shared
+    records = record-names tables shared <> (if list/is-empty schema.functions then [] else ["Functions"])
     made = list/zip types (constructors records (map (\one -> (one.name, one.texts)) types))
-  (Bindings { tables, types = made, named = named-types source (map (\one -> one.name) types), statements = shared }, mistyped <> unwanted <> problems <> unlike <> repeated tables records made shared)
+    functions = map with-field schema.functions
+  (Bindings { tables, functions, types = made, named = named-types source (map (\one -> one.name) types), statements = shared }
+    , mistyped <> unwanted <> problems <> unlike <> repeated (list/is-empty functions) tables records made shared)
+
+with-field: Declared -> (Declared, String)
+with-field one = (one, field-name one.name)
 
 each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
 each act all = case all of
@@ -109,11 +117,15 @@ named-types: Source -> List String -> List (String, String)
 named-types source made =
   let
     of-columns = list/filter-map typing-name source.types
+    of-functions = list/concat-map function-names source.functions
     of-statements = list/concat-map statement-names source.statements
-  in first-of-each (list/filter (\(name, _) -> option/is-none (library-class name) && not (list/elem name made)) (of-columns <> of-statements))
+  in first-of-each (list/filter (\(name, _) -> option/is-none (library-class name) && not (list/elem name made)) (of-columns <> of-functions <> of-statements))
 
 typing-name: Typing -> Option (String, String)
 typing-name one = option/map (\name -> (name, string/concat-all [one.table, ".", one.column])) one.typed
+
+function-names: Promised -> List (String, String)
+function-names one = list/filter-map (given-name one.name) (one.takes <> [one.gives])
 
 statement-names: Asked -> List (String, String)
 statement-names one = list/filter-map (given-name one.name) (one.takes <> one.gives)
@@ -176,7 +188,7 @@ statement-binding db syntax scope asked =
     else do
       described <- describe db asked.sql
       case described of
-        Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", sqlite/message failed] }]
+        Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", with-hint failed] }]
         Ok description ->
           let
             statement = read syntax words
@@ -184,7 +196,7 @@ statement-binding db syntax scope asked =
             (columns, rows) = known (with-types scope takes.types) statement description
             (outcomes, wrong-gives) = decided columns asked.gives
             gives = map (\one -> Field { sql = one.name, field = field-name one.name, held = one.held }) outcomes
-            problems = takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
+            problems = misuses (with-types scope takes.types) statement <> takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
             begins = type-name (option/from asked.name asked.row)
             is-record = list/length gives > 1 || option/is-some asked.row
           in if list/is-empty problems then Ok (Statement-binding
@@ -269,9 +281,9 @@ alike some others =
   list/length some == list/length others && list/all (\(one, other) -> one.field == other.field && one.held == other.held) (list/zip some others)
 
 -- | Names that two things would have: values, or types with their constructors.
-repeated: List Table-binding -> List String -> List (Made-type, List String) -> List Statement-binding -> List Problem
-repeated tables records types statements =
-  let values = "schema" : list/concat-map (\one -> if option/is-some one.base then [one.value <> "-table", one.value <> "-unchanged"] else []) tables
+repeated: Bool -> List Table-binding -> List String -> List (Made-type, List String) -> List Statement-binding -> List Problem
+repeated is-without tables records types statements =
+  let values = (if is-without then ["schema"] else ["schema", "functions"]) <> list/concat-map (\one -> if option/is-some one.base then [one.value <> "-table", one.value <> "-unchanged"] else []) tables
   in repeated-after values (map (\one -> (one.name, one.place)) statements)
     <> repeated-after records (map (\(one, _) -> (one.name, one.place)) types)
     <> repeated-after records (list/concat-map (\(one, makers) -> map (\maker -> (maker, one.place)) makers) types)

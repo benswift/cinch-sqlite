@@ -7,7 +7,7 @@ import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 
 import checker/infer (outermost)
-import checker/parameters (Slot, Use, Useless, Wrong, types-of, uses)
+import checker/parameters (Misuse, Slot, Use, Useless, Wrong, types-of, uses)
 import checker/parse (Grammar, grammar)
 import checker/schema as schema
 import checker/scope (Scope)
@@ -44,7 +44,7 @@ data Known = { syntax: Grammar, scope: Scope }
 with-schema: Ref (Conn ReadWrite) -> [IO] Result Error Known
 with-schema db = do
   _ <-? sqlite/exec-script db (string/join tables "; ")
-  all <-? schema/read db
+  all <-? schema/read db []
   let syntax = grammar ()
   Ok (Known { syntax, scope = outermost syntax all })
 
@@ -68,9 +68,11 @@ used known sql expected = Case sql (\_ -> [assert-eq "uses" expected (string/joi
 -- | A parameter, what it holds there and what says so. A question mark is for a NULL that's
 -- stored or looked for, and an exclamation mark for one that's an error.
 shown: Use -> String
-shown one = string/concat-all [one.parameter, " ", case one.slot.holds of
-  Some holds -> string/concat-all [option/from (class-name holds) one.slot.typed, mark one.slot, if one.slot.stored then " stored in " else " ", one.slot.beside]
-  None -> string/concat "-" (mark one.slot)]
+shown one = case one of
+  Use parameter slot -> string/concat-all [parameter, " ", case slot.holds of
+    Some holds -> string/concat-all [option/from (class-name holds) slot.typed, mark slot, if slot.stored then " stored in " else " ", slot.beside]
+    None -> string/concat "-" (mark slot)]
+  Misuse why -> why
 
 mark: Slot -> String
 mark slot = case slot.nulls of

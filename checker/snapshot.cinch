@@ -11,6 +11,7 @@ import data/string as string
 import text/json as json
 
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
+import checker/functions (Argument, Declared)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
@@ -37,6 +38,8 @@ render version schema migrations bindings =
         , ("SqliteIndexColumnFact", list/concat-map (\one -> list/concat-map part-facts one.table.indexes) tables)
         , ("SqliteForeignKeyFact", list/concat-map (\one -> list/concat-map (reference-facts one.table) (list/indexed one.table.references)) tables)
         , ("SqliteTypeFact", map named-fact bindings.named)
+        , ("SqliteFunctionFact", map function-fact bindings.functions)
+        , ("SqliteArgumentFact", list/concat-map argument-facts bindings.functions)
         , ("SqliteEnumFact", map (\(one, _) -> enum-fact one) bindings.types)
         , ("SqliteEnumValueFact", list/concat-map enum-value-facts bindings.types)
         , ("SqliteStatementFact", map statement-fact statements)
@@ -144,6 +147,29 @@ link-fact table key one (at, link) =
 
 named-fact: (String, String) -> List (String, Json)
 named-fact (name, column) = [("type_name", JStr name), ("named_for", JStr column)]
+
+function-fact: (Declared, String) -> List (String, Json)
+function-fact (one, field) =
+  [("function_name", JStr one.name)
+  , ("field_name", JStr field)
+  , ("is_pure", JBool one.is-pure)
+  , ("can_fail", JBool one.can-fail)
+  , ("repeats", JBool one.repeats)
+  , ("holds", JStr (class-name one.gives.holds))
+  , ("type_name", optional one.gives.typed)
+  , ("is_nullable", JBool one.gives.nullable)]
+
+argument-facts: (Declared, String) -> List (List (String, Json))
+argument-facts (one, _) = map (argument-fact one.name) (list/indexed one.arguments)
+
+argument-fact: String -> (Nat, Argument) -> List (String, Json)
+argument-fact function (at, one) =
+  [("function_name", JStr function)
+  , ("ordinal", number at)
+  , ("argument_name", optional one.label)
+  , ("holds", JStr (class-name one.held.holds))
+  , ("type_name", optional one.held.typed)
+  , ("is_nullable", JBool one.held.nullable)]
 
 enum-fact: Made-type -> List (String, Json)
 enum-fact one = [("type_name", JStr one.name), ("table_name", JStr one.table), ("column_name", JStr one.column)]

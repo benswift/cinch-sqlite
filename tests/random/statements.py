@@ -126,6 +126,7 @@ COMPARISONS = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
 OPERATORS = [
     *["+", "-", "*", "/", "%", "||", "&", "|", "<<", ">>", "AND", "OR", *COMPARISONS],
     *["IS", "IS NOT", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "NOT GLOB"],
+    "REGEXP",
 ]
 # The functions, with how many arguments each can have
 FUNCTIONS = {
@@ -140,6 +141,10 @@ FUNCTIONS = {
     **dict.fromkeys(["concat", "format", "printf", "json_array"], [1, 2, 3]),
     "concat_ws": [2, 3],
     "replace": [3],
+    # Those of the program
+    **dict.fromkeys(["slugged", "noisy", "halved", "is_odd", "whatever"], [1]),
+    "tallied": [0, 1, 2, 3],
+    "packed": [2],
 }
 FRAMES = [
     *["UNBOUNDED PRECEDING", "CURRENT ROW", "1 PRECEDING"],
@@ -303,11 +308,13 @@ def condition(scope: list[Source], depth: int) -> str:
         f"{literal()} {no}BETWEEN {here} AND {there}",
         *[f"{here} {no}IN ({listed})", f"{here} {no}IN ({listed})"],
         f"{here} {no}LIKE {one(there, "'%5%'")}",
+        f"{here} {no}REGEXP {there}",
         f"{here} {one('+', '-', '*', '||', '&')} {literal()} {how} {literal()}",
         f"({here}, {column(scope)}) {how} ({there}, {literal()})",
         f"({here}, {there}) {no}IN (SELECT id, name FROM {one('pet', 'other')})",
         f"{one('coalesce', 'ifnull', 'nullif', 'max', 'min')}({here}, 1) {how} {there}",
         f"{one('abs', 'length', 'lower', 'typeof', 'sign')}({here}) {how} {there}",
+        f"{one('slugged', 'halved', 'is_odd', 'whatever')}({here}) {how} {there}",
     )
 
 

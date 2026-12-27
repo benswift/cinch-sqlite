@@ -1,0 +1,5 @@
+CREATE TABLE post (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  slug TEXT NOT NULL CHECK (slug NOT GLOB '*[^a-z-]*')
+) STRICT;

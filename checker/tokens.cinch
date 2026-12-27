@@ -1,7 +1,7 @@
 -- The words of an SQL statement.
 --
--- This only tells names, numbers, texts and signs from each other, and leaves out comments.
--- `checker/parse` puts them together as SQLite does.
+-- This only tells names, numbers, texts and signs from each other, leaves out comments, and
+-- divides a script into statements. `checker/parse` puts them together as SQLite does.
 
 import data/char as char
 import data/list as list
@@ -13,6 +13,7 @@ import meta/derive/show
 import text/scan as scan
 
 export Kind (..), Token (..), tokens, is-word, any-word, is-sign, is-literal, named, and-then
+export Piece (..), pieces-of, line-in
 
 data Kind
   | Word
@@ -138,6 +139,43 @@ named one = case one.kind of
   Word -> Some (scan/string-downcase-ascii one.text)
   Quoted -> Some (scan/string-downcase-ascii one.text)
   _ -> None
+
+-- Scripts
+
+-- | A statement of a script, and the line on which it begins.
+data Piece = { line: Nat, tokens: List Token }
+
+pieces-of: String -> List Piece
+pieces-of sql = divided sql (tokens sql) []
+
+-- | Divide the words of a script into statements. In a trigger, a semicolon ends one of its own
+-- statements, unless END is before it and another semicolon before that.
+divided: String -> List Token -> List Token -> List Piece
+divided sql left backwards = case left of
+  [] -> piece sql backwards
+  one : rest ->
+    if is-sign ";" one && (not (is-trigger (list/reverse backwards)) || is-ended backwards) then list/append (piece sql backwards) (divided sql rest [])
+      else divided sql rest (one : backwards)
+
+piece: String -> List Token -> List Piece
+piece sql backwards = case list/reverse backwards of
+  [] -> []
+  first : rest -> [Piece { line = line-in sql first, tokens = first : rest }]
+
+-- | The line that a token of a script is on.
+line-in: String -> Token -> Nat
+line-in sql one = list/foldl (\total c -> if c == '\n' then total + 1 else total) 1 (string/unpack (string/slice sql 0 one.start))
+
+is-trigger: List Token -> Bool
+is-trigger words = case words of
+  create : temporary : trigger : _ | is-word "CREATE" create && any-word ["TEMP", "TEMPORARY"] temporary -> is-word "TRIGGER" trigger
+  create : trigger : _ -> is-word "CREATE" create && is-word "TRIGGER" trigger
+  _ -> False
+
+is-ended: List Token -> Bool
+is-ended backwards = case backwards of
+  last : before : _ -> is-word "END" last && is-sign ";" before
+  _ -> False
 
 and-then: forall a b. (a -> Option b) -> Option a -> Option b
 and-then next found = case found of

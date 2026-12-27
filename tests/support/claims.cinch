@@ -2,7 +2,7 @@
 -- databases with different rows. Every value has to be one of those that are possible for its
 -- column, and there can't be more or fewer rows than the checker says. Parameters get values
 -- of the types that the checker finds for them. Some columns have types of a program, which
--- only a few values are of.
+-- only a few values are of. Its functions have the stand-ins that the checker uses.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -12,9 +12,11 @@ import data/option as option
 import data/string as string
 
 import checker/checks (checked)
+import checker/declared (stand-in-for)
 import checker/describe (Description, describe)
+import checker/functions (Argument, Declared)
 import checker/infer (outermost)
-import checker/parameters (Use, types-of, uses, with-types)
+import checker/parameters (Misuse, Use, types-of, uses, with-types)
 import checker/parse (Grammar, grammar)
 import checker/possible (claimed)
 import checker/results (Known, known)
@@ -73,11 +75,27 @@ on-database table statements fill = do
 
 filled: Grammar -> Ref (Conn ReadWrite) -> String -> [IO] Result Error Scope
 filled table db fill = do
+  _ <-? stand-in-for db functions
   _ <-? sqlite/exec-script db tables
   _ <-? sqlite/exec-script db fill
-  known-schema <-? schema/read db
+  known-schema <-? schema/read db functions
   let (found, _, _) = typed (checked table known-schema) typings
   Ok (outermost table found)
+
+-- | Functions of a program.
+functions: List Declared
+functions =
+  let
+    held = \holds -> Held { holds, typed = None, nullable = False }
+    truth = Held { holds = Whole, typed = Some "Bool", nullable = False }
+    maybe = \holds -> Held { holds, typed = None, nullable = True }
+    one = \name arguments gives -> Declared
+      { name, arguments = map (\each -> Argument { label = None, held = each }) arguments, repeats = False, gives, is-pure = True, can-fail = False }
+    tally = one "tallied" [held Anything] (held Whole)
+    noise = one "noisy" [held Words] (held Words)
+  in [one "slugged" [held Words] (held Words), one "halved" [held Fraction] (maybe Fraction), one "packed" [maybe Raw, held Whole] (held Raw)
+    , one "is_odd" [held Whole] truth, one "whatever" [held Anything] (held Anything), one "regexp" [held Words, held Words] truth
+    , Declared { ..tally, repeats = True }, Declared { ..noise, is-pure = False }]
 
 typings: List Typing
 typings =
@@ -110,14 +128,16 @@ compared table scope db sql = do
     statement = read table (tokens sql)
     names = map (\one -> option/from "?" one) described.parameters
     found = types-of scope statement (map (\name -> (name, None)) names)
-    used = map name-of (option/maybe [] (uses scope) statement)
+    used = list/filter-map name-of (option/maybe [] (uses scope) statement)
     unread = (if option/is-none statement then ["the tool can't read it"] else [])
       <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["the tool doesn't see ", name])) names
   its <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
   Ok (Tried { ..its, claims = list/zip-with found-claim names found <> its.claims, wrong = list/nub (unread <> its.wrong) })
 
-name-of: Use -> String
-name-of one = one.parameter
+name-of: Use -> Option String
+name-of one = case one of
+  Use parameter _ -> Some parameter
+  Misuse _ -> None
 
 -- | Run a statement with other values in each turn. The claims are those of the first.
 each-turn: Scope -> Option Statement -> Description -> Ref (Conn ReadWrite) -> String -> List String -> List Int -> [IO] Result Error Tried
@@ -282,6 +302,7 @@ tables = string/join
   , "CREATE INDEX weights ON pet (weight)"
   , "CREATE INDEX halves ON pet (owner / 2, coalesce(weight, 1))"
   , "CREATE INDEX casts ON pet (CAST(owner AS REAL), abs(weight))"
+  , "CREATE INDEX slugs ON pet (slugged(name), halved(weight))"
   , "CREATE UNIQUE INDEX pairs ON other (id, name)"
   , "CREATE INDEX numbers ON loose (n, name)"
   , "CREATE VIEW named AS SELECT id, name FROM person"

@@ -70,6 +70,8 @@
     {"type_name":"Stars","named_for":"book.rating"},
     {"type_name":"Extra","named_for":"book.extra"}
   ],
+  "SqliteFunctionFact": [],
+  "SqliteArgumentFact": [],
   "SqliteEnumFact": [
     {"type_name":"State","table_name":"book","column_name":"state"},
     {"type_name":"Mood","table_name":"visit","column_name":"mood"}

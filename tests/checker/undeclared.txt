@@ -1,0 +1,2 @@
+tests/checker/functions-schema.sql:8: no such function: slug. If the program has it, say so, as in "-- function: slug(TEXT) TEXT"
+exit 1

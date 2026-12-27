@@ -14,6 +14,8 @@ import data/string as string
 import meta/derive/eq
 import text/scan as scan
 
+import checker/declared (stand-in-for, stood-in)
+import checker/functions (Declared)
 import checker/schema (Column, Index, Ordinary, Part, Reference, Table)
 import checker/schema as schema
 import checker/source (error-line)
@@ -51,16 +53,16 @@ if-such rows = case rows of
 
 -- | What goes wrong if some SQL runs on a database like this one, but with rows. Each problem
 -- comes with the line that it's about.
-trial: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List (Nat, String))
-trial db sql =
+trial: Ref (Conn ReadWrite) -> List Declared -> String -> [IO] Result Error (List (Nat, String))
+trial db functions sql =
   let (skips, wrong) = skipped sql
   in if not (list/is-empty wrong) then Ok wrong else if list/elem "rows" skips then Ok [] else do
-    before <-? schema/read db
+    before <-? schema/read db functions
     let tables = list/filter takes-rows before.tables
     if list/is-empty tables then Ok [] else do
-      plain <-? on-copy db tables sql skips Plain
+      plain <-? on-copy db functions tables sql skips Plain
       -- The other kinds have the same trouble as well
-      if list/is-empty plain then with-each db tables sql skips [Nulls, Alike, Others] else Ok plain
+      if list/is-empty plain then with-each db functions tables sql skips [Nulls, Alike, Others] else Ok plain
 
 takes-rows: Table -> Bool
 takes-rows table = table.shape == Ordinary && not (string/has-prefix "sqlite_" table.name)
@@ -81,23 +83,24 @@ skipped sql =
     Err problem -> Some problem
     Ok _ -> None) said)
 
-with-each: Ref (Conn ReadWrite) -> List Table -> String -> List String -> List Rows -> [IO] Result Error (List (Nat, String))
-with-each db tables sql skips kinds = case kinds of
+with-each: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> List Rows -> [IO] Result Error (List (Nat, String))
+with-each db functions tables sql skips kinds = case kinds of
   [] -> Ok []
   rows : rest -> do
-    here <-? (if list/elem (skip-word rows) skips then Ok [] else on-copy db tables sql skips rows)
-    others <-? with-each db tables sql skips rest
+    here <-? (if list/elem (skip-word rows) skips then Ok [] else on-copy db functions tables sql skips rows)
+    others <-? with-each db functions tables sql skips rest
     Ok (list/append here others)
 
-on-copy: Ref (Conn ReadWrite) -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
-on-copy db tables sql skips rows = do
+on-copy: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on-copy db functions tables sql skips rows = do
   copy <-? sqlite/open-in-memory
-  outcome <- on db (borrow copy) tables sql skips rows
+  outcome <- on db (borrow copy) functions tables sql skips rows
   sqlite/close copy
   outcome
 
-on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
-on db copy tables sql skips rows = do
+on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on db copy functions tables sql skips rows = do
+  _ <-? stand-in-for copy functions
   _ <-? sqlite/backup db copy
   _ <-? sqlite/pragma copy "foreign_keys = OFF"
   fill copy tables rows
@@ -105,9 +108,9 @@ on db copy tables sql skips rows = do
   _ <-? remember copy tables
   outcome <- sqlite/transaction copy (\_ -> sqlite/exec-script copy sql)
   case outcome of
-    Err failed -> Ok [(error-line sql failed, string/concat-all ["it fails", if-such rows, ": ", sqlite/message failed, unless "that can't happen" (skip-word rows)])]
+    Err failed -> Ok [(error-line sql failed, string/concat-all ["it fails", if-such rows, ": ", sqlite/message failed, stood-in functions sql, unless "that can't happen" (skip-word rows)])]
     Ok _ -> do
-      after <-? schema/read copy
+      after <-? schema/read copy functions
       -- To make a value fit, a migration has to change it
       lost <-? (if rows == Others || list/elem "losses" skips then Ok [] else losses copy after.tables tables)
       again <-? (if list/elem "losses" skips then Ok [] else repeated copy)

@@ -42,6 +42,10 @@ is() {
 
 says mistakes.txt "$folder/none.json" --schema $tests/schema.sql --statements $tests/mistakes.sql
 says types.txt "$folder/none.json" --schema $tests/types-schema.sql --statements $tests/types.sql
+says functions.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/functions.sql
+says declared.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/declared.sql
+says undeclared.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/undeclared.sql
+says effects.txt "$folder/none.json" --schema $tests/effects-schema.sql --statements $tests/functions.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
 for kind in names numbers words sql references keyless different; do
@@ -50,6 +54,8 @@ for kind in names numbers words sql references keyless different; do
 done
 says migrations/rows.txt "$folder/none.json" --schema $tests/migrations/rows.sql \
     --migrations $tests/migrations/rows/*.sql
+says migrations/functions.txt "$folder/none.json" --schema $tests/migrations/functions-schema.sql \
+    --migrations $tests/migrations/functions/*.sql --statements $tests/migrations/functions.sql
 says usage.txt --statements $tests/mistakes.sql
 says usage.txt "$folder/none.json" --statements $tests/mistakes.sql
 says help.txt --help

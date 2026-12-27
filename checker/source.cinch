@@ -15,8 +15,17 @@
 -- Some comments stand by themselves. `-- table: person` asks for the types of a table,
 -- `-- type: message.flags Flags` gives a column its type for every statement, and
 -- `-- enum: event.kind Kind` makes a type of the texts that a CHECK allows.
+--
+--   -- function: slug(title TEXT) TEXT
+--   -- function: fetched(url TEXT) [IO] BLOB? or error
+--   -- function: joined(TEXT, ANY...) TEXT
+--
+-- These say what functions the program has for SQL, in the schema too. One with effects has an
+-- `[IO]`, as in Cinch, and one that can fail ends with `or error`. The last argument can have
+-- three dots, and be there any number of times.
 
 import data/bytes as bytes
+import data/char as char
 import data/list as list
 import data/option as option
 import data/string as string
@@ -30,8 +39,8 @@ import checker/values (
 import sqlite (Error, Failed, Failure)
 import sqlite/error (line-at)
 
-export Given (..), Asked (..), Wanted (..), Typing (..), Source (..), Place (..), Problem (..)
-export read, shown, error-line
+export Given (..), Asked (..), Wanted (..), Typing (..), Promised (..)
+export Source (..), Place (..), Problem (..), read, shown, error-line
 
 -- | What a comment says of a parameter or a column. A statement with one column needn't
 -- name it.
@@ -70,7 +79,19 @@ data Typing =
   , place: Place
   }
 
-data Source = { tables: List Wanted, types: List Typing, statements: List Asked }
+-- | A function that the program has for SQL.
+data Promised =
+  { name: String
+  , takes: List Given
+  , repeats: Bool
+  -- ^ whether the last argument can be there any number of times
+  , gives: Given
+  , is-pure: Bool
+  , can-fail: Bool
+  , place: Place
+  }
+
+data Source = { tables: List Wanted, types: List Typing, functions: List Promised, statements: List Asked }
 
 data Problem = { place: Place, why: String }
 
@@ -93,17 +114,20 @@ data Reading =
   , draft: Option Draft
   , tables: List Wanted
   , types: List Typing
+  , functions: List Promised
   , statements: List Asked
   , problems: List Problem
-  -- ^ all four backwards
+  -- ^ all five backwards
   }
 
 read: (file: String) -> String -> (Source, List Problem)
 read file text =
   let
-    begun = Reading { file, draft = None, tables = [], types = [], statements = [], problems = [] }
+    begun = Reading { file, draft = None, tables = [], types = [], functions = [], statements = [], problems = [] }
     ended = finished (from-line 1 (scan/string-split-on "\n" text) begun)
-  in (Source { tables = list/reverse ended.tables, types = list/reverse ended.types, statements = list/reverse ended.statements }, list/reverse ended.problems)
+  in (Source
+    { tables = list/reverse ended.tables, types = list/reverse ended.types, functions = list/reverse ended.functions
+    , statements = list/reverse ended.statements }, list/reverse ended.problems)
 
 from-line: Nat -> List String -> Reading -> Reading
 from-line number lines reading = case lines of
@@ -120,6 +144,11 @@ with-line number line reading = case directive line of
     in { ..before, tables = list/append (list/reverse (map (\table -> Wanted { table, place = Place { file = before.file, line = number } }) (listed names))) before.tables }
   Some ("type", rest) -> typed-columns number False rest (finished reading)
   Some ("enum", rest) -> typed-columns number True rest (finished reading)
+  Some ("function", rest) ->
+    let before = finished reading
+    in case promised (Place { file = before.file, line = number }) rest of
+      Ok one -> { ..before, functions = one : before.functions }
+      Err all -> list/foldl (\so-far why -> problem number why so-far) before all
   Some (word, rest) -> about number word rest reading
   None -> case reading.draft of
     Some draft ->
@@ -158,6 +187,61 @@ typing place is-made text =
           else Ok (Typing { table, column, holds, typed = its.typed, is-made, place })
       _ -> Err wrong
 
+-- | A comment such as `-- function: slug(title TEXT) TEXT`.
+promised: Place -> String -> Result (List String) Promised
+promised place text =
+  let wrong = string/concat-all ["\"", text, "\" should be a function with its types, as in \"slug(title TEXT) TEXT\""]
+  in case (cut "(" text, cut ")" text) of
+    (Some (name, _), Some (before, after)) | is-name (scan/string-strip name) ->
+      let
+        inside = listed (string/slice before (string/length name + 1) (string/length before))
+        repeats = option/maybe False (string/has-suffix "...") (list/last inside)
+        (is-pure, result) = case scan/string-words after of
+          "[IO]" : rest -> (False, rest)
+          rest -> (True, rest)
+        (can-fail, type-of) = case list/reverse result of
+          error : or : rest | is-same error "ERROR" && is-same or "OR" -> (True, list/reverse rest)
+          _ -> (False, result)
+        (takes, misread) = each-given (argument wrong) (if repeats then without-dots inside else inside)
+      in case (misread, given-back wrong (scan/string-unwords type-of)) of
+        ([], Ok gives) -> Ok (Promised { name = scan/string-downcase-ascii (scan/string-strip name), takes, repeats, gives, is-pure, can-fail, place })
+        (_, Ok _) -> Err misread
+        (_, Err why) -> Err (list/nub (list/append misread [why]))
+    _ -> Err [wrong]
+
+is-same: String -> String -> Bool
+is-same one other = scan/string-upcase-ascii one == other
+
+-- | The parts of a text before and after the first of some sign.
+cut: String -> String -> Option (String, String)
+cut sign text = case scan/string-split-on sign text of
+  before : rest | not (list/is-empty rest) -> Some (before, string/join rest sign)
+  _ -> None
+
+is-name: String -> Bool
+is-name name = case string/unpack name of
+  first : rest -> (char/is-ascii-alpha first || first == '_') && list/all (\c -> char/is-ascii-alpha-numeric c || c == '_') rest
+  [] -> False
+
+-- | The arguments of a function without the three dots of the last.
+without-dots: List String -> List String
+without-dots all = case all of
+  [last] -> [string/slice last 0 (nat-less (string/length last) 3)]
+  one : rest -> one : without-dots rest
+  [] -> []
+
+argument: String -> String -> Result String Given
+argument wrong text = case type-in wrong text of
+  Ok its | its.holds == Some RawWords -> Err "UTF8 is only for the parameters of statements: a function that takes text has TEXT"
+  Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
+  Err why -> Err why
+
+-- | The type of what a function gives, which has no name.
+given-back: String -> String -> Result String Given
+given-back wrong text = case argument wrong text of
+  Ok its | option/is-some its.name -> Err wrong
+  other -> other
+
 problem: Nat -> String -> Reading -> Reading
 problem line why reading = { ..reading, problems = Problem { place = Place { file = reading.file, line }, why } : reading.problems }
 
@@ -171,7 +255,7 @@ directive line =
         start = string/concat word ":"
         said = scan/string-strip (scan/string-drop 2 text)
       in if string/has-prefix start said then Some (word, scan/string-strip (string/slice said (string/length start) (string/length said))) else None)
-      ["name", "table", "type", "enum", "row", "takes", "gives"]
+      ["name", "table", "type", "enum", "function", "row", "takes", "gives"]
 
 -- | Whether a line has no SQL.
 is-silent: String -> Bool
@@ -181,8 +265,12 @@ listed: String -> List String
 listed text = list/filter (\one -> one /= "") (map scan/string-strip (scan/string-split-on "," text))
 
 given-in: String -> String -> (List Given, List String)
-given-in word text =
-  let read-all = map (given word) (listed text)
+given-in word text = each-given (given word) (listed text)
+
+-- | Those that can be read, and what's wrong with the others.
+each-given: (String -> Result String Given) -> List String -> (List Given, List String)
+each-given act all =
+  let read-all = map act all
   in (list/filter-map (\one -> case one of
     Ok found -> Some found
     Err _ -> None) read-all, list/filter-map (\one -> case one of
@@ -205,7 +293,7 @@ type-in complaint text =
     words = scan/string-words text
     last = option/from "" (list/last words)
     nullable = string/has-suffix "?" last
-    name = if nullable then string/slice last 0 (nat-before (string/length last)) else last
+    name = if nullable then string/slice last 0 (nat-less (string/length last) 1) else last
     before = option/from [] (list/init words)
     class-of = \word -> class-named (scan/string-upcase-ascii word)
     is-as = \word -> scan/string-upcase-ascii word == "AS"
@@ -233,8 +321,8 @@ plain-class name = case name of
   "Value" -> Some Anything
   _ -> None
 
-nat-before: Nat -> Nat
-nat-before size = if size > 0 then size - 1 else 0
+nat-less: Nat -> Nat -> Nat
+nat-less size count = if size >= count then size - count else 0
 
 -- | Complete the statement that has begun, if there's one.
 finished: Reading -> Reading

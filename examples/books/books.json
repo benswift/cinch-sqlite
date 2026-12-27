@@ -31,6 +31,8 @@
     {"type_name":"AuthorId","named_for":"author.id"},
     {"type_name":"BookId","named_for":"book.id"}
   ],
+  "SqliteFunctionFact": [],
+  "SqliteArgumentFact": [],
   "SqliteEnumFact": [
     {"type_name":"State","table_name":"book","column_name":"state"}
   ],

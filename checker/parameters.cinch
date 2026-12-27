@@ -10,11 +10,11 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/functions (taken)
+import checker/functions (Declared, declared-as, expected-by, is-strict, lacks, taken)
 import checker/infer (
   changed, clauses-of, in-brackets, item-width, returning, value-of, values-in, width, with-tables
 )
-import checker/possible (Possible, meant, of-class, truth)
+import checker/possible (Possible, classes, described, meant, of-held)
 import checker/schema (Column, Schema, Table)
 import checker/schema as schema
 import checker/scope (Scope)
@@ -31,10 +31,13 @@ import checker/values (
   type-name
 )
 
-export Use (..), Slot (..), Nulls (..), types-of, uses, with-types, bare
+export Use (..), Slot (..), Nulls (..), types-of, uses, misuses, with-types, bare
 
--- | A parameter in one of the places where it's used.
-data Use = { parameter: String, slot: Slot }
+-- | What a statement does with its parameters, and what can't work whatever they are.
+data Use
+  | Use String Slot
+  -- ^ a parameter in one of the places where it's used
+  | Misuse String
 
 -- | What a value in some place of a statement is for.
 data Slot =
@@ -89,7 +92,15 @@ given-type (name, given) = case given of
   None -> None
 
 slot-of: String -> Use -> Option Slot
-slot-of name one = if one.parameter == name then Some one.slot else None
+slot-of name one = case one of
+  Use parameter slot | parameter == name -> Some slot
+  _ -> None
+
+-- | What's wrong with a statement's calls of the program's functions.
+misuses: Scope -> Option Statement -> List String
+misuses scope statement = list/nub (list/filter-map (\one -> case one of
+  Misuse why -> Some why
+  _ -> None) (option/maybe [] (uses scope) statement))
 
 uses: Scope -> Statement -> List Use
 uses scope statement = case statement of
@@ -162,15 +173,19 @@ in-expr: Scope -> List Slot -> Expr -> List Use
 in-expr scope slots expr =
   let slot = option/from anywhere (list/head slots)
   in case expr of
-    Placeholder parameter -> [Use { parameter, slot }]
+    Placeholder parameter -> [Use parameter slot]
     Unary sign one -> in-expr scope [signed sign slot] one
     Binary sign one other ->
       let (left, right) = operands scope slot sign one other
       in in-expr scope left one <> in-expr scope right other
     Is _ one other -> in-expr scope (matching scope Tested other) one <> in-expr scope (matching scope Tested one) other
-    Like _ how one pattern escape ->
-      let text = Slot { ..takes Words (scan/string-upcase-ascii how), firm = True }
-      in in-expr scope [text] one <> in-expr scope [text] pattern <> in-all scope text escape
+    Like _ how one pattern escape -> case declared-as scope.schema.functions how of
+      Some its ->
+        let slots = own-slots its [pattern, one]
+        in in-expr scope (list/take 1 slots) pattern <> in-expr scope (list/drop 1 slots) one <> own-misuses scope its [pattern, one]
+      None ->
+        let text = Slot { ..takes Words (scan/string-upcase-ascii how), firm = True }
+        in in-expr scope [text] one <> in-expr scope [text] pattern <> in-all scope text escape
     Between _ one low high ->
       let its = matching scope Useless one
       in in-expr scope [shared scope anywhere [low, high]] one <> in-expr scope its low <> in-expr scope its high
@@ -190,10 +205,43 @@ in-expr scope slots expr =
     Cast one name -> in-expr scope [Slot { ..anywhere, holds = affinity name, nulls = slot.nulls, beside = "CAST" }] one
     Collate one _ -> in-expr scope [if option/is-some slot.holds then slot else takes Words "COLLATE"] one
     Calls call ->
-      in-each scope (argument-slots scope slot call) call.arguments <> in-all scope condition call.filter <> in-all scope anywhere call.order
+      (case declared-as scope.schema.functions call.function of
+        Some its -> in-each scope (own-slots its call.arguments) call.arguments <> own-misuses scope its call.arguments
+        None -> in-each scope (argument-slots scope slot call) call.arguments) <> in-all scope condition call.filter <> in-all scope anywhere call.order
         <> list/concat-map (\window -> in-window scope window) call.over
     Vector all -> in-each scope slots all
     _ -> []
+
+-- | What the program's own functions take, which is nothing else than they declare.
+own-slots: Declared -> List Expr -> List Slot
+own-slots its arguments = map (\(_, held) -> own-slot its.name held) (expected-by its arguments)
+
+own-slot: String -> Held -> Slot
+own-slot name held = Slot
+  { ..takes held.holds (name <> "(…)"), typed = held.typed, firm = True, nulls = if is-strict held then Useless else Tested }
+
+own-misuses: Scope -> Declared -> List Expr -> List Use
+own-misuses scope its arguments =
+  if lacks its (list/length-nat arguments) then [Misuse (string/concat-all ["wrong number of arguments to function ", its.name, "()"])]
+    else list/filter-map (\(one, held) -> own-misuse scope its.name one held) (expected-by its arguments)
+
+-- | What else a parameter is used for is compared with its place here, so that leaves it out.
+own-misuse: Scope -> String -> Expr -> Held -> Option Use
+own-misuse scope name one held = case one of
+  Placeholder _ -> None
+  _ -> option/map (\why -> Misuse why) (unfit name held (called one) (value-of scope one))
+
+-- | Why a function can't take an argument, if that's sure.
+unfit: String -> Held -> String -> Possible -> Option String
+unfit name held what value =
+  let
+    known = classes value
+    wrong found = Some (string/concat-all [name, "(…) takes ", type-name held.holds held.typed, ", and ", what, " is ", found])
+  in case (held.typed, value.typed) of
+    _ | list/is-empty known || value.any || held.holds == Anything -> None
+    _ | not (list/any (\one -> one == held.holds || (one == Whole && held.holds == Fraction)) known) -> wrong (described value)
+    (Some wanted, Some found) | wanted /= found -> wrong found
+    _ -> None
 
 in-branches: Scope -> List Slot -> Slot -> List (Expr, Expr) -> List Use
 in-branches scope tested slot branches = case branches of
@@ -490,13 +538,9 @@ suits said is-stored holds =
   said == holds || said == Anything || holds == Anything || (said == RawWords && holds == Words)
     || (said == Whole && holds == Fraction) || (said == Fraction && holds == Whole && not is-stored)
 
--- | What's known in a statement whose parameters have types. A program can give a `Value`,
--- which is what ANY stands for, that is NULL.
+-- | What's known in a statement whose parameters have types.
 with-types: Scope -> List (String, Held) -> Scope
-with-types scope types = Scope { ..scope, parameters = map (\(name, one) -> (name, value-held one)) types }
-
-value-held: Held -> Possible
-value-held one = Possible { ..if one.typed == Some "Bool" then truth else of-class one.holds, typed = one.typed, null = one.nullable || one.holds == Anything }
+with-types scope types = Scope { ..scope, parameters = map (\(name, one) -> (name, of-held one)) types }
 
 -- | A parameter's name without its sign.
 bare: String -> String

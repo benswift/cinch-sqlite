@@ -80,6 +80,8 @@
   "SqliteIndexColumnFact": [],
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
+  "SqliteFunctionFact": [],
+  "SqliteArgumentFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

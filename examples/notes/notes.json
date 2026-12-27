@@ -34,6 +34,8 @@
   "SqliteTypeFact": [
     {"type_name":"Day","named_for":"note.due"}
   ],
+  "SqliteFunctionFact": [],
+  "SqliteArgumentFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

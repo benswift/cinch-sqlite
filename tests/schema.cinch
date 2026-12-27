@@ -26,7 +26,7 @@ main = do
 tables: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 tables db = do
   _ <-? sqlite/exec-script db "CREATE TABLE a (i INT) STRICT; CREATE TABLE b (i INT PRIMARY KEY) WITHOUT ROWID; CREATE VIEW c AS SELECT i FROM a; CREATE VIRTUAL TABLE d USING fts5 (words); CREATE TRIGGER e AFTER INSERT ON a BEGIN DELETE FROM b; END"
-  found <-? schema/read db
+  found <-? schema/read db []
   Ok [assert-eq "each with its shape"
          ["a Ordinary strict", "b Ordinary keyed", "c View keyed", "d Virtual"]
          (map outline found.tables)
@@ -40,7 +40,7 @@ outline one = string/concat-all
 columns: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 columns db = do
   _ <-? sqlite/exec-script db "CREATE TABLE s (id INTEGER PRIMARY KEY, a INT NOT NULL DEFAULT 5, b TEXT DEFAULT (upper('x')), c REAL AS (a + 1), d BLOB, e ANY NOT NULL) STRICT; CREATE TABLE k (p TEXT, q INT, x INT, PRIMARY KEY (q, p)) STRICT; CREATE TABLE down (id INTEGER PRIMARY KEY DESC) STRICT; CREATE TABLE loose (id INTEGER PRIMARY KEY, n INTEGER NOT NULL, t); CREATE TABLE text_key (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE w USING fts5 (words); CREATE TABLE folded (a TEXT COLLATE NOCASE, b TEXT, UNIQUE (a COLLATE RTRIM)) STRICT; CREATE VIEW seen AS SELECT a FROM folded"
-  found <-? schema/read db
+  found <-? schema/read db []
   Ok [assert-eq "a STRICT table"
          ["id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null"] (of-table found "s")
      , assert-eq "a key of two columns" ["p TEXT not-null key-2", "q INTEGER not-null key-1", "x INTEGER"] (of-table found "k")
@@ -67,7 +67,7 @@ shown one = string/concat-all
 linked: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 linked db = do
   _ <-? sqlite/exec-script db "CREATE TABLE o (a INT, b TEXT UNIQUE, PRIMARY KEY (a, b)) STRICT; CREATE TABLE p (x INT, y TEXT, z INT REFERENCES o ON DELETE CASCADE, FOREIGN KEY (x, y) REFERENCES o (a, b)) STRICT; CREATE INDEX some ON p (x DESC, y COLLATE NOCASE) WHERE x > 3; CREATE UNIQUE INDEX sum ON p (x + 1)"
-  found <-? schema/read db
+  found <-? schema/read db []
   let
     indexes name = case schema/table-named found name of
       Some table -> map index table.indexes
@@ -98,7 +98,7 @@ link one = string/concat-all [one.column, " -> ", option/from "?" one.parent-col
 skipping: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 skipping db = do
   _ <-? sqlite/exec-script db "CREATE TABLE a (i INT UNIQUE ON CONFLICT IGNORE); CREATE TABLE b (i INT UNIQUE ON CONFLICT REPLACE, ignore INT); CREATE TABLE c (i INT); CREATE TRIGGER c1 BEFORE INSERT ON C WHEN new.i > 5 BEGIN SELECT raise ( ignore ); END; CREATE TABLE d (i INT); CREATE TRIGGER d1 AFTER INSERT ON d BEGIN SELECT raise(ABORT, 'IGNORE'); DELETE FROM c; END"
-  found <-? schema/read db
+  found <-? schema/read db []
   Ok [assert-eq "by a constraint or a trigger" ["a", "c"] (list/filter-map skipping-name found.tables)]
 
 skipping-name: Table -> Option String

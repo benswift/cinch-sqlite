@@ -12,10 +12,12 @@ import data/string as string
 import text/scan as scan
 
 import checker/tokens (Blob, Decimal, Kind, Number, Text, and-then)
-import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, affinity, class-name)
+import checker/values (
+  Anything, Class, Fraction, Held, Raw, RawWords, Whole, Words, affinity, class-name
+)
 
 export Possible (..), nothing, null, unknown, whole-from, truth, always, counted, number, fraction,
-  text, blob, of-class, literal, negative
+  text, blob, of-class, of-held, literal, negative
 export classes, claimed, meant, described, could-be, or-null, never-null, because, as-number,
   within, is-constant
 export either, any-of, narrower, same, widened
@@ -102,6 +104,10 @@ of-class class = case class of
   Raw -> blob
   RawWords -> text
   Anything -> { ..unknown "", null = False, any = True }
+
+-- | A value of a type that the file gives. For ANY a program has a `Value`, which can be NULL.
+of-held: Held -> Possible
+of-held one = Possible { ..if one.typed == Some "Bool" then truth else of-class one.holds, typed = one.typed, null = one.nullable || one.holds == Anything }
 
 or-null: Possible -> Possible
 or-null one = { ..one, null = True }

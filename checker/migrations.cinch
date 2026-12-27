@@ -10,10 +10,12 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
+import checker/declared (declared-in, stand-in-for, stood-in, with-hint)
+import checker/functions (Declared)
 import checker/schema (Made, is-same, made-by)
 import checker/source (Place, Problem, error-line)
 import checker/tokens (
-  Kind, Parameter, Quoted, Sign, Token, Word, any-word, is-sign, is-word, named, tokens
+  Kind, Parameter, Piece, Quoted, Sign, Token, Word, any-word, is-word, named, pieces-of, tokens
 )
 import checker/trial (trial)
 import sqlite (Conn, Error, Migration, Migrations, ReadWrite, Text)
@@ -40,12 +42,9 @@ data File =
   , pieces: List Piece
   }
 
--- | A statement of a file, and the line on which it begins.
-data Piece = { line: Nat, tokens: List Token }
-
 -- | Check the files, given a database that the schema files made.
-history: forall access. Ref (Conn access) -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
-history schema schemas files known = case in-order files of
+history: forall access. Ref (Conn access) -> List Declared -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
+history schema functions schemas files known = case in-order files of
   Err problems -> Err problems
   Ok ordered -> case list/concat-map misplaced ordered of
     _ : _ -> Err (list/concat-map misplaced ordered)
@@ -55,11 +54,13 @@ history schema schemas files known = case in-order files of
         Err failed -> Err [at-end ordered (sqlite/message failed)]
         Ok db -> do
           ready <- sqlite/pragma (borrow db) "foreign_keys = OFF"
-          outcome <- run-all (borrow db) schema schemas ordered known
+          added <- stand-in-for (borrow db) functions
+          outcome <- run-all (borrow db) functions schema schemas ordered known
           sqlite/close db
-          case ready of
-            Ok _ -> outcome
-            Err failed -> Err [at-end ordered (sqlite/message failed)]
+          case (ready, added) of
+            (Ok _, Ok _) -> outcome
+            (Err failed, _) -> Err [at-end ordered (sqlite/message failed)]
+            (_, Err failed) -> Err [at-end ordered (sqlite/message failed)]
 
 at: File -> Nat -> String -> Problem
 at file line why = Problem { place = Place { file = file.path, line }, why }
@@ -121,39 +122,6 @@ gaps number files = case files of
     if file.number == string/from-nat number then gaps (number + 1) rest else
       [at file 1 (string/concat-all ["this should be migration ", string/from-nat number, ". They're numbered from 1, without gaps, and no two have the same number"])]
 
--- Their statements
-
-pieces-of: String -> List Piece
-pieces-of sql = divided sql (tokens sql) []
-
--- | Divide the words of a file into statements. In a trigger, a semicolon ends one of its own
--- statements, unless END is before it and another semicolon before that.
-divided: String -> List Token -> List Token -> List Piece
-divided sql left backwards = case left of
-  [] -> piece sql backwards
-  one : rest ->
-    if is-sign ";" one && (not (is-trigger (list/reverse backwards)) || is-ended backwards) then list/append (piece sql backwards) (divided sql rest [])
-      else divided sql rest (one : backwards)
-
-piece: String -> List Token -> List Piece
-piece sql backwards = case list/reverse backwards of
-  [] -> []
-  first : rest -> [Piece { line = 1 + breaks (string/slice sql 0 first.start), tokens = first : rest }]
-
-breaks: String -> Nat
-breaks text = list/foldl (\total c -> if c == '\n' then total + 1 else total) 0 (string/unpack text)
-
-is-trigger: List Token -> Bool
-is-trigger words = case words of
-  create : temporary : trigger : _ | is-word "CREATE" create && any-word ["TEMP", "TEMPORARY"] temporary -> is-word "TRIGGER" trigger
-  create : trigger : _ -> is-word "CREATE" create && is-word "TRIGGER" trigger
-  _ -> False
-
-is-ended: List Token -> Bool
-is-ended backwards = case backwards of
-  last : before : _ -> is-word "END" last && is-sign ";" before
-  _ -> False
-
 -- | What a migration can't have, because of how migrations run.
 misplaced: File -> List Problem
 misplaced file = list/filter-map (misplaced-in file) file.pieces
@@ -193,8 +161,8 @@ spelt one =
 
 -- Running them
 
-run-all: forall access. Ref (Conn ReadWrite) -> Ref (Conn access) -> List (String, String) -> List File -> Known -> [IO] Result (List Problem) Migrations
-run-all db schema schemas files known = do
+run-all: forall access. Ref (Conn ReadWrite) -> List Declared -> Ref (Conn access) -> List (String, String) -> List File -> Known -> [IO] Result (List Problem) Migrations
+run-all db functions schema schemas files known = do
   old <- steps-in db known.before
   -- The last can still change, because nobody knows whether a database has run it
   let settled = option/from [] (list/init (option/from [] old))
@@ -205,7 +173,7 @@ run-all db schema schemas files known = do
         Some all -> Ok (altered (released-as name) files all)
         None -> Err [Problem { place = Place { file = name, line = 1 }, why = "it isn't a snapshot" }]
     None -> Ok [])
-  outcome <- run-each db (map (\one -> one.checksum) settled) files [] []
+  outcome <- run-each db functions (map (\one -> one.checksum) settled) files [] []
   case (changed, outcome) of
     (Err problems, _) -> Err problems
     (_, Err problems) -> Err problems
@@ -224,20 +192,20 @@ run-all db schema schemas files known = do
 
 -- | Run the files, and collect what's wrong with those that only work without rows. Those that
 -- the snapshot has, with others after them, have been tried before.
-run-each: Ref (Conn ReadWrite) -> (tried: List String) -> List File -> List Migration -> List Problem -> [IO] Result (List Problem) (List Migration, List Problem)
-run-each db tried files steps troubles = case files of
+run-each: Ref (Conn ReadWrite) -> List Declared -> (tried: List String) -> List File -> List Migration -> List Problem -> [IO] Result (List Problem) (List Migration, List Problem)
+run-each db functions tried files steps troubles = case files of
   [] -> Ok (list/reverse steps, troubles)
   file : rest -> do
-    found <- (if list/elem (checksum file) tried then [] else with-rows db file)
+    found <- (if list/elem (checksum file) tried then [] else with-rows db functions file)
     outcome <- run db file
     case outcome of
-      Ok step -> run-each db tried rest (step : steps) (list/append troubles found)
+      Ok step -> run-each db functions tried rest (step : steps) (list/append troubles found)
       -- What happens with rows says no more than this
       Err problem -> Err (list/append troubles [problem])
 
-with-rows: Ref (Conn ReadWrite) -> File -> [IO] List Problem
-with-rows db file = do
-  found <- trial db file.sql
+with-rows: Ref (Conn ReadWrite) -> List Declared -> File -> [IO] List Problem
+with-rows db functions file = do
+  found <- trial db functions file.sql
   case found of
     Ok all -> map (\(line, why) -> at file line why) all
     Err failed -> [at file 1 (string/concat "it can't be tried with rows: " (sqlite/message failed))]
@@ -250,7 +218,7 @@ run db file = do
   broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
   shape <- migration/shape db
   case (run, (broken, shape)) of
-    (Err failed, _) -> Err (at file (error-line file.sql failed) (sqlite/message failed))
+    (Err failed, _) -> Err (at file (error-line file.sql failed) (with-hint failed))
     (_, (Err failed, _)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
     (_, (_, Err failed)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
     (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "it leaves rows in " one))
@@ -317,26 +285,33 @@ rehearse db snapshot = do
     Err failed -> Err (sqlite/message failed)
     Ok copy -> do
       steps <- steps-in (borrow copy) snapshot
+      found <- declared-in (borrow copy) snapshot
       shape <- sqlite/query-opt (borrow copy) (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
-      outcome <- (case (steps, shape) of
-        (Some all, Ok shape) | not (list/is-empty all) -> do
-          run <- rehearse-on db (borrow copy) (Migrations { steps = all, shape })
+      outcome <- (case (steps, (shape, found)) of
+        (Some all, (Ok shape, Ok functions)) | not (list/is-empty all) -> do
+          run <- rehearse-on db functions (borrow copy) (Migrations { steps = all, shape })
           case run of
-            Ok found -> Ok found
-            Err failed -> Err (sqlite/message failed)
+            Ok known -> Ok known
+            Err failed -> Err (sqlite/message failed <> stood-in functions (string/join (map sql-of all) ";"))
         _ -> Err "the snapshot has no migrations")
       sqlite/close copy
       outcome
 
-rehearse-on: forall access. Ref (Conn access) -> Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error Rehearsal
-rehearse-on db copy known = do
+sql-of: Migration -> String
+sql-of one = one.sql
+
+rehearse-on: forall access. Ref (Conn access) -> List Declared -> Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error Rehearsal
+rehearse-on db functions copy known = do
+  _ <-? stand-in-for copy functions
   _ <-? sqlite/backup db copy
   lacking <-? sqlite/migrate copy known
   reached <-? made-by copy
   new <-? sqlite/open-in-memory
+  added <- stand-in-for (borrow new) functions
   migrated <- sqlite/migrate (borrow new) known
   made <- made-by (borrow new)
   sqlite/close new
+  _ <-? added
   _ <-? migrated
   goal <-? made
   let steps = known.steps

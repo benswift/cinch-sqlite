@@ -42,6 +42,8 @@
     {"table_name":"pet","key_number":0,"ordinal":0,"column_name":"owner","parent_table":"person","parent_column":"","on_update":"NO ACTION","on_delete":"CASCADE"}
   ],
   "SqliteTypeFact": [],
+  "SqliteFunctionFact": [],
+  "SqliteArgumentFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

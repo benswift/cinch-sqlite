@@ -1,7 +1,7 @@
 -- What SQLite's functions give.
 --
--- This is from their source, and tests/functions.cinch runs them all. A function that isn't
--- here could give anything.
+-- This is from their source, and tests/functions.cinch runs them all. A program can declare
+-- functions of its own. Any other could give anything.
 
 import algebra/semigroup
 import data/list as list
@@ -11,12 +11,61 @@ import data/string as string
 import text/scan as scan
 
 import checker/possible (
-  Possible, any-of, because, blob, counted, fraction, never-null, nothing, null, number, or-null,
-  text, truth, whole-from, within
+  Possible, any-of, because, blob, counted, fraction, never-null, nothing, null, number, of-held,
+  or-null, text, truth, whole-from, within
 )
-import checker/values (Class, Fraction, Whole, Words)
+import checker/values (Anything, Class, Fraction, Held, Whole, Words)
 
+export Declared (..), Argument (..), declared-as, by-declaration, expected-by, is-strict, lacks
 export scalar, with-texts, is-steady, aggregate, windowed, table-columns, taken
+
+-- | A function that the program has for SQL.
+data Declared =
+  { name: String
+  -- ^ in lower case, as SQLite's names don't differ by case
+  , arguments: List Argument
+  , repeats: Bool
+  -- ^ whether the last one can be there any number of times
+  , gives: Held
+  , is-pure: Bool
+  , can-fail: Bool
+  }
+
+data Argument = { label: Option String, held: Held }
+
+-- | The one that a name stands for.
+declared-as: List Declared -> String -> Option Declared
+declared-as all name = list/find (is-called name) all
+
+is-called: String -> Declared -> Bool
+is-called name one = one.name == name
+
+-- | What each of so many arguments is declared to be.
+expected-by: forall a. Declared -> List a -> List (a, Held)
+expected-by one given = expected-from one.arguments one.repeats given
+
+expected-from: forall a. List Argument -> Bool -> List a -> List (a, Held)
+expected-from arguments repeats given = case (arguments, given) of
+  ([last], here : rest) | repeats -> (here, last.held) : expected-from arguments repeats rest
+  (one : others, here : rest) -> (here, one.held) : expected-from others repeats rest
+  _ -> []
+
+-- | Whether so many arguments are too few. SQLite only counts those of a function whose last
+-- one doesn't repeat.
+lacks: Declared -> Nat -> Bool
+lacks one count = count + (if one.repeats then 1 else 0) < list/length-nat one.arguments
+
+-- | Whether a NULL makes a function's result NULL without a call of it.
+is-strict: Held -> Bool
+is-strict one = not (one.nullable || one.holds == Anything)
+
+-- | What a declared function gives for some arguments.
+by-declaration: Declared -> List Possible -> Possible
+by-declaration one given =
+  let
+    result = of-held one.gives
+    is-skipped = list/any (\(value, held) -> value.null && is-strict held) (expected-by one given)
+  in Possible { ..result, null = result.null || is-skipped || lacks one (list/length-nat given) }
 
 -- | The most that a text or a blob can have, in bytes.
 longest: Int

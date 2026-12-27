@@ -1,0 +1,3 @@
+tests/checker/migrations/functions/0002-slugs.sql:5: it fails if rows differ only in their keys: UNIQUE constraint failed: post.slug. The tool can't call slug, and made up what it gives. If that can't happen, say why in a comment, as in "-- skip duplicates: …"
+tests/checker/migrations/functions/0003-strict.sql:7: it fails if there are rows: CHECK constraint failed: slug NOT GLOB '*[^a-z-]*'. The tool can't call slug, and made up what it gives. If that can't happen, say why in a comment, as in "-- skip rows: …"
+exit 1

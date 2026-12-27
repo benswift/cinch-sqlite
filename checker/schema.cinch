@@ -11,6 +11,7 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
+import checker/functions (Declared)
 import checker/possible (Possible, claimed, of-class, unknown)
 import checker/tokens (Token, is-sign, is-word, tokens)
 import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity, is-numeric)
@@ -27,6 +28,8 @@ data Schema =
   { tables: List Table
   , aggregates: List String
   -- ^ the functions that make one row of many, or can
+  , functions: List Declared
+  -- ^ those that the program has
   }
 
 data Shape
@@ -76,8 +79,9 @@ data Reference = { parent: String, on-update: String, on-delete: String, links: 
 
 data Link = { column: String, parent-column: Option String }
 
-read: forall access. Ref (Conn access) -> [IO] Result Error Schema
-read db = do
+-- | The schema of a database, for which the program declares some functions.
+read: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Schema
+read db functions = do
   found <-? sqlite/query db (sqlite/dynamic "SELECT l.name, l.type, l.strict, l.wr, s.sql FROM pragma_table_list l JOIN sqlite_schema s ON s.name = l.name WHERE l.schema = 'main' AND l.type <> 'shadow' AND s.type IN ('table', 'view') ORDER BY l.name" (\row -> do
     name <-? sqlite/text row 0
     kind <-? sqlite/text row 1
@@ -91,7 +95,7 @@ read db = do
     Ok (Table { name, shape, strict, rowid = not keyed && shape /= View, sql, columns = [], indexes = [], references = [], skips = False }))) []
   tables <-? each-ok (complete db) found
   aggregates <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type IN ('a', 'w') ORDER BY name" (\row -> sqlite/text row 0)) []
-  Ok (Schema { tables, aggregates })
+  Ok (Schema { tables, aggregates, functions })
 
 flag: Ref Row -> I32 -> [IO] Result Error Bool
 flag row column = do

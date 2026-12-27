@@ -5,7 +5,7 @@ import data/option as option
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/source (Asked, Given, Place, Source, Typing, Wanted, read, shown)
+import checker/source (Asked, Given, Place, Promised, Source, Typing, Wanted, read, shown)
 import checker/values (Class, class-name)
 import support/check (run-cases)
 
@@ -63,6 +63,41 @@ main = run-cases
              ["born 4 7 [born Date?, id PersonId, the flags INTEGER AS Flags?] [Date] SELECT born FROM person"
              , "named 9 11 [] [BLOB AS Uuid?] SELECT id FROM person"]
              (map asked source.statements)])
+  , Case "functions of the program" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- function: slug(TEXT) TEXT"
+            , "-- function: Or_Else( the text text? ,other TEXT ) text"
+            , "--function:fetched(url TEXT)[IO] BLOB? OR ERROR"
+            , "-- name: one"
+            , "SELECT 1;"
+            , "-- function: joined(TEXT, ANY...) TEXT"
+            , "-- function: later(day Date?, by INTEGER AS Days ...) Date? or error"
+            , "-- function: now_ms() [IO] INTEGER"
+            ] "\n")
+      in [assert-eq "no problems" [] (map shown problems)
+         , assert-eq "each"
+             ["slug(TEXT) TEXT 1", "or_else(the text TEXT?, other TEXT) TEXT 2", "fetched(url TEXT) [IO] BLOB? or error 3", "joined(TEXT, ANY...) TEXT 6"
+             , "later(day Date?, by INTEGER AS Days...) Date? or error 7", "now_ms() [IO] INTEGER 8"]
+             (map promised source.functions)
+         , assert-eq "the statement" ["one 4 5 [] [] SELECT 1"] (map asked source.statements)])
+  , Case "mistakes in functions" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- function: slug"
+            , "-- function: slug(TEXT)"
+            , "-- function: slug TEXT"
+            , "-- function: slug(TEXT TEXT"
+            , "-- function: a slug(TEXT) TEXT"
+            , "-- function: 1slug(TEXT) TEXT"
+            , "-- function: slug(String) TEXT"
+            , "-- function: slug(TEXT...) UTF8"
+            , "-- function: slug(TEXT..., TEXT) TEXT"
+            , "-- function: slug(TEXT) [IO]"
+            , "-- function: slug(TEXT) TEXT error"
+            , "-- function: slug(TEXT) [io] TEXT"
+            , "-- function: slug(...) TEXT"
+            , "-- function: slug(UTF8, I64) the TEXT"
+            ] "\n")
+      in [assert-eq "each is reported" ["people.sql:1: \"slug\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:2: \"slug(TEXT)\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:3: \"slug TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:4: \"slug(TEXT TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:5: \"a slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:6: \"1slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:7: String is called TEXT here", "people.sql:8: UTF8 is only for the parameters of statements: a function that takes text has TEXT", "people.sql:9: \"slug(TEXT..., TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:10: \"slug(TEXT) [IO]\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:11: \"slug(TEXT) TEXT error\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:12: \"slug(TEXT) [io] TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:13: \"slug(...) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:14: UTF8 is only for the parameters of statements: a function that takes text has TEXT", "people.sql:14: I64 is called INTEGER here", "people.sql:14: \"slug(UTF8, I64) the TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\""] (map shown problems), assert-eq "and none is taken" [] (map promised source.functions)])
   , Case "mistakes in types" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- type: id PersonId"
@@ -129,6 +164,11 @@ asked one = string/concat-all
       Some row -> "/" <> row
       None -> ""
   , " ", string/from-nat one.place.line, " ", string/from-nat one.first, " [", string/join (map given one.takes) ", ", "] [", string/join (map given one.gives) ", ", "] ", one.sql]
+
+promised: Promised -> String
+promised one = string/concat-all
+  [one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] ", given one.gives
+  , if one.can-fail then " or error " else " ", string/from-nat one.place.line]
 
 given: Given -> String
 given one = string/concat-all

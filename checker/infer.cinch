@@ -9,7 +9,10 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/functions (aggregate, is-steady, scalar, table-columns, windowed, with-texts)
+import checker/functions (
+  Declared, aggregate, by-declaration, declared-as, expected-by, is-steady, is-strict, scalar,
+  table-columns, windowed, with-texts
+)
 import checker/parse (Grammar)
 import checker/possible (
   Possible, always, any-of, bits, cast, classes, compared, divided, either, joined-text, literal,
@@ -101,9 +104,15 @@ about scope expr = case expr of
   Binary sign one other -> binary sign (one, about scope one) (other, about scope other)
   Is negated one other -> flipped-if negated (alike (one, about scope one) (other, about scope other))
   Like negated how one pattern escape ->
-    let parts = [about scope one, about scope pattern] <> list/map (\each -> about scope each) escape
+    let
+      value = about scope one
+      wanted = about scope pattern
+      parts = [value, wanted] <> list/map (\each -> about scope each) escape
     in if how == "like" || how == "glob" then flipped-if negated (strict (compared (values-of parts)) parts)
-      else plain (unknown "only the module of a virtual table knows what it gives") parts
+      -- `a REGEXP b` calls `regexp(b, a)`
+      else case declared-as scope.schema.functions how of
+        Some its -> let found = own-call its [wanted, value] parts in if negated then unary "not" expr found else found
+        None -> plain (unknown "only the module of a virtual table knows what it gives") parts
   Between negated one low high -> flipped-if negated (between (one, about scope one) (about scope low) (about scope high))
   In negated one all -> flipped-if negated (among (about scope one) (list/map (\each -> about scope each) all))
   InRows negated one select ->
@@ -364,11 +373,21 @@ called scope call =
       ("likely", [one]) -> expected one
       ("unlikely", [one]) -> expected one
       ("likelihood", [one, _]) -> expected one
-      _ ->
-        let
-          (value, count) = option/from (strange, 0) (with-texts call.function (list/zip (values-of arguments) (map text-of call.arguments)))
-          found = needing value (list/take count arguments) parts
-        in About { ..found, steady = found.steady && is-steady call.function }
+      _ -> case declared-as scope.schema.functions call.function of
+        Some its -> own-call its arguments parts
+        None ->
+          let
+            (value, count) = option/from (strange, 0) (with-texts call.function (list/zip (values-of arguments) (map text-of call.arguments)))
+            found = needing value (list/take count arguments) parts
+          in About { ..found, steady = found.steady && is-steady call.function }
+
+-- | A call of a function that the program has.
+own-call: Declared -> List About -> List About -> About
+own-call one arguments parts =
+  let
+    strict = list/filter-map (\(each, held) -> if is-strict held then Some each else None) (expected-by one arguments)
+    found = needing (by-declaration one (values-of arguments)) strict parts
+  in About { ..found, steady = found.steady && one.is-pure }
 
 -- | What a function gives that only tells SQLite how often something is true.
 expected: About -> About

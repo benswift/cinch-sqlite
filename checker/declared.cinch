@@ -1,0 +1,261 @@
+-- The functions that a program has for SQL, as its files declare them.
+--
+-- SQLite only compiles a call of a function that the connection has, and an index only takes
+-- one that always gives the same. The tool can't call those of the program, so it has stand-ins
+-- for them. They make up a value of the type that a function gives, or NULL where it would be
+-- NULL without a call. Other arguments give another value, for the sake of UNIQUE columns. The
+-- snapshot has none of these values.
+
+import algebra/semigroup
+import data/bytes as bytes
+import data/char as char
+import data/list as list
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/result as result
+import data/string as string
+import foreign/managed (with-alive)
+import text/show (show)
+
+import checker/functions (Argument, Declared, expected-by, is-strict)
+import checker/names (field-name)
+import checker/source (Given, Place, Problem, Promised, Source, Typing)
+import checker/tokens (Token, is-sign, line-in, named, tokens)
+import checker/values (Anything, Class, Fraction, Held, Raw, Whole, Words, class-for, class-named)
+import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
+import sqlite as sqlite
+import sqlite/error (failure)
+import sqlite/ffi as ffi
+import sqlite/function (answer, flags)
+import sqlite/row (MkArguments)
+
+export declared, declared-in, unsafe, stand-in-for, stood-in, with-hint
+
+-- | The functions that the files declare, given the names of SQLite's own.
+declared: (known: List String) -> Source -> Result (List Problem) (List Declared)
+declared known source =
+  let
+    made = list/filter-map made-type source.types
+    read-all = map (one-declared made) source.functions
+    problems = result/errors read-all <> list/filter-map (\(at, one) -> clash known (list/take at source.functions) one) (list/indexed source.functions)
+  in if list/is-empty problems then Ok (result/results read-all) else Err problems
+
+-- | The name of a type that the texts in a CHECK make.
+made-type: Typing -> Option String
+made-type one = if one.is-made then one.typed else None
+
+one-declared: List String -> Promised -> Result Problem Declared
+one-declared made one =
+  let
+    arguments = list/filter-map (argument-in made) one.takes
+    unclear = list/find (is-unclear made) (list/append one.takes [one.gives])
+  in case (unclear, held-by made one.gives) of
+    (None, Some gives) -> Ok (Declared
+      { name = one.name, arguments, repeats = one.repeats, gives, is-pure = one.is-pure, can-fail = one.can-fail })
+    (Some given, _) ->
+      let type-of = type-name given
+      in Err (Problem { place = one.place, why = string/concat-all [one.name, ": say what SQLite holds for ", type-of, ", as in \"INTEGER AS ", type-of, "\""] })
+    _ -> Err (Problem { place = one.place, why = one.name })
+
+argument-in: List String -> Given -> Option Argument
+argument-in made given = option/map (\held -> Argument { label = given.name, held }) (held-by made given)
+
+is-unclear: List String -> Given -> Bool
+is-unclear made given = option/is-none (held-by made given)
+
+type-name: Given -> String
+type-name given = option/from "" given.typed
+
+-- | A type that's made of the texts in a CHECK is held as one of them.
+held-by: List String -> Given -> Option Held
+held-by made given =
+  let known = if option/maybe False (\name -> list/elem name made) given.typed then Some Words else None
+  in option/map (\holds -> Held { holds, typed = given.typed, nullable = given.nullable }) (class-for given.typed given.holds known)
+
+-- | Two functions of one name, for SQL or for Cinch, or one that SQLite has itself.
+clash: List String -> List Promised -> Promised -> Option Problem
+clash known before one =
+  let
+    names = map name-promised before
+    alike = list/filter (\name -> field-name name == field-name one.name) names
+    wrong parts = Some (Problem { place = one.place, why = string/concat-all parts })
+  in if list/elem one.name known then wrong ["SQLite has a function ", one.name, " of its own. Give this one another name"]
+    else if list/elem one.name names then wrong [one.name, " is declared twice"]
+    else case alike of
+      other : _ -> wrong [one.name, " and ", other, " would both be ", field-name one.name, " in Cinch. Give one of them another name"]
+      [] -> None
+
+name-promised: Promised -> String
+name-promised one = one.name
+
+-- | What a stand-in needs to know of the functions in the text of a snapshot.
+declared-in: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Declared)
+declared-in db snapshot = sqlite/query db (sqlite/dynamic """
+  SELECT f.value ->> 'function_name', f.value ->> 'holds', f.value ->> 'type_name', f.value ->> 'is_pure', f.value ->> 'repeats',
+    (SELECT count(*) FROM json_each(?1, '$.SqliteArgumentFact') a WHERE a.value ->> 'function_name' = f.value ->> 'function_name')
+  FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionFact') f
+  """ (\row -> do
+  name <-? sqlite/text row 0
+  holds <-? sqlite/text row 1
+  type-of <-? sqlite/text row 2
+  is-pure <-? sqlite/integer row 3
+  repeats <-? sqlite/integer row 4
+  count <-? sqlite/integer row 5
+  let
+    gives = Held { holds = option/from Anything (class-named holds), typed = if type-of == "" then None else Some type-of, nullable = False }
+    arguments = list/replicate (option/from 0 (nat/checked-from-i64 count)) (Argument { label = None, held = gives })
+  Ok (Declared { name, arguments, repeats = repeats == 1, gives, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
+
+-- | Where a file of a schema calls functions that only a statement can call. In a view or a
+-- trigger, SQLite doesn't notice before something uses it.
+unsafe: List Declared -> (String, String) -> List Problem
+unsafe all (file, sql) =
+  let names = list/filter-map (\one -> if one.is-pure then None else Some one.name) all
+  in map (\(name, one) -> Problem
+    { place = Place { file, line = line-in sql one }
+    , why = name <> "() has effects, so only a statement can call it, and nothing in a schema"
+    }) (calls-of names (tokens sql))
+
+-- | The calls of some functions, with their names.
+calls-of: List String -> List Token -> List (String, Token)
+calls-of names words = case words of
+  one : open : rest ->
+    let others = calls-of names (open : rest)
+    in case named one of
+      Some name | is-sign "(" open && list/elem name names -> (name, one) : others
+      _ -> others
+  _ -> []
+
+-- | SQLite's message for some SQL, with what to do about a function that it doesn't know.
+with-hint: Error -> String
+with-hint failed =
+  let
+    message = sqlite/message failed
+    before = "no such function: "
+    name = string/slice message (string/length before) (string/length message)
+  in if string/has-prefix before message then string/concat-all [message, ". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\""] else message
+
+-- | What to add to a problem with some SQL that calls functions.
+stood-in: List Declared -> String -> String
+stood-in all sql =
+  let
+    names = list/filter-map named (tokens sql)
+    used = list/filter (\name -> list/elem name names) (map name-of all)
+  in if list/is-empty used then "" else string/concat-all [". The tool can't call ", string/join used " or ", ", and made up what it gives"]
+
+name-of: Declared -> String
+name-of one = one.name
+
+-- Stand-ins
+
+-- | Give a connection a stand-in for each function.
+stand-in-for: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Unit
+stand-in-for db all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    address <- stand-in-address 0
+    let
+      count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
+    code <- ffi/with-text one.name (\name _ -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) address 0 0 0)
+    if code == 0 then stand-in-for db rest else do
+      failed <- failure (sqlite/raw db) ""
+      Err failed
+
+foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
+
+-- | What a stand-in needs, in the one word that SQLite passes on to it: what the function
+-- gives in the lowest four bits, whether it has effects in the next, and from the ninth on
+-- whether each argument is strict. The last bit is also for those after it.
+as-word: Declared -> I64
+as-word one =
+  let strict = map (\(_, held) -> is-strict held) (expected-by one (list/replicate 56 ()))
+  in bit-or-i64 (bit-or-i64 (kind-of one.gives) (if one.is-pure then 0 else 16)) (marks strict 256)
+
+marks: List Bool -> I64 -> I64
+marks all bit = case all of
+  [] -> 0
+  one : rest -> bit-or-i64 (if one then bit else 0) (marks rest (after bit))
+
+-- | The next bit, or the last one again.
+after: I64 -> I64
+after bit = if bit > 0 then wrapping-add-i64 bit bit else bit
+
+kind-of: Held -> I64
+kind-of one = case one.typed of
+  Some "Bool" -> 5
+  Some "Date" -> 6
+  Some "DateTime" -> 7
+  _ -> case one.holds of
+    Whole -> 0
+    Fraction -> 1
+    Raw -> 3
+    _ -> 2
+
+stand-in: I64 -> I32 -> I64 -> [IO] Unit
+stand-in context count values = do
+  word <- user-data context
+  words <- texts-of (borrow (MkArguments values count)) 0 (i32-to-i64 count) word 256
+  more <- (if bit-and-i64 word 16 == 0 then "" else some-digits)
+  answer context "" (Ok (case words of
+    Some all -> made-up (bit-and-i64 word 15) (string/concat-all (all <> [more]))
+    None -> Null))
+
+-- | Digits that are others each time, as what a function with effects gives can be.
+some-digits: [IO] String
+some-digits = do
+  let slot = bytes/new 8
+  _ <- with-alive slot (randomness 8 (bytes-data slot))
+  string/from-i64 (ffi/address-in slot)
+
+foreign import ccall "sqlite3_randomness" randomness: I32 -> I64 -> [IO] Unit
+
+-- | The arguments from one on as texts, so many of them, or nothing if one of them makes the
+-- result NULL.
+texts-of: Ref Row -> I32 -> I64 -> (word: I64) -> (bit: I64) -> [IO] Option (List String)
+texts-of row at left word bit = if left > 0 then do
+    found <- sqlite/value row at
+    others <- texts-of row (wrapping-add-i32 at 1) (wrapping-sub-i64 left 1) word (after bit)
+    case (found, others) of
+      (Ok Null, _) | bit-and-i64 word bit /= 0 -> None
+      (Ok (Text words), Some more) -> Some (words : more)
+      (Ok value, Some more) -> Some (show value : more)
+      (_, Some more) -> Some more
+      (_, None) -> None
+  else Some []
+
+-- | A value for a type, which depends on some text.
+made-up: I64 -> String -> Value
+made-up kind seed =
+  if kind == 0 then Integer (digest seed)
+    else if kind == 1 then Real (add-f64 (i64-to-f64 (digest seed)) 0.5)
+    else if kind == 3 then Blob (string/to-bytes seed)
+    else if kind == 5 then Integer 1
+    else if kind == 6 then Text "2000-01-01"
+    else if kind == 7 then Text "2000-01-01 00:00:00"
+    else Text seed
+
+-- | A number from a text, which fits in 31 bits.
+digest: String -> I64
+digest text = list/foldl (\sum c -> bit-and-i64 (wrapping-add-i64 (wrapping-mul-i64 sum 31) (code-of c)) 2147483647) 7 (string/unpack text)
+
+code-of: Char -> I64
+code-of c = option/from 0 (nat/checked-to-i64 (char/code c))
+
+foreign export ccall "cinch_export_sqlite_stand_in" stand-in: I64 -> I32 -> I64 -> [IO] Unit
+
+-- | The address of `stand-in`. `sqlite/extend` has more on this.
+prim stand-in-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_stand_in\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_stand_in\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_stand_in]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_stand_in\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_stand_in\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64

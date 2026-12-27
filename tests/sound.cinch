@@ -321,6 +321,17 @@ statements =
   , ("DELETE FROM pet RETURNING id, coalesce(weight, 0.5), (SELECT count(*) FROM pet)"
     , "id INTEGER, coalesce(weight, 0.5) REAL, (SELECT count(*) FROM pet) INTEGER")
   , ("INSERT INTO other (id, name) SELECT name, owner FROM pet RETURNING *, upper(id)", "id TEXT, name INTEGER, upper(id) TEXT")
+  -- Functions of the program
+  , ("SELECT slugged(name) AS a, slugged(initial) AS b, halved(age) AS c, packed(photo, id) AS d, packed(photo, age) AS e, is_odd(id) AS f, whatever(id) AS g FROM person"
+    , "a TEXT, b TEXT?, c REAL?, d BLOB, e BLOB?, f Bool, g ANY?")
+  , ("SELECT tallied() AS a, tallied(age) AS b, tallied(age, NULL, name) AS c, noisy(name) AS d, noisy(NULL) AS e FROM person", "a INTEGER, b INTEGER, c INTEGER, d TEXT, e TEXT?")
+  , ("SELECT name REGEXP 'a' AS a, initial REGEXP 'a' AS b, name NOT REGEXP 'a' AS c, NOT is_odd(age) AS d FROM person", "a Bool, b Bool?, c Bool, d Bool?")
+  , ("SELECT slugged(name) FROM pet INDEXED BY slugs WHERE slugged(name) > ''", "slugged(name) TEXT")
+  , ("SELECT id, initial FROM person WHERE slugged(initial) = 'a'", "id INTEGER, initial TEXT")
+  , ("SELECT initial, age FROM person WHERE initial REGEXP 'a' OR is_odd(age)", "initial TEXT?, age INTEGER?")
+  , ("SELECT slugged(:a) AS a, packed(:b, :c) AS b, halved(:d) AS c, whatever(:e) AS d, tallied(:f, :g) AS e, :h REGEXP :i AS f"
+    , ":a TEXT, :b BLOB?, :c INTEGER, :d REAL, :e ANY?, :f ANY?, :g ANY?, :h TEXT, :i TEXT, a TEXT, b BLOB, c REAL?, d ANY?, e INTEGER, f Bool")
+  , ("SELECT id FROM pet WHERE slugged(name) = :slug", ":slug TEXT, id INTEGER")
   -- What a wrong rule would get past the others
   , ("SELECT max(id) FILTER (WHERE id > 5) FROM person GROUP BY name", "max(id) FILTER (WHERE id > 5) INTEGER?")
   , ("SELECT (SELECT max(person.id) FILTER (WHERE person.id > 5)) FROM person GROUP BY name", "(SELECT max(person.id) FILTER (WHERE person.id > 5)) INTEGER?")

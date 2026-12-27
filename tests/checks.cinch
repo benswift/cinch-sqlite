@@ -66,7 +66,7 @@ tried db option types = do
         (list/indexed (list/concat-map (\(_, type-of) -> map (\condition -> (type-of, condition)) conditions) types))
   _ <-? run-each db (map (\(name, type-of, condition) -> string/concat-all
     ["CREATE TABLE ", name, " (x ", type-of, " CHECK (", with-table name condition, "), y", if option == "" then "" else " ANY", ")", option]) tables)
-  found <-? schema/read db
+  found <-? schema/read db []
   let known = checked (grammar ()) found
   wrong <- each (\(name, type-of, condition) -> misfits db known name (string/concat-all [type-of, " CHECK (", condition, ")"])) tables
   let narrowed = list/length (list/filter (\one -> is-narrowed one found) known.tables)
@@ -137,7 +137,7 @@ examples db = do
         , ("INTEGER PRIMARY KEY CHECK (x IN ('a', 'b'))", "INTEGER -9223372036854775808 to 9223372036854775807")]
   _ <-? run-each db (map (\(at, (definition, _)) -> string/concat-all ["CREATE TABLE t", string/from-nat at, " (x ", definition, ")"]) (list/indexed cases))
   _ <-? sqlite/exec-script db "CREATE TABLE several (a TEXT, b INT NOT NULL, c INT, d INT NOT NULL CHECK (d IN (0, 1)), CONSTRAINT one CHECK (a IN ('x', 'y') AND b BETWEEN 0 AND 9), CHECK (c < 5 AND several.b > 2), UNIQUE (a, b)) STRICT"
-  found <-? schema/read db
+  found <-? schema/read db []
   let known = checked (grammar ()) found
   Ok (map (\(at, (definition, expected)) -> assert-eq definition expected (held known (string/concat "t" (string/from-nat at)) "x")) (list/indexed cases)
     <> [assert-eq "constraints of the table" ["TEXT 'x' or 'y', NULL", "INTEGER 3 to 9", "INTEGER -9223372036854775808 to 4, NULL", "INTEGER 0 to 1"] (map (held known "several") ["a", "b", "c", "d"])])

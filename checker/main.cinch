@@ -13,6 +13,8 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
+import checker/declared (declared, stand-in-for, unsafe, with-hint)
+import checker/functions (Declared)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
@@ -108,10 +110,14 @@ check work = do
     _ : _ -> complain (list/concat [unread, unread-then, unread-too, unread-last])
     [] -> do
       (before, _) <- read-all [work.snapshot]
-      let known = Known { before = string/concat-all (map (\(_, text) -> text) before), released = list/head released }
-      outcome <- on-schema schemas (\db -> do
-        past <- (if list/is-empty migrations then Ok None else checked-history db schemas migrations known)
-        compared db schemas past sources)
+      let
+        known = Known { before = string/concat-all (map (\(_, text) -> text) before), released = list/head released }
+        reading = map (\(file, text) -> read file text) sources
+        source = together (map (\(one, _) -> one) reading)
+        misread = list/concat-map (\(_, problems) -> problems) reading
+      outcome <- on-schema source (in-order sources misread) schemas (\db functions -> do
+        past <- (if list/is-empty migrations then Ok None else checked-history db functions schemas migrations known)
+        compared db functions schemas past source (\wrong -> in-order sources (list/append misread wrong)))
       case outcome of
         Err problems -> complain problems
         Ok text -> if work.is-check then do
@@ -149,19 +155,41 @@ file-error failed = case failed of
   fs/IsADirectory -> "it's a folder"
   _ -> "it can't be read or written"
 
--- | Make a database from the files of a schema, and use it.
-on-schema: List (String, String) -> (Ref (Conn ReadWrite) -> [IO] Result (List String) String) -> [IO] Result (List String) String
-on-schema schemas act = do
+-- | Make a database from the files of a schema, and use it with the functions that the other
+-- files declare.
+on-schema: Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
+on-schema source misread schemas act = do
   opened <- sqlite/open-in-memory
   case opened of
     Err failed -> Err [sqlite/message failed]
     Ok db -> do
-      made <- make (borrow db) schemas
-      outcome <- (case made of
-        Ok _ -> act (borrow db)
-        Err problem -> Err [problem])
+      outcome <- with-functions (borrow db) source misread schemas act
       sqlite/close db
       outcome
+
+with-functions: Ref (Conn ReadWrite) -> Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
+with-functions db source misread schemas act = do
+  names <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT lower(name) FROM pragma_function_list" (\row -> sqlite/text row 0)) []
+  case names of
+    Err failed -> Err [sqlite/message failed]
+    Ok known -> case usable schemas (declared known source) of
+      Err problems -> Err (list/append misread (map shown problems))
+      Ok functions -> do
+        added <- stand-in-for db functions
+        made <- (case added of
+          Ok _ -> make db schemas
+          Err failed -> Err (sqlite/message failed))
+        case made of
+          Ok _ -> act db functions
+          Err problem -> Err (list/append misread [problem])
+
+-- | The functions, if a schema calls none that it can't.
+usable: List (String, String) -> Result (List Problem) (List Declared) -> Result (List Problem) (List Declared)
+usable schemas read-all = case read-all of
+  Ok all -> case list/concat-map (unsafe all) schemas of
+    [] -> Ok all
+    problems -> Err problems
+  Err problems -> Err problems
 
 make: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result String Unit
 make db schemas = case schemas of
@@ -170,34 +198,40 @@ make db schemas = case schemas of
     made <- sqlite/exec-script db text
     case made of
       Ok _ -> make db rest
-      Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = sqlite/message failed }))
+      Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = with-hint failed }))
 
-checked-history: Ref (Conn ReadWrite) -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
-checked-history db schemas files known = do
-  found <- history db schemas files known
+checked-history: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
+checked-history db functions schemas files known = do
+  found <- history db functions schemas files known
   case found of
     Ok all -> Ok (Some all)
     Err problems -> Err problems
 
-compared: Ref (Conn ReadWrite) -> List (String, String) -> Result (List Problem) (Option Migrations) -> List (String, String) -> [IO] Result (List String) String
-compared db schemas past sources = do
-  known <- schema/read db
+-- | What several files say.
+together: List Source -> Source
+together all = Source
+  { tables = list/concat-map (\one -> one.tables) all, types = list/concat-map (\one -> one.types) all
+  , functions = list/concat-map (\one -> one.functions) all, statements = list/concat-map (\one -> one.statements) all }
+
+-- | The snapshot, or what's wrong. The last argument puts the problems of the statements in
+-- order, with those that were there before.
+compared: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> Result (List Problem) (Option Migrations) -> Source -> (List Problem -> List String) -> [IO] Result (List String) String
+compared db functions schemas past source with-others = do
+  known <- schema/read db functions
   case known of
     Err failed -> Err [sqlite/explain failed]
     Ok found -> do
-      let
-        all = map (\(file, text) -> read file text) sources
-        source = Source
-          { tables = list/concat-map (\(one, _) -> one.tables) all, types = list/concat-map (\(one, _) -> one.types) all
-          , statements = list/concat-map (\(one, _) -> one.statements) all }
-        misread = list/concat-map (\(_, problems) -> problems) all
       (bound, wrong) <- bindings db found source
       version <- sqlite/version
-      case (past, list/append misread wrong) of
+      case (past, with-others wrong) of
         (Ok migrations, []) -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) migrations bound)
         (_, problems) -> Err (list/append (case past of
           Ok _ -> []
-          Err others -> map shown others) (list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources))
+          Err others -> map shown others) problems)
+
+-- | Problems by their files and lines.
+in-order: List (String, String) -> List Problem -> List String
+in-order sources problems = list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources
 
 by-line: List Problem -> List Problem
 by-line problems = list/sort-by (\one other ->
