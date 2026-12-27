@@ -1,0 +1,25 @@
+-- The same functions as an extension, for any program that uses SQLite:
+--
+--   cinch build extension.cinch --shared --no-specialise-arguments -o vectors.so
+--   sqlite3 :memory: ".load ./vectors" "SELECT similarity(embed('wifi'), embed('The password of the router'))"
+--
+-- The variable EMBEDDING_MODEL has the folder with the model. Without it, that's the folder `model`
+-- where the program runs.
+
+import data/result as result
+import effect/env as env
+
+import model (embed, read, similarity)
+import sqlite/extension (start)
+import sqlite/reflect
+
+snapshot vectors = "vectors.json"
+
+-- | Each connection that loads the extension reads the model for itself.
+init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
+init connection message api = start connection message api (\_ -> do
+  folder <- env/get-or "EMBEDDING_MODEL" "model"
+  found <- read (result/from "model" folder)
+  map (\model -> functions (Functions { embed = \text -> embed model text, similarity })) found)
+
+foreign export ccall "sqlite3_vectors_init" init: I64 -> I64 -> I64 -> [IO] I32

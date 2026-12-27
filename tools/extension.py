@@ -4,9 +4,9 @@
 # ///
 """Load extensions into SQLite's shell and into Python, which each have a SQLite of their own.
 
-One is that of examples/helpers, and tests/loaded has one with each kind of function. LEVEL
-works as in tools/module.sh. The Python that macOS comes with can't load extensions, so this
-takes one of uv's.
+Two are those of examples/helpers and examples/vectors, and tests/loaded has one with each kind
+of function. LEVEL works as in tools/module.sh. The Python that macOS comes with can't load
+extensions, so this takes one of uv's.
 """
 
 import ctypes
@@ -163,6 +163,32 @@ def two_in_one(helpers: Path, loaded: Path) -> None:
             "something+bcd",
         )
         db.close()
+
+
+def with_a_file(vectors: Path) -> None:
+    """This one reads a model when a connection loads it."""
+    os.environ["EMBEDDING_MODEL"] = "nowhere"
+    try:
+        connect(vectors)
+        why = "no error"
+    except sqlite3.Error as error:
+        why = str(error)
+    check(
+        "a file that isn't there",
+        why.removeprefix("error during initialization: "),
+        "there's no model to read in the folder nowhere",
+    )
+    os.environ["EMBEDDING_MODEL"] = str(ROOT / "examples/vectors/model")
+    db = connect(vectors)
+    db.execute("CREATE TABLE note (text, vector AS (embed(text)) STORED)")
+    notes = [
+        "The boiler gets its yearly service in March.",
+        "The cat is due for her vaccinations on Monday.",
+    ]
+    db.executemany("INSERT INTO note (text) VALUES (?)", [[note] for note in notes])
+    closest = "SELECT text FROM note ORDER BY similarity(vector, embed(?)) DESC LIMIT 1"
+    check("a file", first(db, closest, "a trip to the vet"), notes[1])
+    db.close()
 
 
 def deep(helpers: Path, loaded: Path) -> None:
@@ -342,14 +368,15 @@ def main() -> int:
         flush=True,
     )
     with tempfile.TemporaryDirectory() as name:
-        sources = ["examples/helpers/extension.cinch", "tests/loaded/extension.cinch"]
+        folders = ["examples/helpers", "examples/vectors", "tests/loaded"]
         with ThreadPoolExecutor() as threads:
-            helpers, loaded = threads.map(
-                lambda source: build(source, Path(name)), sources
+            helpers, vectors, loaded = threads.map(
+                lambda folder: build(f"{folder}/extension.cinch", Path(name)), folders
             )
         in_the_shell(helpers)
         each_kind(loaded)
         two_in_one(helpers, loaded)
+        with_a_file(vectors)
         # This setting keeps the memory of whatever is freed
         if "CINCH_RC_DEBUG" not in os.environ:
             memory(helpers, loaded)

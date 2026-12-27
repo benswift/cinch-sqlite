@@ -278,6 +278,8 @@ cinch build extension.cinch --shared --no-specialise-arguments -o helpers.so
 sqlite3 :memory: ".load ./helpers" "SELECT part FROM split('a, b', ', ')"
 ```
 
+[The extension of examples/vectors](examples/vectors/extension.cinch) reads the
+model first, and then Python or the shell can call `embed`.
 [Extensions](docs/sql-support.md#extensions) says how to name one, and what's
 different on macOS.
 

@@ -5,6 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+shell=$PWD/.work/sqlite3
 root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 trap 'exit 1' INT TERM
@@ -34,7 +35,6 @@ for example in examples/*/; do
     diff "${example}output.txt" "$project/said"
     echo "ok $example as a project that depends on the package"
     [ -f "$project/extension.cinch" ] || continue
-    (cd "$project" && cinch build extension.cinch --shared --no-specialise-arguments -o "$name$suffix")
-    .work/sqlite3 :memory: ".load $project/$name"
+    (cd "$project" && cinch build extension.cinch --shared --no-specialise-arguments -o "$name$suffix" && "$shell" :memory: ".load ./$name")
     echo "ok ${example}extension.cinch in that project"
 done

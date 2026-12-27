@@ -389,8 +389,9 @@ foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32
 ```
 
 - The last argument of `start` gives the functions, or an `Err` with a message
-  that says why the extension can't be loaded. It can read a file first. It also
-  gets the connection, to run statements on.
+  that says why the extension can't be loaded. It can read a file first, as
+  [examples/vectors/extension.cinch](../examples/vectors/extension.cinch) does.
+  It also gets the connection, to run statements on.
 - SQLite makes the name `sqlite3_helpers_init` from that of the file. It takes
   the letters up to the first dot, without a `lib` in front, and makes them
   small. A digit or a dash isn't part of it.
