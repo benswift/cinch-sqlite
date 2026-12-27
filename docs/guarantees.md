@@ -44,11 +44,12 @@ files. So a wrong table, column or function is an error there, and so is a row
 with too few values.
 
 It gives a column a type only if SQLite can give no other there. That rests on
-three things: SQLite stores nothing else in a STRICT table, its functions give
-what the tool's table says, and the tool reads a statement as SQLite does. The
-last two are tested with every function and with random statements, and not
-proved. You have to write down the type of the other columns, and the tool
-checks that it's possible there.
+four things: SQLite stores nothing else in a STRICT table, it keeps out what a
+`CHECK` constraint forbids, its functions give what the tool's table says, and
+the tool reads statements and constraints as SQLite does. The last two are
+tested with every function, with random statements and with 3,300 constraints,
+and not proved. You have to write down the type of the other columns, and the
+tool checks that it's possible there.
 
 How many rows a statement gives rests on the same, and on the keys of the
 tables. If those don't show that there's never a second row, the type says that
@@ -112,7 +113,9 @@ something, in a database that has others.
 - Which CHECK constraints the database has, how it sorts the text of a column,
   how it computes a generated column or a default, and what its views and
   triggers do. `migrate` doesn't compare them. `cinch-sqlite --try` compares the
-  words of their SQL.
+  words of their SQL. A row can also get past a constraint with
+  `PRAGMA ignore_check_constraints`. Reading one fails if a value has another
+  type than the constraint allows, or if it's a second row.
 - What `-- takes:` says of a parameter that isn't stored in a column or compared
   with one. SQLite reports a value of the wrong type only when it's stored in a
   STRICT table.

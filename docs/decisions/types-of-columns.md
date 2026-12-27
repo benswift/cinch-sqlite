@@ -23,6 +23,30 @@ INTEGER that a value can be, so that `count(*) + 1` and `length(name) * 2` have
 one type. Leaving the REAL out would be simpler, and would be wrong for a few
 values.
 
+## What a CHECK says
+
+SQLite rejects a row if the condition of a `CHECK` is false, and lets it in if
+that's true or NULL. `checks` reads the conditions of a table and narrows the
+`Possible` of its columns. After `CHECK (page BETWEEN 1 AND 1000)`, `page + 1`
+is an INTEGER, and `CHECK (typeof(size) = 'real')` gives a type to a column of a
+table that isn't STRICT.
+
+It knows comparisons with literals, `IN`, `BETWEEN`, `IS`, `typeof`, and `AND`
+and `OR` between them. It can leave out a part that it doesn't know, because
+both sides of an `AND` hold by themselves. An `OR` only says something of a
+column that's on both sides.
+
+How SQLite stores and compares a value matters here too:
+
+- With the collation `NOCASE`, `kind = 'a'` is true for `A` as well.
+- In a column without a type, `1.0` gets past `CHECK (x IN (0, 1))`.
+- SQLite 3.55 lets the REAL `-0.0` into an INTEGER column of a table that isn't
+  STRICT, and 3.46 made it the INTEGER 0. So there, `IN (0, 1)` doesn't show
+  that the column holds an INTEGER, and `typeof(x) = 'integer'` does.
+
+`tests/checks.cinch` puts 66 values into columns of 25 kinds with 133 conditions
+each, and compares what SQLite lets in with what the tool says.
+
 ## What conditions say
 
 A row only passes `WHERE year > 1990` if the comparison is true, and with a NULL

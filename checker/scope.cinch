@@ -12,11 +12,10 @@ import data/option as option
 import meta/derive/eq
 import text/scan as scan
 
-import checker/possible (Possible, never-null, number, of-class, or-null, unknown, within)
+import checker/possible (Possible, is-constant, never-null, number, or-null, unknown, within)
 import checker/schema (Column, Index, Ordinary, Part, Schema, Shape, Table, View)
 import checker/syntax (Join)
 import checker/tokens (and-then)
-import checker/values (Anything, Words)
 
 export Cell (..), Unique (..), Relation (..), stored-relation, no-relation
 export Position (..), Seen (..), Level (..), Scope (..), Meaning (..), meaning, own-columns,
@@ -68,28 +67,31 @@ data Relation =
 -- | A table of the schema. Nothing is known yet of what's in the columns of a view.
 stored-relation: Table -> Relation
 stored-relation table =
-  let number-name = option/from "rowid" (list/find-map numbering table.columns)
+  let (number-name, numbers) = option/from ("rowid", number) (list/find-map numbering table.columns)
   in Relation
-    { cells = map (stored-cell table) table.columns, number = if table.rowid then Some (from-table table number-name number) else None
+    { cells = map (stored-cell table) table.columns, number = if table.rowid then Some (from-table table number-name numbers) else None
     , complete = True, shape = Some table.shape, some = False, keys = if table.shape == Ordinary then keys-of table else [], steady = True, reads = [], owners = [] }
 
-numbering: Column -> Option String
-numbering column = if column.numbers-rows then Some column.name else None
+numbering: Column -> Option (String, Possible)
+numbering column = if column.numbers-rows then Some (column.name, column.value) else None
 
 stored-cell: Table -> Column -> Cell
-stored-cell table column =
-  let value = case column.holds of
-        Some class -> of-class class
-        None -> unknown (table.name <> (if table.shape == Ordinary then " isn't STRICT" else " can hold anything"))
-  in Cell
-    { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name (Possible { ..value, null = column.nullable }), hidden = column.hidden }
+stored-cell table column = Cell
+  { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name column.value, hidden = column.hidden }
 
+-- | What tells the rows of a table apart. A column that always has the same value doesn't.
 keys-of: Table -> List (List Unique)
 keys-of table =
   let
+    columns = list/indexed table.columns
     number = \place -> [Unique { place, collation = None, nullable = False }]
-    names = list/filter-map (\(at, column) -> if column.numbers-rows then Some (number (Some at)) else None) (list/indexed table.columns)
-  in (if table.rowid then [number None] else []) <> names <> list/filter-map (key-of table) table.indexes
+    names = list/filter-map (\(at, column) -> if column.numbers-rows then Some (number (Some at)) else None) columns
+    constants = list/filter-map constant-place columns
+  in map (list/filter (\one -> not (list/elem one.place constants)))
+    ((if table.rowid then [number None] else []) <> names <> list/filter-map (key-of table) table.indexes)
+
+constant-place: (Nat, Column) -> Option (Option Nat)
+constant-place (at, column) = if is-constant column.value then Some (Some at) else None
 
 -- | The columns of an index that allows nothing twice. One with a condition, or with an
 -- expression in it, says too little of the columns.
@@ -104,8 +106,7 @@ unique-part table part = list/find-map (unique-column part) (list/indexed table.
 unique-column: Part -> (Nat, Column) -> Option Unique
 unique-column part (at, column)
   | Some column.name == part.column = Some (Unique
-      { place = Some at, nullable = column.nullable
-      , collation = if option/maybe True (\holds -> list/elem holds [Words, Anything]) column.holds then Some (scan/string-downcase-ascii part.collation) else None })
+      { place = Some at, nullable = column.value.null, collation = if column.value.words then Some (scan/string-downcase-ascii part.collation) else None })
 unique-column _ _ = None
 
 -- | A value with the column that it's from, unless that's only a view's.
@@ -242,6 +243,9 @@ source-at levels position = and-then (source-in position.source) (list/find (\on
 source-in: Nat -> Level -> Option Seen
 source-in place level = list/head (list/drop place level.sources)
 
+value-of: Cell -> Possible
+value-of cell = cell.value
+
 value-in: Level -> Position -> Option Possible
 value-in level position =
   let
@@ -249,7 +253,7 @@ value-in level position =
     can-lack = option/is-some level.absent || option/maybe False (\one -> not (list/is-empty one.pads)) seen
     value = and-then (\one -> case position.column of
       None -> one.relation.number
-      Some place -> option/map (\cell -> cell.value) (list/head (list/drop place one.relation.cells))) seen
+      Some place -> option/map value-of (list/head (list/drop place one.relation.cells))) seen
   in option/map (\one -> if can-lack then or-null one else one) value
 
 -- What's known in some rows

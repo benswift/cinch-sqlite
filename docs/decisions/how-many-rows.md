@@ -45,6 +45,10 @@ a row of that can't come twice in its own rows, and the columns of its
 `GROUP BY` or `DISTINCT` are a key as well. With an aggregate and no `GROUP BY`,
 or with `LIMIT 1`, it has one row at most.
 
+A column that always has the same value tells no rows apart, so a key doesn't
+need it. A table with `id INTEGER PRIMARY KEY CHECK (id = 1)` never has a second
+row, and `SELECT * FROM setting` gives one at most.
+
 ## Where a key isn't enough
 
 - Any number of rows can have a NULL in a `UNIQUE` column. `code = :code` never

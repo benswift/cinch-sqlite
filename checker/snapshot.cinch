@@ -13,6 +13,7 @@ import text/json as json
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
+import checker/schema as schema
 import checker/values (Class, class-name)
 import sqlite (Migration, Migrations)
 
@@ -89,8 +90,8 @@ column-fact table (at, (column, field)) =
   , ("column_name", JStr column.name)
   , ("field_name", JStr field)
   , ("declared_type", JStr column.declared)
-  , ("holds", JStr (option/maybe "" class-name column.holds))
-  , ("is_nullable", JBool column.nullable)
+  , ("holds", JStr (option/maybe "" class-name (schema/holds column)))
+  , ("is_nullable", JBool column.value.null)
   , ("key_position", number column.key)
   , ("numbers_rows", JBool column.numbers-rows)
   , ("has_default", JBool (option/is-some column.default))

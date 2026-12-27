@@ -30,6 +30,10 @@ TABLES = {
     "label": ["id", "name", "code", "kind", "owner", "place", "alias"],
     "picky": ["id", "name"],
     "guarded": ["id", "name"],
+    # CHECKs say more of these
+    "task": ["id", "state", "done", "effort", "owner"],
+    "setting": ["id", "theme", "level"],
+    "only": ["kind", "n", "note", "m"],
     # Views
     "named": ["id", "name"],
     "both": ["id", "name"],
@@ -41,7 +45,8 @@ TABLES = {
     "labels": ["code", "title", "owner"],
 }
 NUMBERED = {
-    *["person", "pet", "other", "loose", "gaps", "words", "label", "picky", "guarded"]
+    *["person", "pet", "other", "loose", "gaps", "words", "label", "picky", "guarded"],
+    *["task", "setting", "only"],
 }
 # What tells the rows of a table apart, or almost does
 KEYS = {
@@ -57,6 +62,9 @@ KEYS = {
     ],
     "picky": [["id"], ["name"]],
     "guarded": [["id"]],
+    "task": [["id"], ["state", "owner"], ["state"]],
+    "setting": [["id"], ["theme"]],
+    "only": [["n"], ["m"], ["n", "kind"], ["note", "m"]],
     "named": [["id"]],
     "owners": [["owner"]],
     "labels": [["code"], ["title"]],
@@ -101,6 +109,8 @@ FAMILIAR = {
     **dict.fromkeys(["name", "code", "c", "initial"], ["'5'", "'x'", "''", "'Rex'"]),
     **dict.fromkeys(["title", "alias"], ["'5'", "'x'", "'X'", "'a'", "'REX'"]),
     **dict.fromkeys(["kind", "place"], ["'5'", "5", "0", "1", "'1'"]),
+    **dict.fromkeys(["state", "theme", "note"], ["'x'", "'5'", "'open'", "'light'"]),
+    **dict.fromkeys(["done", "effort", "level", "m"], ["0", "1", "5", "TRUE"]),
 }
 WORDS = ["'x'", "'5'", "''", "'-7'", "'1e5'", "'Rex'", "'0'"]
 OTHERS = ["NULL", "NULL", "NULL", "x'01'", "x''", "x'35'", "TRUE", "FALSE"]

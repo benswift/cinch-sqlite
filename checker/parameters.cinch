@@ -388,10 +388,10 @@ stored-by-name table name = case schema/column-named table name of
 
 stored-in: Table -> Column -> Slot
 stored-in table column = Slot
-  { ..anywhere, holds = schema/meant-for table column, stored = True, firm = option/is-some column.holds, beside = full-name (table, column)
+  { ..anywhere, holds = schema/meant-for table column, stored = True, firm = option/is-some (schema/holds column), beside = full-name (table, column)
   -- For a NULL, SQLite can put another value there: the next number, or for an OR REPLACE the
   -- default
-  , nulls = if column.nullable then Stored else if column.numbers-rows || option/is-some column.default then Useless else Wrong (full-name (table, column)) }
+  , nulls = if column.value.null then Stored else if column.numbers-rows || option/is-some column.default then Useless else Wrong (full-name (table, column)) }
 
 -- Deciding
 

@@ -32,6 +32,7 @@ statements =
     , "SELECT * FROM totals"
     , "SELECT 1 UNION ALL SELECT 2 LIMIT 1"
     , "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT max(i) FROM n"
+    , "SELECT count(*) FROM setting"
     -- What an INSERT gives back
     , "INSERT INTO pet (owner, name) VALUES (1, 'x') RETURNING id"
     , "INSERT INTO pet (owner, name) SELECT count(*), 'x' FROM person RETURNING id"
@@ -81,6 +82,16 @@ statements =
     , "SELECT * FROM label WHERE alias = 'x' COLLATE BINARY"
     , "SELECT * FROM label WHERE 'x' = alias COLLATE BINARY"
     , "SELECT * FROM label AS a JOIN label AS b ON b.code = a.kind WHERE a.id = 1"
+    -- By what a CHECK leaves
+    , "SELECT * FROM setting"
+    , "SELECT * FROM setting WHERE id = 1"
+    , "SELECT person.name FROM setting JOIN person ON person.id = setting.level"
+    , "SELECT * FROM person LEFT JOIN setting ON theme = name WHERE person.id = 1"
+    , "SELECT * FROM (SELECT theme FROM setting)"
+    , "SELECT * FROM only WHERE n = 5"
+    , "SELECT * FROM task WHERE state = 'x' AND owner = 1"
+    , "DELETE FROM setting RETURNING theme"
+    , "UPDATE setting SET level = 1 RETURNING level"
     -- With a value from somewhere else
     , "SELECT * FROM person WHERE id = (SELECT max(owner) FROM pet)"
     , "SELECT * FROM person WHERE id = (SELECT id FROM person ORDER BY random() LIMIT 1)"
@@ -168,6 +179,10 @@ statements =
     , "SELECT count(*) FROM person GROUP BY age"
     , "SELECT count(*) OVER () FROM person"
     -- What isn't enough of a key
+    , "SELECT * FROM task WHERE state = 'x'"
+    , "SELECT * FROM only WHERE m = 5"
+    , "SELECT * FROM only WHERE note IS '5'"
+    , "SELECT * FROM person LEFT JOIN setting"
     , "SELECT * FROM person WHERE name = 'changed'"
     , "SELECT * FROM person WHERE id = 1 OR age = 36"
     , "SELECT * FROM person WHERE NOT id = 1"

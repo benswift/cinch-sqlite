@@ -14,6 +14,12 @@ A column has a known type if its table is `STRICT`, because SQLite then stores
 nothing else there. In other tables, and in virtual tables such as those of
 FTS5, only the row's number has one.
 
+A `CHECK` constraint can say more of a column. With
+`CHECK (page BETWEEN 1 AND 1000)`, `page + 1` is an `INTEGER`, and
+`CHECK (typeof(size) = 'real')` gives a type to a column of a table that isn't
+`STRICT`. The tool reads
+[comparisons with literals](decisions/types-of-columns.md#what-a-check-says).
+
 ## Statement files
 
 A statement begins with a comment that names it and ends at the next name:
@@ -81,7 +87,7 @@ statements.sql:12: next-page: column "next" can be INTEGER or REAL, because a re
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `page + 1`, `-page` or `page * 10`                                             | SQLite makes a REAL of a result that's too large. After `WHERE page BETWEEN 1 AND 1000` it can't be, so it's clear |
 | `coalesce(year, 'unknown')`, or a `CASE` or `UNION` of different types         | it can be either                                                                                                   |
-| from a table that isn't `STRICT`, or a virtual table                           | it could hold anything                                                                                             |
+| from a table that isn't `STRICT`, or a virtual table                           | it could hold anything that its `CHECK`s let in                                                                    |
 | a value from JSON, as in `json_extract(…)`                                     | it can be an INTEGER, a REAL or a TEXT                                                                             |
 | a number that's read from text, as in `name + 1`                               | it can be an INTEGER or a REAL. A `CAST` says which                                                                |
 | a function that isn't SQLite's own                                             | the tool doesn't know it                                                                                           |
@@ -191,4 +197,4 @@ it.
 - SQL functions that a program adds at run time. The library can't add any yet,
   and the tool wouldn't know them.
 - Attached databases. The tool knows only the tables of your schema.
-- `CHECK` constraints and foreign keys don't change a type.
+- Foreign keys don't change a type.

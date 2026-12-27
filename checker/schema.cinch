@@ -11,6 +11,7 @@ import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
+import checker/possible (Possible, claimed, of-class, unknown)
 import checker/tokens (Token, is-sign, is-word, tokens)
 import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity, is-numeric)
 import sqlite (Conn, Error, Row, Text, Value)
@@ -19,7 +20,8 @@ import sqlite/ffi as ffi
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..),
   Link (..)
-export Made (..), read, made-by, dump, table-named, column-named, is-same, meant-for, is-for-numbers
+export Made (..), read, made-by, dump, table-named, column-named, is-same, holds, meant-for,
+  is-for-numbers
 
 data Schema =
   { tables: List Table
@@ -52,9 +54,8 @@ data Column =
   , declared: String
   , collation: String
   -- ^ how SQLite compares its texts, which it doesn't say for a view
-  , holds: Option Class
-  -- ^ what it always holds if it isn't NULL, where SQLite sees to that
-  , nullable: Bool
+  , value: Possible
+  -- ^ what SQLite lets into it
   , key: Nat
   -- ^ its place in the primary key, or 0
   , numbers-rows: Bool
@@ -117,11 +118,13 @@ complete db table = do
     default <-? sqlite/nullable sqlite/text row 4
     hidden <-? sqlite/integer row 5
     size <-? sqlite/integer row 6
-    let numbers-rows = key == 1 && size == 1 && table.shape == Ordinary && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
+    let
+      numbers-rows = key == 1 && size == 1 && table.shape == Ordinary && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
+      class = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
+      any = unknown (string/concat table.name (if table.shape == Ordinary then " isn't STRICT" else " can hold anything"))
     Ok (Column
       { name, declared, collation = "", key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
-      , holds = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
-      , nullable = not (required || numbers-rows)
+      , value = Possible { ..option/maybe any of-class class, null = not (required || numbers-rows) }
       , generated = hidden == 2 || hidden == 3
       , hidden = hidden == 1
       }))) [Text table.name]
@@ -164,15 +167,19 @@ strict-class declared = case scan/string-upcase-ascii declared of
   "ANY" -> Some Anything
   _ -> None
 
+-- | What a column always holds if it isn't NULL, where SQLite sees to that.
+holds: Column -> Option Class
+holds column = option/map (\(class, _) -> class) (claimed column.value)
+
 -- | What a column is for, by its declaration. SQLite only insists on that in a STRICT table.
 meant-for: Table -> Column -> Option Class
-meant-for table column = if option/is-some column.holds then column.holds
+meant-for table column = if option/is-some (holds column) then holds column
   else if table.shape == Virtual then (if is-searched table && not column.hidden then Some Words else None)
   else affinity column.declared
 
 -- | Whether SQLite reads a number from a text that it puts in a column, or compares with one.
 is-for-numbers: Table -> Column -> Bool
-is-for-numbers table column = column.declared /= "" && not (table.strict && column.holds == Some Anything) && is-numeric column.declared
+is-for-numbers table column = column.declared /= "" && not (table.strict && strict-class column.declared == Some Anything) && is-numeric column.declared
 
 -- | Whether it's a table of FTS5, whose columns are texts.
 is-searched: Table -> Bool

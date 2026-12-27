@@ -1,0 +1,148 @@
+-- Whether SQLite keeps to what the tool reads from CHECK constraints. Each condition is tried
+-- with columns of many types: whatever SQLite lets into one has to be something that the tool
+-- says it can hold.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import effect/test (Check, assert, assert-eq)
+
+import checker/checks (checked)
+import checker/parse (grammar)
+import checker/possible (Possible)
+import checker/schema (Column, Schema, Table)
+import checker/schema as schema
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import support/check (in-memory, run-cases)
+import support/edges (each, exact, fits, numbers, others, shown, words)
+
+main: [IO] Int
+main = do
+  loose <- in-memory "columns that hold anything" (\db -> tried db "" (map (\(name, type-of) -> (name, type-of)) loose-types))
+  strict <- in-memory "columns of a STRICT table" (\db -> tried db " STRICT" strict-types)
+  examples <- in-memory "what a column can hold" examples
+  run-cases [loose, strict, examples]
+
+loose-types: List (String, String)
+loose-types =
+  [("none", ""), ("integer", "INTEGER"), ("text", "TEXT"), ("sized", "VARCHAR(5)"), ("blob", "BLOB"), ("real", "REAL"), ("numeric", "NUMERIC"), ("boolean", "BOOLEAN")
+  , ("nocase", "TEXT COLLATE NOCASE"), ("rtrim", "TEXT COLLATE RTRIM"), ("free nocase", "COLLATE NOCASE"), ("binary", "TEXT COLLATE binary"), ("key", "INTEGER PRIMARY KEY")
+  , ("required", "TEXT NOT NULL"), ("computed", "TEXT AS (y)"), ("kept", "INT AS (y) STORED")]
+
+strict-types: List (String, String)
+strict-types =
+  [("int", "INT"), ("integer", "INTEGER NOT NULL"), ("text", "TEXT"), ("real", "REAL"), ("blob", "BLOB"), ("any", "ANY"), ("any nocase", "ANY COLLATE NOCASE")
+  , ("nocase", "TEXT COLLATE NOCASE"), ("key", "INTEGER PRIMARY KEY")]
+
+conditions: List String
+conditions =
+  ["x IN (0, 1)", "x IN (-1, 5)", "x IN ('a', 'b')", "x IN ('a', 1)", "x IN ('5', 'a')", "x IN (1.0, 2)", "x IN (x'61', 'a')", "x IN (x'61')", "x IN ('a', NULL)", "x IN (TRUE, FALSE)", "x IN ()"
+  , "x IN (9223372036854775807, 0)", "x IN (-9223372036854775808, 0)", "x IN (9223372036854775808)", "x IN ('a', 'b') COLLATE NOCASE", "x COLLATE NOCASE IN ('a', 'b')", "x IN ('a', 'b' COLLATE NOCASE)"
+  , "x NOT IN ('a', 1)", "x IN ('a', y)", "x IN ('0x10', 'inf', ' 1')"
+  , "x = 'a'", "'a' = x", "x == 1", "x = 1.5", "x = -1", "x = -1.0", "x = 0x10", "x = '1'", "x = ''", "x = x'61'", "x = NULL", "x = TRUE", "x <> 'a'", "x <> 1", "x = y", "x || '' = 'a'", "+x = 5", "(x) = (5)"
+  , "x = 9223372036854775807", "x = -9223372036854775808", "x = 'a' COLLATE NOCASE", "x COLLATE NOCASE = 'a'", "CAST(x AS TEXT) = '5'", "(x, 1) = ('a', 1)"
+  , "x = 'a' OR x = 'b'", "x = 'a' OR x IS NULL", "x = 'a' OR length(x) > 3", "x = 1 OR x = 'a' OR x = 2", "x = 'a' OR (x = 'b' AND length(x) = 1)", "x = 'a' OR y = 5", "x IN ('a', 'b') AND x <> 'b'"
+  , "x IN ('a', 'b') AND x IN ('b', 'c')", "x = 1 AND x = 2", "(x = 'a' AND y = 'a') OR (x = 'b' AND y = 'b')", "x = 5 OR 0", "x = 5 OR NULL", "x = 5 AND NULL"
+  , "x BETWEEN 0 AND 10", "x BETWEEN '0' AND '5'", "x NOT BETWEEN 0 AND 10", "x BETWEEN 0 AND 1.5", "x BETWEEN -1 AND 1 OR x = 5", "x BETWEEN 10 AND 0", "x BETWEEN 0 AND NULL"
+  , "x >= 0", "x > 0", "x < 10", "x <= 1", "0 <= x", "10 > x", "0 < x", "1 >= x", "x > -5 AND x < 5", "x < 5 OR x > 10", "x > 9223372036854775807", "x < -9223372036854775808", "x <= 'b'", "x < 2.5", "x > NULL", "x < 5 OR NULL"
+  , "typeof(x) = 'text'", "'integer' = typeof(x)", "typeof(x) IN ('integer', 'null')", "typeof(x) IN ('real', 'integer')", "typeof(x) <> 'blob'", "typeof(x) = 'text' OR x = 5", "TYPEOF(x) = 'blob'", "typeof(x) = 'TEXT'"
+  , "typeof(x) = 'integer' OR x IS NULL", "typeof(x) = 'null'", "typeof(x) = 5", "typeof(x) IS 'real'", "typeof(+x) = 'text'", "typeof(x) = 'integer' AND x BETWEEN 0 AND 100", "NOT typeof(x) = 'text'"
+  , "x IS NOT NULL", "x NOTNULL", "x NOT NULL", "x IS NULL", "x ISNULL", "NULL IS NOT x", "x IS 1", "x IS 'a'", "x IS NOT 5", "x IS TRUE", "TRUE IS x", "x IS NOT FALSE", "x IS NOT NULL AND x IN ('a', 'b')", "x IS NOT DISTINCT FROM 'a'"
+  , "x IS DISTINCT FROM 'a'", "x IS NULL OR x BETWEEN 1 AND 5"
+  , "NOT x = 5", "NOT (x IN ('a', 1))", "NOT x IS NULL", "x", "NOT x", "abs(x) < 5", "x LIKE 'a%'", "x GLOB '[ab]'", "coalesce(x, 'a') = 'a'", "nullif(x, 'a') IS NULL", "iif(x = 'a', 1, 0)", "CASE x WHEN 'a' THEN 1 WHEN 'b' THEN 1 ELSE 0 END"
+  , "length(x) = 1", "x % 2 = 0", "instr(x, 'a')", "x IN ('a', 'b') = TRUE", "(x IN ('a', 'b')) IS TRUE", "x IN ('a', 'b') OR y IS NULL"
+  -- SQLite looks for a column before it takes a name to be true
+  , "it.x IN ('a', 1)", "\"x\" IN ('a', 1)", "[x] = 1 AND `x` = 1", "X IN (0, 1)"]
+
+values: List String
+values = numbers <> words <> others <> ["9223372036854774784.0", "-9223372036854775808.0", "'-0.0'", "-1.0", "16.0", "'a'", "'b'", "'A'", "'a '", "'c'", "'1'", "' 1'", "'1.0'", "'05'", "'0x10'", "'inf'", "'true'", "x'61'", "x'31'", "5", "5.0", "3", "100", "1.5", "'5'"]
+
+-- | Make a table for each condition and each type, and put every value into all of them.
+tried: Ref (Conn ReadWrite) -> String -> List (String, String) -> [IO] Result Error (List Check)
+tried db option types = do
+  let tables = map (\(at, (type-of, condition)) -> (string/concat "t" (string/from-nat at), type-of, condition))
+        (list/indexed (list/concat-map (\(_, type-of) -> map (\condition -> (type-of, condition)) conditions) types))
+  _ <-? run-each db (map (\(name, type-of, condition) -> string/concat-all
+    ["CREATE TABLE ", name, " (x ", type-of, " CHECK (", with-table name condition, "), y", if option == "" then "" else " ANY", ")", option]) tables)
+  found <-? schema/read db
+  let known = checked (grammar ()) found
+  wrong <- each (\(name, type-of, condition) -> misfits db known name (string/concat-all [type-of, " CHECK (", condition, ")"])) tables
+  let narrowed = list/length (list/filter (\one -> is-narrowed one found) known.tables)
+  Ok [assert-eq "what SQLite lets in that the tool rules out" "" (string/join (list/take 12 (list/concat wrong)) "\n")
+     -- Otherwise this would test nothing
+     , assert (string/concat "too few conditions say something: " (string/from-int narrowed)) (5 * narrowed > list/length tables)]
+
+-- | A condition that names its table.
+with-table: String -> String -> String
+with-table name condition = if string/has-prefix "it." condition then string/concat name (string/slice condition 2 (string/length condition)) else condition
+
+is-narrowed: Table -> Schema -> Bool
+is-narrowed table before = option/map (\one -> shown one.value) (schema/column-named table "x")
+  /= option/map (\one -> shown one.value) (option/from None (option/map (\one -> schema/column-named one "x") (schema/table-named before table.name)))
+
+run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Unit
+run-each db all = case all of
+  [] -> Ok ()
+  sql : rest -> do
+    _ <-? sqlite/exec-script db sql
+    run-each db rest
+
+-- | What a column holds although the tool says that it can't.
+misfits: Ref (Conn ReadWrite) -> Schema -> String -> String -> [IO] List String
+misfits db known name label = do
+  let
+    found = option/from None (option/map (\table -> schema/column-named table "x") (schema/table-named known name))
+    -- A computed column gets its value from the other one
+    into = string/concat-all ["INSERT INTO ", name, if option/maybe False is-computed found then " (y) VALUES (" else " (x) VALUES ("]
+  _ <- each (\value -> sqlite/exec-script db (string/concat-all [into, value, ")"])) values
+  held <- sqlite/query db (sqlite/dynamic (string/concat "SELECT x FROM " name) (\row -> sqlite/value row 0)) []
+  case (held, found) of
+    (Ok all, Some column) -> list/filter-map (\one -> if fits column.value one then None
+      else Some (string/concat-all [label, " holds ", shown (exact one), ", and the tool says ", shown column.value])) all
+    (Err failed, _) -> [string/concat-all [label, ": ", sqlite/message failed]]
+    _ -> [label <> ": the tool lost the table"]
+
+is-computed: Column -> Bool
+is-computed column = column.generated
+
+examples: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+examples db = do
+  let cases =
+        [("TEXT NOT NULL CHECK (x IN ('identity', 'active'))", "TEXT 'identity' or 'active'")
+        , ("TEXT CHECK (x IN ('identity', 'active'))", "TEXT 'identity' or 'active', NULL")
+        , ("TEXT CHECK (x = 'a' OR 'b' = x OR x IS NULL)", "TEXT 'a' or 'b', NULL")
+        , ("TEXT CHECK (x IN ('a', 'b', 'c') AND x IN ('b', 'c', 'd'))", "TEXT 'b' or 'c', NULL")
+        , ("TEXT CHECK (x IN ('a', 'b')) CHECK (x <> 'a') CHECK (x IN ('b', 'c'))", "TEXT 'b', NULL")
+        , ("TEXT COLLATE NOCASE CHECK (x IN ('a', 'b'))", "TEXT, NULL")
+        , ("INTEGER NOT NULL CHECK (x IN (1, 2))", "INTEGER 1 to 2")
+        , ("INTEGER CHECK (x = TRUE)", "INTEGER 1 to 1, NULL")
+        , ("BOOLEAN NOT NULL CHECK (x IN (-5, 5))", "INTEGER -5 to 5")
+        -- SQLite keeps a REAL that is -0.0
+        , ("INTEGER NOT NULL CHECK (x IN (0, 1))", "INTEGER 0 to 1, REAL, 0.0")
+        , ("INTEGER CHECK (x IN (0, 1) AND typeof(x) = 'integer')", "INTEGER 0 to 1")
+        , ("NOT NULL CHECK (x IN (0, 1))", "INTEGER 0 to 1, REAL, 0.0, infinite")
+        , ("INTEGER NOT NULL CHECK (x BETWEEN 0 AND 150)", "INTEGER 0 to 150, REAL, 0.0, infinite")
+        , ("CHECK (typeof(x) = 'integer' AND x IN (TRUE, FALSE))", "INTEGER 0 to 1")
+        , ("INTEGER CHECK (typeof(x) = 'integer' AND x >= 0)", "INTEGER 0 to 9223372036854775807")
+        , ("CHECK (typeof(x) IN ('text', 'null'))", "TEXT, NULL")
+        , ("CHECK (typeof(x) = 'text' OR x IS NULL)", "TEXT, NULL")
+        , ("TEXT CHECK (x IS NOT NULL AND typeof(x) = 'text')", "TEXT")
+        , ("TEXT CHECK (x IS 'a')", "TEXT 'a'")
+        , ("INTEGER PRIMARY KEY CHECK (x = 1)", "INTEGER 1 to 1")
+        , ("INTEGER CHECK (0 < x AND 10 >= x)", "INTEGER 1 to 10, REAL, 0.0, infinite, NULL")
+        -- Nothing fits these two, so only the declaration counts
+        , ("INTEGER PRIMARY KEY CHECK (x = 1 AND x = 2)", "INTEGER -9223372036854775808 to 9223372036854775807")
+        , ("INTEGER PRIMARY KEY CHECK (x IN ('a', 'b'))", "INTEGER -9223372036854775808 to 9223372036854775807")]
+  _ <-? run-each db (map (\(at, (definition, _)) -> string/concat-all ["CREATE TABLE t", string/from-nat at, " (x ", definition, ")"]) (list/indexed cases))
+  _ <-? sqlite/exec-script db "CREATE TABLE several (a TEXT, b INT NOT NULL, c INT, d INT NOT NULL CHECK (d IN (0, 1)), CONSTRAINT one CHECK (a IN ('x', 'y') AND b BETWEEN 0 AND 9), CHECK (c < 5 AND several.b > 2), UNIQUE (a, b)) STRICT"
+  found <-? schema/read db
+  let known = checked (grammar ()) found
+  Ok (map (\(at, (definition, expected)) -> assert-eq definition expected (held known (string/concat "t" (string/from-nat at)) "x")) (list/indexed cases)
+    <> [assert-eq "constraints of the table" ["TEXT 'x' or 'y', NULL", "INTEGER 3 to 9", "INTEGER -9223372036854775808 to 4, NULL", "INTEGER 0 to 1"] (map (held known "several") ["a", "b", "c", "d"])])
+
+held: Schema -> String -> String -> String
+held known table column = case option/from None (option/map (\one -> schema/column-named one column) (schema/table-named known table)) of
+  Some one -> shown one.value
+  None -> "nothing"

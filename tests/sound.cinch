@@ -32,6 +32,14 @@ statements =
   , ("SELECT rowid, body, rank FROM words", "rowid INTEGER, body -, rank -")
   , ("SELECT rowid, rank FROM words WHERE words MATCH 'a' ORDER BY rank", "rowid INTEGER, rank -")
   , ("SELECT DISTINCT name, height FROM person ORDER BY height DESC LIMIT 2", "name TEXT, height REAL")
+  -- What a CHECK says
+  , ("SELECT * FROM task", "id INTEGER, state TEXT, done INTEGER, effort INTEGER?, owner INTEGER")
+  , ("SELECT * FROM setting", "id INTEGER, theme TEXT, level INTEGER?")
+  , ("SELECT done + 1 AS a, effort * 1000 AS b, -done AS c, owner + 1 AS d, sum(effort) AS e FROM task", "a INTEGER?, b INTEGER?, c INTEGER?, d -, e INTEGER?")
+  , ("SELECT 10 / effort AS a, 10 / done AS b FROM task", "a INTEGER?, b INTEGER?")
+  , ("SELECT 100 / effort AS a FROM task WHERE effort IS NOT NULL", "a INTEGER")
+  , ("SELECT rowid + 1 AS n FROM setting", "n INTEGER")
+  , ("SELECT level + id AS n, theme || level AS t FROM setting", "n INTEGER?, t TEXT?")
   -- Joins
   , ("SELECT person.name, pet.name, pet.weight FROM person JOIN pet ON pet.owner = person.id", "name TEXT, name TEXT, weight REAL?")
   , ("SELECT person.name, pet.name, pet.id FROM person LEFT JOIN pet ON pet.owner = person.id", "name TEXT, name TEXT?, id INTEGER?")

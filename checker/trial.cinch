@@ -210,7 +210,7 @@ fill db tables rows = case tables of
         add db table (row-of table (\at column -> value table at column 2))
         case rows of
           Plain -> ()
-          Nulls -> add db table (row-of table (\at column -> if column.nullable then "NULL" else value table at column 3))
+          Nulls -> add db table (row-of table (\at column -> if column.value.null then "NULL" else value table at column 3))
           Alike -> copy-first db table (list/indexed (longest (keys table)))
           Others -> if table.strict then () else add db table (row-of table (\at column -> if column.numbers-rows then value table at column 4 else another table column))
         restored <- run-each db triggers
@@ -365,7 +365,7 @@ class-of table column =
   let
     declared = scan/string-upcase-ascii column.declared
     has = \part -> scan/string-contains part declared
-  in if table.strict then option/from Anything column.holds
+  in if table.strict then option/from Anything (schema/holds column)
     else if has "INT" then Whole
     else if has "CHAR" || has "CLOB" || has "TEXT" then Words
     else if has "BLOB" || declared == "" then Raw

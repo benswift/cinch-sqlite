@@ -16,8 +16,9 @@ import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, a
 
 export Possible (..), nothing, null, unknown, whole-from, truth, counted, number, fraction, text,
   blob, of-class, literal, negative
-export classes, claimed, meant, described, or-null, never-null, because, as-number, within
-export either, any-of, same, widened
+export classes, claimed, meant, described, or-null, never-null, because, as-number, within,
+  is-constant
+export either, any-of, narrower, same, widened
 export plus, minus, times, divided, rest, bits, joined-text, compared, cast
 
 data Possible =
@@ -31,6 +32,8 @@ data Possible =
   -- ^ and whether that can be 0.0
   , infinite: Bool
   , words: Bool
+  , texts: Option (List String)
+  -- ^ the only ones that it can be as a TEXT, if that's known
   , raw: Bool
   , null: Bool
   , any: Bool
@@ -51,7 +54,7 @@ greatest = 9223372036854775807
 -- | A value that there never is.
 nothing: Possible
 nothing = Possible
-  { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, raw = False, null = False, any = False, origin = None, why = "" }
+  { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, texts = None, raw = False, null = False, any = False, origin = None, why = "" }
 
 null: Possible
 null = { ..nothing, null = True }
@@ -108,7 +111,7 @@ literal: Kind -> String -> Possible
 literal kind written = case kind of
   Number -> whole-literal 1 written
   Decimal -> fraction-literal written
-  Text -> text
+  Text -> { ..text, texts = Some [written] }
   Blob -> blob
   _ -> unknown "it can't be read"
 
@@ -183,7 +186,7 @@ either one other =
         (None, found) -> found
         (found, None) -> found
     , fraction = one.fraction || other.fraction, grown = only-grown one other, zero = one.zero || other.zero, infinite = one.infinite || other.infinite
-    , words = one.words || other.words, raw = one.raw || other.raw, null = one.null || other.null, any = one.any || other.any
+    , words = one.words || other.words, texts = either-texts one other, raw = one.raw || other.raw, null = one.null || other.null, any = one.any || other.any
     , origin = if one.origin == other.origin then one.origin else None
     , why = if one.why /= "" then one.why else other.why
     })
@@ -191,6 +194,12 @@ either one other =
 -- | Whether one of two can be a REAL, and only because an INTEGER was too large.
 only-grown: Possible -> Possible -> Bool
 only-grown one other = (one.fraction || other.fraction) && (one.grown || not one.fraction) && (other.grown || not other.fraction)
+
+-- | The texts that one or the other can be. A long list of them is as good as any text.
+either-texts: Possible -> Possible -> Option (List String)
+either-texts one other = if not one.words then other.texts else if not other.words then one.texts else case (one.texts, other.texts) of
+  (Some some, Some others) -> let all = some <> list/filter (\text -> not (list/elem text some)) others in if list/length-nat all > 1000 then None else Some all
+  _ -> None
 
 any-of: List Possible -> Possible
 any-of all = case all of
@@ -203,10 +212,30 @@ smaller a b = if a < b then a else b
 larger: Int -> Int -> Int
 larger a b = if a < b then b else a
 
+-- | What the first can be if it's also something that the second can be.
+narrower: Possible -> Possible -> Possible
+narrower one other =
+  let found = Possible
+        { ..one, whole = and-then (\(low, high) -> (within (Some low) (Some high) one).whole) other.whole, fraction = one.fraction && other.fraction
+        , zero = one.zero && other.zero, infinite = one.infinite && other.infinite
+        , words = one.words && other.words, raw = one.raw && other.raw, null = one.null && other.null
+        , texts = case (one.texts, other.texts) of
+            (Some some, Some others) -> Some (list/filter (\text -> list/elem text others) some)
+            (None, others) -> others
+            (some, None) -> some }
+  in Possible { ..found, any = one.any && list/length (classes found) > 1 }
+
+-- | Whether it's always the same INTEGER or TEXT.
+is-constant: Possible -> Bool
+is-constant one = not one.null && (case (classes one, one.whole, one.texts) of
+  ([Whole], Some (low, high), _) -> low == high
+  ([Words], _, Some [_]) -> True
+  _ -> False)
+
 -- | Whether two have the same possibilities.
 same: Possible -> Possible -> Bool
 same one other =
-  one.whole == other.whole && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.origin == other.origin
+  one.whole == other.whole && one.texts == other.texts && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.origin == other.origin
 
 -- | What will be possible if a value goes on changing as it did from the first to the second.
 widened: Possible -> Possible -> Possible
@@ -252,7 +281,7 @@ calculated is-undefined bounds one other =
   in because (if overflows then "a result that's too large for an INTEGER is a REAL" else "a REAL in a calculation makes one") (Possible
     { whole = and-then in-range exact
     , fraction = has-fraction || overflows, grown = if has-fraction then only-grown a b else overflows, zero = has-fraction, infinite = has-fraction
-    , words = False, raw = False, null = a.null || b.null || is-undefined a b, any = False, origin = None
+    , words = False, texts = None, raw = False, null = a.null || b.null || is-undefined a b, any = False, origin = None
     , why = if has-fraction then (if a.why /= "" then a.why else b.why) else ""
     })
 

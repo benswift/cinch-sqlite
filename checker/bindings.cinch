@@ -6,6 +6,7 @@ import data/option as option
 import data/result as result
 import data/string as string
 
+import checker/checks (checked)
 import checker/describe (Description, Origin, describe)
 import checker/infer (outermost)
 import checker/names (apart, field-name, is-plain, is-value-name, type-name)
@@ -66,9 +67,10 @@ data Table-binding =
 data Bindings = { tables: List Table-binding, statements: List Statement-binding }
 
 bindings: forall access. Ref (Conn access) -> Schema -> Source -> [IO] (Bindings, List Problem)
-bindings db schema source = do
+bindings db stored source = do
   let
     syntax = grammar ()
+    schema = checked syntax stored
     scope = outermost syntax schema
   bound <- each (statement-binding db syntax scope) source.statements
   let
@@ -127,8 +129,8 @@ table-row binding = case binding.base of
   Some base -> Some (base <> "Row", list/filter-map row-field (list/zip binding.table.columns binding.fields))
 
 row-field: (Column, String) -> Option Field
-row-field (column, field) = case column.holds of
-  Some holds | not column.hidden -> Some (Field { sql = column.name, field, holds, nullable = column.nullable })
+row-field (column, field) = case schema/holds column of
+  Some holds | not column.hidden -> Some (Field { sql = column.name, field, holds, nullable = column.value.null })
   _ -> None
 
 -- Statements

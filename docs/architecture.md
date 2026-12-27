@@ -113,6 +113,7 @@ view keeps it inside the function that reads the row.
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions take and give                                                                   |
+| `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |
 | `rows`       | knows when conditions leave one row at most                                                                   |
 | `infer`      | works out what each expression and query gives, and how many rows                                             |
@@ -130,8 +131,9 @@ results have. For that, `parse` reads the statement with
 [SQLite's own grammar](decisions/sqlites-grammar.md), and `syntax` makes a tree
 of it that has a type for each kind of part. `infer` goes through the tree with
 a `Scope`: the tables that can be named in each place, and what's known of their
-columns there. It ends with a `Possible` for each result, which has all the
-types that the value can have. If that's one, the column has a type.
+columns there, which `checks` has narrowed by the constraints of the tables. It
+ends with a `Possible` for each result, which has all the types that the value
+can have. If that's one, the column has a type.
 [What a column can hold](decisions/types-of-columns.md) has more about it. On
 the way it collects the columns that conditions make equal to something, and
 `rows` decides with them and the keys of the tables
