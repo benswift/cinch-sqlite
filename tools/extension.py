@@ -10,6 +10,7 @@ takes one of uv's.
 """
 
 import ctypes
+import faulthandler
 import os
 import random
 import sqlite3
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
@@ -31,10 +33,10 @@ failed = 0
 def check(what: str, got: object, wanted: object) -> None:
     global failed
     if got == wanted:
-        print(f"ok {what}")
+        print(f"ok {what}", flush=True)
     else:
         failed += 1
-        print(f"FAILED {what}: expected {wanted!r}, got {got!r}")
+        print(f"FAILED {what}: expected {wanted!r}, got {got!r}", flush=True)
 
 
 def build(source: str, folder: Path) -> Path:
@@ -242,27 +244,36 @@ def memory(helpers: Path, loaded: Path) -> None:
         )
         return int(said.stdout)
 
-    def act() -> None:
+    def left(kind: str, limit: int, act: Callable[[], object]) -> str:
+        """What five rounds leave behind, if each of them does. A single one can also get more
+        from the system for another reason, such as its large pages."""
+        rounds = []
+        for _ in range(5):
+            before = used(kind)
+            act()
+            rounds.append(used(kind) - before)
+        return f"{rounds} kB" if min(rounds) > limit else "nothing"
+
+    def use() -> None:
         db = connect(helpers, loaded)
         first(db, "SELECT median(place) FROM letters('abc')")
         first(db, 'SELECT inside(\'["a", "b"]\')')
         first(db, "SELECT doubled(NULL)")
         db.close()
 
-    for _ in range(200):
-        act()
-    before = used("rss")
-    for _ in range(2000):
-        act()
-    more = used("rss") - before
-    check("memory of 2,000 connections", "kept" if more > 1000 else "freed", "freed")
-    before = used("vsz")
-    for _ in range(50):
-        thread = threading.Thread(target=act)
-        thread.start()
-        thread.join()
-    more = used("vsz") - before
-    check("stacks of 50 threads", "kept" if more > 10 * 2**20 else "freed", "freed")
+    def connections() -> None:
+        for _ in range(500):
+            use()
+
+    def threads() -> None:
+        for _ in range(10):
+            thread = threading.Thread(target=use)
+            thread.start()
+            thread.join()
+
+    connections()
+    check("what 500 connections leave", left("rss", 50, connections), "nothing")
+    check("what 10 threads leave", left("vsz", 2**20, threads), "nothing")
 
 
 def fails_first(loaded: Path) -> list[object]:
@@ -325,7 +336,11 @@ def too_old(loaded: Path) -> None:
 
 
 def main() -> int:
-    print(f"Python {sys.version.split()[0]} with SQLite {sqlite3.sqlite_version}")
+    faulthandler.enable()
+    print(
+        f"Python {sys.version.split()[0]} with SQLite {sqlite3.sqlite_version}",
+        flush=True,
+    )
     with tempfile.TemporaryDirectory() as name:
         sources = ["examples/helpers/extension.cinch", "tests/loaded/extension.cinch"]
         with ThreadPoolExecutor() as threads:
