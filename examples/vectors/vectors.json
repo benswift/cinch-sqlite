@@ -17,14 +17,15 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"embed","field_name":"embed","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"BLOB","type_name":"","is_nullable":false},
-    {"function_name":"similarity","field_name":"similarity","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"holds":"REAL","type_name":"","is_nullable":false}
+    {"function_name":"embed","field_name":"embed","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"BLOB","type_name":"","is_nullable":false},
+    {"function_name":"similarity","field_name":"similarity","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"embed","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
     {"function_name":"similarity","ordinal":0,"argument_name":"a","holds":"BLOB","type_name":"","is_nullable":false},
     {"function_name":"similarity","ordinal":1,"argument_name":"b","holds":"BLOB","type_name":"","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

@@ -82,6 +82,7 @@
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [],
   "SqliteArgumentFact": [],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

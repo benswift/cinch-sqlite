@@ -1,15 +1,25 @@
-tests/checker/functions.sql:15: another-class: slug(…) takes TEXT, and id is INTEGER
-tests/checker/functions.sql:15: another-class: half(…) takes REAL, and title is TEXT
-tests/checker/functions.sql:18: a-literal-of-another-class: slug(…) takes TEXT, and 5 is INTEGER
-tests/checker/functions.sql:18: a-literal-of-another-class: next_day(…) takes Date, which SQLite holds as TEXT, and 2.5 is REAL
-tests/checker/functions.sql:21: another-type: next_day(…) takes Date, which SQLite holds as TEXT, and state is State
-tests/checker/functions.sql:24: too-few: wrong number of arguments to function joined()
-tests/checker/functions.sql:28: too-many: wrong number of arguments to function slug()
-tests/checker/functions.sql:31: not-there: no such function: sluggish. If the program has it, say so, as in "-- function: sluggish(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
-tests/checker/functions.sql:33: a-parameter-of-two-types: :x is used with slug(…), which takes TEXT, and with post.id, which takes PostId
-tests/checker/functions.sql:36: a-parameter-of-another-class: :title can't be INTEGER: slug(…) takes TEXT
-tests/checker/functions.sql:45: an-operator: regexp(…) takes TEXT, and 5 is INTEGER
-tests/checker/functions.sql:45: an-operator: regexp(…) takes TEXT, and id is INTEGER
-tests/checker/functions.sql:48: in-a-filter: slug(…) takes TEXT, and id is INTEGER
-tests/checker/functions.sql:51: in-a-change: slug(…) takes TEXT, and id is INTEGER
+tests/checker/functions.sql:16: another-class: slug(…) takes TEXT, and id is INTEGER
+tests/checker/functions.sql:16: another-class: half(…) takes REAL, and title is TEXT
+tests/checker/functions.sql:19: a-literal-of-another-class: slug(…) takes TEXT, and 5 is INTEGER
+tests/checker/functions.sql:19: a-literal-of-another-class: next_day(…) takes Date, which SQLite holds as TEXT, and 2.5 is REAL
+tests/checker/functions.sql:22: another-type: next_day(…) takes Date, which SQLite holds as TEXT, and state is State
+tests/checker/functions.sql:25: too-few: wrong number of arguments to function joined()
+tests/checker/functions.sql:29: too-many: wrong number of arguments to function slug()
+tests/checker/functions.sql:32: not-there: no such function: sluggish. If the program has it, say so, as in "-- function: sluggish(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
+tests/checker/functions.sql:34: a-parameter-of-two-types: :x is used with slug(…), which takes TEXT, and with post.id, which takes PostId
+tests/checker/functions.sql:37: a-parameter-of-another-class: :title can't be INTEGER: slug(…) takes TEXT
+tests/checker/functions.sql:46: an-operator: regexp(…) takes TEXT, and 5 is INTEGER
+tests/checker/functions.sql:46: an-operator: regexp(…) takes TEXT, and id is INTEGER
+tests/checker/functions.sql:49: in-a-filter: slug(…) takes TEXT, and id is INTEGER
+tests/checker/functions.sql:52: in-a-change: slug(…) takes TEXT, and id is INTEGER
+tests/checker/functions.sql:55: in-a-from: lines_at(…) takes TEXT, and post.id is INTEGER
+tests/checker/functions.sql:55: in-a-from: lines_at(…) takes INTEGER, and a text is TEXT
+tests/checker/functions.sql:58: a-parameter-in-a-from: :address is used with lines_at(…), which takes TEXT, and with lines_at(…), which takes INTEGER
+tests/checker/functions.sql:62: too-few-in-a-from: lines_at() takes 2 arguments
+tests/checker/functions.sql:65: too-many-in-a-from: too many arguments on lines_at() - max 2
+tests/checker/functions.sql:68: rows-without-a-from: no such function: lines_at. It gives rows, so call it in a FROM
+tests/checker/functions.sql:71: a-value-in-a-from: no such table: slug. The function of that name gives one value, so it can't be in a FROM
+tests/checker/functions.sql:74: not-there-in-a-from: no such table: lines_of. If the program has a function for it, say so, as in "-- function: lines_of(TEXT) TABLE (word TEXT)"
+tests/checker/functions.sql:77: not-a-column: no such column: words
+tests/checker/functions.sql:80: a-table-that-is-not-there: no such table: posts
 exit 1

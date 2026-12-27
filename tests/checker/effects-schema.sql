@@ -12,3 +12,5 @@ CREATE TRIGGER shouts AFTER INSERT ON post BEGIN
   UPDATE post SET title = 'x';
   UPDATE post SET title = loud(new.title);
 END;
+
+CREATE VIEW lines AS SELECT line FROM lines_at('a', 1);

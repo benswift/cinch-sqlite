@@ -4,8 +4,10 @@ tests/checker/declared.sql:13: an aggregate can't have effects, so leave out the
 tests/checker/declared.sql:14: an aggregate can have five arguments at most
 tests/checker/declared.sql:20: "by_number(TEXT, TEXT)" should only be the name of a collation, as in "by_number"
 tests/checker/declared.sql:21: "" should only be the name of a collation, as in "by_number"
+tests/checker/declared.sql:26: the rows need a column, as in "TABLE (word TEXT)"
 tests/checker/declared.sql:7: to_day: say what SQLite holds for Day, as in "INTEGER AS Day"
 tests/checker/declared.sql:8: from_day: say what SQLite holds for Day, as in "INTEGER AS Day"
+tests/checker/declared.sql:24: days_of: say what SQLite holds for Day, as in "INTEGER AS Day"
 tests/checker/declared.sql:3: SQLite has a function lower of its own. Give this one another name
 tests/checker/declared.sql:4: SQLite has a function json of its own. Give this one another name
 tests/checker/declared.sql:6: slug is declared twice
@@ -14,4 +16,7 @@ tests/checker/declared.sql:15: SQLite has a function total of its own. Give this
 tests/checker/declared.sql:17: half_day is declared twice
 tests/checker/declared.sql:18: SQLite has a collation nocase of its own. Give this one another name
 tests/checker/declared.sql:19: slug is declared twice
+tests/checker/declared.sql:22: SQLite has a function json_each of its own. Give this one another name
+tests/checker/declared.sql:23: twice: two columns would be the field "one-word". Give one of them another name
+tests/checker/declared.sql:25: slug is declared twice
 exit 1

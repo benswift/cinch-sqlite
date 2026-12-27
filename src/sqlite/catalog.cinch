@@ -11,7 +11,7 @@ export SqliteTableFact (..), SqliteColumnFact (..)
 export SqliteIndexFact (..), SqliteIndexColumnFact (..), SqliteForeignKeyFact (..)
 export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
 export SqliteTypeFact (..), SqliteEnumFact (..), SqliteEnumValueFact (..)
-export SqliteFunctionFact (..), SqliteArgumentFact (..)
+export SqliteFunctionFact (..), SqliteArgumentFact (..), SqliteFunctionColumnFact (..)
 
 -- | One for each snapshot, with the SQL of the whole schema. The format changes when a new
 -- version of the library can't read what an older `cinch-sqlite` wrote.
@@ -92,15 +92,22 @@ meta table SqliteEnumValueFact =
   { snapshot_module: ModulePath, type_name: String, ordinal: Int, constructor_name: String, label: String }
 
 -- | A function that the program has for SQL. Its `kind` is `group` for an aggregate, `window`
--- for one that can also take a row back, `collation` for an order of texts, and `row` for any
--- other. Older snapshots only have the last, without saying so. If it `repeats`, the last of
--- its arguments can be there any number of times. The last three fields are about what it gives.
+-- for one that can also take a row back, `collation` for an order of texts, `table` for one that
+-- gives rows, and `row` for any other. Older snapshots only have the last, without saying so. If
+-- it `repeats`, the last of its arguments can be there any number of times. `row_type` is the
+-- record of the rows, and empty if they have one column or there are none. The last three fields
+-- are about what it gives otherwise.
 #[key(snapshot_module, function_name)]
 meta table SqliteFunctionFact =
-  { snapshot_module: ModulePath, function_name: String, field_name: String, kind: String, is_pure: Bool, can_fail: Bool, repeats: Bool, holds: String
-  , type_name: String, is_nullable: Bool }
+  { snapshot_module: ModulePath, function_name: String, field_name: String, kind: String, is_pure: Bool, can_fail: Bool, repeats: Bool, row_type: String
+  , holds: String, type_name: String, is_nullable: Bool }
 
 -- | `argument_name` is empty if the file has none.
 #[key(snapshot_module, function_name, ordinal)]
 meta table SqliteArgumentFact =
   { snapshot_module: ModulePath, function_name: String, ordinal: Int, argument_name: String, holds: String, type_name: String, is_nullable: Bool }
+
+-- | A column of the rows that a function gives.
+#[key(snapshot_module, function_name, ordinal)]
+meta table SqliteFunctionColumnFact =
+  { snapshot_module: ModulePath, function_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }

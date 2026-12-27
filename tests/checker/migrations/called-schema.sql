@@ -10,3 +10,10 @@ CREATE TABLE usual (
   seconds REAL,
   lately REAL
 ) STRICT;
+
+CREATE TABLE word (
+  visit INTEGER NOT NULL REFERENCES visit (id),
+  word TEXT NOT NULL,
+  first INTEGER NOT NULL,
+  PRIMARY KEY (visit, word)
+) STRICT, WITHOUT ROWID;

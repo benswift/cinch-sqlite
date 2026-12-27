@@ -43,6 +43,7 @@ TABLES = {
     "totals": ["n", "oldest", "load"],
     "owners": ["owner", "pets", "first", "load"],
     "labels": ["code", "title", "owner"],
+    "parts": ["id", "part", "place"],
 }
 NUMBERED = {
     *["person", "pet", "other", "loose", "gaps", "words", "label", "picky", "guarded"],
@@ -122,6 +123,13 @@ JSON = [
 ]
 PATHS = ["'$'", "'$.a'", "'$.b[1]'", "'$[0]'", "'$[1]'", "'$.c'", "'a'"]
 JSON_COLUMNS = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"]
+# Functions of the program that give rows, with how many arguments they have
+LISTINGS = {
+    "parted": (1, ["part", "place"]),
+    "spread": (2, ["n", "odd", "extra", "name", "half"]),
+    "listed": (1, ["name"]),
+    "noises": (0, ["name"]),
+}
 COMPARISONS = ["=", "==", "<>", "!=", "<", "<=", ">", ">="]
 OPERATORS = [
     *["+", "-", "*", "/", "%", "||", "&", "|", "<<", ">>", "AND", "OR", *COMPARISONS],
@@ -312,6 +320,7 @@ def condition(scope: list[Source], depth: int) -> str:
         f"{here} {one('+', '-', '*', '||', '&')} {literal()} {how} {literal()}",
         f"({here}, {column(scope)}) {how} ({there}, {literal()})",
         f"({here}, {there}) {no}IN (SELECT id, name FROM {one('pet', 'other')})",
+        f"{here} {no}IN listed({there})",
         f"{one('coalesce', 'ifnull', 'nullif', 'max', 'min')}({here}, 1) {how} {there}",
         f"{one('abs', 'length', 'lower', 'typeof', 'sign')}({here}) {how} {there}",
         f"{one('slugged', 'halved', 'is_odd', 'whatever')}({here}) {how} {there}",
@@ -375,6 +384,14 @@ def window_parts(scope: list[Source]) -> str:
     return " ".join(parts)
 
 
+def listing(scope: list[Source], depth: int) -> tuple[str, list[Source]]:
+    """The rows of a function of the program."""
+    name, alias = R.choice(list(LISTINGS)), some_name()
+    count, columns = LISTINGS[name]
+    given = ", ".join(expression(scope, depth) for _ in range(count))
+    return f"{name}({given}) AS {alias}", [Source(alias, columns, True)]
+
+
 def source(
     depth: int, withs: list[Source], outer: list[Source]
 ) -> tuple[str, list[Source]]:
@@ -406,6 +423,8 @@ def source(
         alias = some_name()
         rows = one("(1, 'x')", "(1, NULL), (2.5, 'y')", "(5, 0), (NULL, 1)")
         return f"(VALUES {rows}) AS {alias}", [Source(alias, ["column1", "column2"])]
+    if kind < 0.37:
+        return listing(outer, min(depth, 1))
     if withs and kind < 0.45:
         found = R.choice(withs)
     else:
@@ -436,6 +455,8 @@ def joined(
                 f"json_each(json_array({column(sources)}, {column(sources)})) {alias}"
             )
             others = [Source(alias, JSON_COLUMNS)]
+        elif named(sources) and chance(0.06):
+            more, others = listing(sources, 1)
         both = sources + others
         if named(sources) & named(others):
             continue

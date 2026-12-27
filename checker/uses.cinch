@@ -11,6 +11,7 @@ import data/string as string
 import text/scan as scan
 
 import checker/declared (unknown-in, with-hint)
+import checker/functions (Declared)
 import checker/source (Place, Problem, shown)
 import checker/tokens (Token, any-word, is-word, line-in, named, tokens)
 import sqlite (Conn, Error, ReadWrite)
@@ -26,8 +27,8 @@ data Named = { name: String, is-view: Bool, quoted: String }
 
 data Trigger = { name: String, table: String, event: String }
 
-broken-in: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result Error (List Problem)
-broken-in db schemas = do
+broken-in: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result Error (List Problem)
+broken-in db functions schemas = do
   tables <-? sqlite/query db (sqlite/dynamic """
     SELECT name, type = 'view', format('"%w"', name) FROM pragma_table_list
     WHERE schema = 'main' AND type IN ('table', 'view') AND name NOT LIKE 'sqlite~_%' ESCAPE '~' ORDER BY name
@@ -37,7 +38,7 @@ broken-in db schemas = do
     quoted <-? sqlite/text row 2
     Ok (Named { name, is-view = is-view == 1, quoted }))) []
   failing <- tried db (list/filter-map reading tables)
-  let unreadable = list/concat-map (problems-of schemas) failing
+  let unreadable = list/concat-map (problems-of functions schemas) failing
   -- SQLite doesn't give the columns of a view that it can't read
   if not (list/is-empty unreadable) then Ok (once unreadable) else do
     triggers <-? sqlite/query db (sqlite/dynamic "SELECT name, lower(tbl_name), sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY rowid" (\row -> do
@@ -45,7 +46,7 @@ broken-in db schemas = do
       table <-? sqlite/text row 1
       sql <-? sqlite/text row 2
       Ok (Trigger { name, table, event = event-of (tokens sql) }))) []
-    found <-? changed db schemas triggers tables
+    found <-? changed db functions schemas triggers tables
     Ok (once found)
 
 -- | Two uses can fail for the same reason.
@@ -61,14 +62,14 @@ reading one = if one.is-view then Some (Use
 event-of: List Token -> String
 event-of words = option/maybe "" (\one -> scan/string-upcase-ascii (option/from "" (named one))) (list/find (any-word ["INSERT", "UPDATE", "DELETE"]) words)
 
-changed: Ref (Conn ReadWrite) -> List (String, String) -> List Trigger -> List Named -> [IO] Result Error (List Problem)
-changed db schemas triggers tables = case tables of
+changed: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List Trigger -> List Named -> [IO] Result Error (List Problem)
+changed db functions schemas triggers tables = case tables of
   [] -> Ok []
   one : rest -> do
     sets <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(format('\"%w\" = \"%w\"', name, name), ', ') FROM pragma_table_xinfo(?) WHERE hidden = 0" (\row -> sqlite/text row 0)) [sqlite/Text one.name]
     failing <- tried db (changes triggers one sets)
-    others <-? changed db schemas triggers rest
-    Ok (list/append (list/concat-map (problems-of schemas) (first-of-each failing)) others)
+    others <-? changed db functions schemas triggers rest
+    Ok (list/append (list/concat-map (problems-of functions schemas) (first-of-each failing)) others)
 
 -- | The first failure for each reason. A foreign key that doesn't fit fails all three changes.
 first-of-each: List (Use, Error) -> List (Use, Error)
@@ -100,9 +101,9 @@ tried db uses = case uses of
       Ok _ -> others
       Err failed -> (one, failed) : others
 
-problems-of: List (String, String) -> (Use, Error) -> List Problem
-problems-of schemas (one, failed) = case unknown-in schemas failed of
-  [] -> [Problem { place = made-in schemas one, why = string/concat-all [one.fails, ": ", with-hint failed] }]
+problems-of: List Declared -> List (String, String) -> (Use, Error) -> List Problem
+problems-of functions schemas (one, failed) = case unknown-in functions schemas failed of
+  [] -> [Problem { place = made-in schemas one, why = string/concat-all [one.fails, ": ", with-hint functions failed] }]
   known -> known
 
 -- | Where the files make what a statement uses.

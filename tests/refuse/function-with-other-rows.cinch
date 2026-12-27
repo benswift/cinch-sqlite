@@ -1,0 +1,31 @@
+-- A function that gives texts, where the file declares rows of two columns.
+-- refuse: type mismatch: expected String, got SplitRow
+
+import data/time/date (Date)
+import text/scan as scan
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot listed = "listed.json"
+
+data Mood
+  | Good
+  deriving (Eq)
+
+instance Stored Mood String
+  to-stored _ = "good"
+  from-stored _ = Some Good
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions
+  { split = \text separator -> scan/string-split-on separator text
+  , words = scan/string-words
+  , rated = \_ _ -> Ok []
+  , files = \_ -> Ok []
+  , now = \_ -> []
+  }))
+
+main: [IO] Int
+main = 0

@@ -263,6 +263,9 @@ statements =
     , "SELECT * FROM json_each('[1, 1]')"
     , "SELECT * FROM json_tree('[1, [1]]') WHERE key = 0"
     , "SELECT * FROM person JOIN json_each('[1, 1]') AS wanted ON person.id = wanted.value"
+    , "SELECT * FROM parted('a')"
+    , "SELECT * FROM person JOIN parted(person.name) WHERE person.id = 1"
+    , "SELECT * FROM parted('a') WHERE part = 'a'"
     -- Views and subqueries
     , "SELECT * FROM named WHERE name = 'changed'"
     , "SELECT * FROM both WHERE id = 1"

@@ -21,14 +21,15 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"by_number","field_name":"by-number","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":true}
+    {"function_name":"by_number","field_name":"by-number","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true}
   ],
   "SqliteArgumentFact": [
     {"function_name":"by_number","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
     {"function_name":"by_number","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
     {"function_name":"median","ordinal":0,"argument_name":"","holds":"REAL","type_name":"","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

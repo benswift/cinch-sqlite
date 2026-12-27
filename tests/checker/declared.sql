@@ -19,6 +19,11 @@
 -- collation: slug
 -- collation: by_number(TEXT, TEXT)
 -- collation:
+-- function: json_each(TEXT) TABLE (value ANY)
+-- function: twice(TEXT) TABLE (one_word TEXT, OneWord TEXT)
+-- function: days_of(TEXT) TABLE (day Day)
+-- function: slug(TEXT) TABLE (slug TEXT)
+-- function: none_of(TEXT) TABLE ()
 
 -- name: one
 SELECT nothing FROM post;

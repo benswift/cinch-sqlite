@@ -1,0 +1,123 @@
+-- Functions with rows that the SQL files declare.
+
+import algebra/semigroup
+import data/machine
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import effect/test (Case, Check, assert-eq)
+import text/scan as scan
+
+import sqlite (Conn, Error, Integer, ReadWrite, Stored, Text, Value)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+import support/check (assert-list, because, in-memory, run-cases)
+
+snapshot listed = "listed.json"
+
+data Mood
+  | Good
+  | Bad
+  deriving (Eq)
+
+instance Stored Mood String
+  to-stored one = case one of
+    Good -> "good"
+    Bad -> "bad"
+  from-stored text = case text of
+    "good" -> Some Good
+    "bad" -> Some Bad
+    _ -> None
+
+main: [IO] Int
+main = do
+  used <- in-memory "each gives rows" used
+  typed <- in-memory "types and errors" typed
+  acting <- in-memory "effects" acting
+  missing <- in-memory "a connection without them" without
+  run-cases [used, typed, acting, missing]
+
+mine: Functions
+mine = Functions
+  { split = \text separator -> numbered 1 (scan/string-split-on separator text)
+  , words = scan/string-words
+  , rated = \mood from -> case from of
+      Some score | score-fits score -> Ok
+        [RatedRow { mood, day = None, score, raw = Integer 5, done = True }
+        , RatedRow { mood = Bad, day = Some (date/constrain 2026 12 27), score, raw = Text "x", done = False }]
+      _ -> Err "a mood needs a score of 0 or more"
+  , files = entries
+  , now = \_ -> [1, 2]
+  }
+
+score-fits: F64 -> Bool
+score-fits score = not (flt-f64 score 0.0)
+
+numbered: I64 -> List String -> List SplitRow
+numbered position parts = case parts of
+  [] -> []
+  part : rest -> SplitRow { part, position } : numbered (wrapping-add-i64 position 1) rest
+
+entries: String -> [IO] Result String (List FilesRow)
+entries folder = if folder == "" then Err "there's no folder without a name"
+  else Ok (map (\name -> FilesRow { name = string/concat-all [folder, "/", name], size = 3 }) ["one", "two"])
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = do
+  _ <-? add-functions db (functions mine)
+  _ <-? sqlite/exec-script db schema
+  each (sqlite/insert db note-table) (map (\(body, tags) -> NoteNew { id = sqlite/Unset, body, tags })
+    [("The cat sat", Some "pet cat pet"), ("On the mat", None), ("A dog", Some "pet")])
+
+each: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error Unit
+each act all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? act one
+    each act rest
+
+used: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+used db = do
+  _ <-? ready db
+  by-trigger <-? sqlite/query db tags ()
+  alone <-? sqlite/query db parts (PartsParams { text = "a-b", separator = "-" })
+  by-view <-? sqlite/query db notes-with "The the On A"
+  outer <-? sqlite/query db first-tag ()
+  Ok [assert-list "in a trigger" [("cat", 1), ("pet", 2)] (map (\row -> (row.tag, row.notes)) by-trigger)
+     , assert-list "with its own record" [("a", 1), ("b", 2)] (map (\row -> (row.part, row.position)) alone)
+     , assert-list "in a view, and after IN" [(1, "cat"), (1, "sat"), (2, "mat"), (3, "dog")] (map (\row -> (row.id, row.word)) by-view)
+     , assert-list "without a row for some" [(1, Some "pet"), (2, None), (3, Some "pet")] (map (\row -> (row.id, row.part)) outer)
+     , assert-list "their numbers" [Some 1, None, Some 1] (map (\row -> row.at) outer)]
+
+typed: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+typed db = do
+  _ <-? add-functions db (functions mine)
+  found <-? sqlite/query db as-rated (AsRatedParams { mood = Good, since = Some 0.5 })
+  refused <- sqlite/query db as-rated (AsRatedParams { mood = Good, since = None })
+  wrong <- sqlite/query db (sqlite/dynamic "SELECT 1 FROM rated('fine', 1.0)" (\_ -> Ok ())) []
+  Ok [assert-list "a type of the program" [True, False] (map (\row -> row.mood == Good) found)
+     , assert-list "a day" [None, Some 20814] (map (\row -> option/map date/to-epoch-days row.day) found)
+     , assert-list "truth" [True, False] (map (\row -> row.done) found)
+     , assert-list "any value" [Integer 5, Text "x"] (map (\row -> row.raw) found)
+     , because "its message" "a mood needs a score of 0 or more" refused
+     , because "a value of another type" "rated() takes Mood as its argument 1, and got TEXT that isn't one" wrong]
+
+acting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+acting db = do
+  _ <-? add-functions db (functions mine)
+  sizes <-? sqlite/query-one db in-folder "home"
+  refused <- sqlite/query-one db in-folder ""
+  without-any <-? sqlite/query db ticks ()
+  viewed <- sqlite/exec-script db "CREATE VIEW ticking AS SELECT * FROM now(); SELECT * FROM ticking"
+  Ok [assert-eq "a sum of them" (Some 6, 2) (sizes.size, sizes.files), because "its message" "there's no folder without a name" refused
+     , assert-list "without arguments" [1, 2] without-any, because "in a schema" "unsafe use of virtual table \"now\"" viewed]
+
+without: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+without db = do
+  -- SQLite only looks for them once something uses the trigger
+  _ <-? sqlite/exec-script db schema
+  added <- sqlite/insert db note-table (NoteNew { id = sqlite/Unset, body = "The cat sat", tags = None })
+  asked <- sqlite/query db parts (PartsParams { text = "a", separator = "-" })
+  Ok [because "a trigger" "no such table: main.split" added, because "a statement" "no such table: split" asked]

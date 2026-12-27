@@ -17,13 +17,14 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"middle","field_name":"middle","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"middle","field_name":"middle","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true},
+    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"middle","ordinal":0,"argument_name":"","holds":"REAL","type_name":"","is_nullable":false},
     {"function_name":"total_of","ordinal":0,"argument_name":"","holds":"INTEGER","type_name":"","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

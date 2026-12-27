@@ -10,8 +10,8 @@ import data/option as option
 import data/string as string
 import text/json as json
 
-import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
-import checker/functions (Argument, Declared, Kind, OfGroup, OfPair, OfRow, OfWindow)
+import checker/bindings (Bindings, Field, Function-binding, Statement-binding, Table-binding)
+import checker/functions (Argument, Kind, OfGroup, OfPair, OfRow, OfTable, OfWindow)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
@@ -40,11 +40,12 @@ render version schema migrations bindings =
         , ("SqliteTypeFact", map named-fact bindings.named)
         , ("SqliteFunctionFact", map function-fact bindings.functions)
         , ("SqliteArgumentFact", list/concat-map argument-facts bindings.functions)
+        , ("SqliteFunctionColumnFact", list/concat-map (\one -> map (field-fact "function_name" one.function.name) (list/indexed one.gives)) bindings.functions)
         , ("SqliteEnumFact", map (\(one, _) -> enum-fact one) bindings.types)
         , ("SqliteEnumValueFact", list/concat-map enum-value-facts bindings.types)
         , ("SqliteStatementFact", map statement-fact statements)
-        , ("SqliteParameterFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.takes)) statements)
-        , ("SqliteResultFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.gives)) statements)
+        , ("SqliteParameterFact", list/concat-map (\one -> map (field-fact "statement_name" one.name) (list/indexed one.takes)) statements)
+        , ("SqliteResultFact", list/concat-map (\one -> map (field-fact "statement_name" one.name) (list/indexed one.gives)) statements)
         ]) ",\n"
     , "\n}\n"]
 
@@ -148,17 +149,19 @@ link-fact table key one (at, link) =
 named-fact: (String, String) -> List (String, Json)
 named-fact (name, column) = [("type_name", JStr name), ("named_for", JStr column)]
 
-function-fact: (Declared, String) -> List (String, Json)
-function-fact (one, field) =
-  [("function_name", JStr one.name)
-  , ("field_name", JStr field)
+function-fact: Function-binding -> List (String, Json)
+function-fact binding =
+  let one = binding.function
+  in [("function_name", JStr one.name)
+  , ("field_name", JStr binding.field)
   , ("kind", JStr (kind-name one.kind))
   , ("is_pure", JBool one.is-pure)
   , ("can_fail", JBool one.can-fail)
   , ("repeats", JBool one.repeats)
-  , ("holds", JStr (class-name one.gives.holds))
+  , ("row_type", optional binding.row)
+  , ("holds", JStr (if one.kind == OfTable then "" else class-name one.gives.holds))
   , ("type_name", optional one.gives.typed)
-  , ("is_nullable", JBool one.gives.nullable)]
+  , ("is_nullable", JBool (one.kind /= OfTable && one.gives.nullable))]
 
 kind-name: Kind -> String
 kind-name kind = case kind of
@@ -166,9 +169,10 @@ kind-name kind = case kind of
   OfGroup -> "group"
   OfWindow -> "window"
   OfPair -> "collation"
+  OfTable -> "table"
 
-argument-facts: (Declared, String) -> List (List (String, Json))
-argument-facts (one, _) = map (argument-fact one.name) (list/indexed one.arguments)
+argument-facts: Function-binding -> List (List (String, Json))
+argument-facts one = map (argument-fact one.function.name) (list/indexed one.function.arguments)
 
 argument-fact: String -> (Nat, Argument) -> List (String, Json)
 argument-fact function (at, one) =
@@ -198,9 +202,9 @@ statement-fact one =
   , ("makes_row", JBool (one.makes-row && option/is-some one.row))
   , ("sql", JStr one.sql)]
 
-field-fact: String -> (Nat, Field) -> List (String, Json)
-field-fact statement (at, one) =
-  [("statement_name", JStr statement)
+field-fact: (owner: String) -> (name: String) -> (Nat, Field) -> List (String, Json)
+field-fact owner name (at, one) =
+  [(owner, JStr name)
   , ("ordinal", number at)
   , ("sql_name", JStr one.sql)
   , ("field_name", JStr one.field)

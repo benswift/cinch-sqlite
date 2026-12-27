@@ -33,6 +33,7 @@
   ],
   "SqliteFunctionFact": [],
   "SqliteArgumentFact": [],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [
     {"type_name":"State","table_name":"book","column_name":"state"}
   ],

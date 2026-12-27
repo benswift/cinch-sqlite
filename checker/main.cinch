@@ -171,7 +171,7 @@ on-schema source misread schemas act = do
 
 with-functions: Ref (Conn ReadWrite) -> Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
 with-functions db source misread schemas act = do
-  names <- own-names db
+  names <- own-names db source.functions
   case names of
     Err failed -> Err [sqlite/message failed]
     Ok known -> case usable schemas (declared known source) of
@@ -181,9 +181,9 @@ with-functions db source misread schemas act = do
         unfit <- unusable db source.functions
         made <- (case (added, unfit) of
           (Ok _, []) -> do
-            outcome <- make db schemas
+            outcome <- make db functions schemas
             case outcome of
-              Ok _ -> working db schemas
+              Ok _ -> working db functions schemas
               Err problem -> Err [problem]
           (Ok _, _) -> Err (map shown unfit)
           (Err failed, _) -> Err [sqlite/message failed])
@@ -200,25 +200,25 @@ usable schemas read-all = case read-all of
   Err problems -> Err problems
 
 -- | Whether the schema has nothing that only fails once something uses it.
-working: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result (List String) Unit
-working db schemas = do
-  found <- broken-in db schemas
+working: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result (List String) Unit
+working db functions schemas = do
+  found <- broken-in db functions schemas
   case found of
     Ok [] -> Ok ()
     Ok problems -> Err (in-order schemas problems)
     Err failed -> Err [sqlite/explain failed]
 
-make: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result String Unit
-make db schemas = case schemas of
+make: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result String Unit
+make db functions schemas = case schemas of
   [] -> Ok ()
   (file, text) : rest -> do
     made <- sqlite/exec-script db text
     case made of
-      Ok _ -> make db rest
+      Ok _ -> make db functions rest
       -- SQLite doesn't say where a collation is that it doesn't know
-      Err failed -> Err (shown (case unknown-in [(file, text)] failed of
+      Err failed -> Err (shown (case unknown-in functions [(file, text)] failed of
         first : _ -> first
-        [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint failed }))
+        [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint functions failed }))
 
 checked-history: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
 checked-history db functions schemas files known = do

@@ -26,15 +26,15 @@
     {"type_name":"Fingerprint","named_for":"fingerprint"}
   ],
   "SqliteFunctionFact": [
-    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"weighted","field_name":"weighted","kind":"group","is_pure":true,"can_fail":true,"repeats":false,"holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"listed","field_name":"listed","kind":"group","is_pure":true,"can_fail":false,"repeats":true,"holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"count_of","field_name":"count-of","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"fingerprint","field_name":"fingerprint","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"Fingerprint","is_nullable":false},
-    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"latest","field_name":"latest","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"Date","is_nullable":true},
-    {"function_name":"any_manual","field_name":"any-manual","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"Bool","is_nullable":false}
+    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true},
+    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"weighted","field_name":"weighted","kind":"group","is_pure":true,"can_fail":true,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true},
+    {"function_name":"listed","field_name":"listed","kind":"group","is_pure":true,"can_fail":false,"repeats":true,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"count_of","field_name":"count-of","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"fingerprint","field_name":"fingerprint","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"Fingerprint","is_nullable":false},
+    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"latest","field_name":"latest","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"Date","is_nullable":true},
+    {"function_name":"any_manual","field_name":"any-manual","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"Bool","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"median","ordinal":0,"argument_name":"","holds":"REAL","type_name":"","is_nullable":false},
@@ -52,6 +52,7 @@
     {"function_name":"latest","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"Date","is_nullable":false},
     {"function_name":"any_manual","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"Kind","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [
     {"type_name":"Kind","table_name":"reading","column_name":"kind"}
   ],

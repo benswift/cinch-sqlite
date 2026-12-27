@@ -21,11 +21,12 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"streak","ordinal":0,"argument_name":"day","holds":"TEXT","type_name":"Date","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [

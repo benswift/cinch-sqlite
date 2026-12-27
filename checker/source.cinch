@@ -19,13 +19,15 @@
 --   -- function: slug(title TEXT) TEXT
 --   -- function: fetched(url TEXT) [IO] BLOB? or error
 --   -- function: joined(TEXT, ANY...) TEXT
+--   -- function: words(text TEXT) TABLE (word TEXT, place INTEGER)
 --   -- aggregate: median(REAL) REAL?
 --   -- window: mean(REAL) REAL?
 --   -- collation: by_number
 --
 -- These say what functions the program has for SQL, in the schema too. One with effects has an
 -- `[IO]`, as in Cinch, and one that can fail ends with `or error`. The last argument can have
--- three dots, and be there any number of times. An aggregate works on the rows of a group, and
+-- three dots, and be there any number of times. One with a `TABLE` gives rows, for a FROM. An
+-- aggregate works on the rows of a group, and
 -- a window function is one that can also take a row back. A collation says which of two texts
 -- comes first, so it only has a name.
 
@@ -36,7 +38,7 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/functions (Kind, OfGroup, OfPair, OfRow, OfWindow)
+import checker/functions (Kind, OfGroup, OfPair, OfRow, OfTable, OfWindow)
 import checker/names (is-type-name)
 import checker/tokens (Token, is-sign, named, tokens)
 import checker/values (
@@ -93,6 +95,8 @@ data Promised =
   , repeats: Bool
   -- ^ whether the last argument can be there any number of times
   , gives: Given
+  , columns: List Given
+  -- ^ of its rows, if it gives those
   , is-pure: Bool
   , can-fail: Bool
   , place: Place
@@ -207,13 +211,15 @@ order place name =
   let one-text = Given { name = None, holds = Some Words, typed = None, nullable = False }
   in if is-name name then Ok (Promised
       { name = scan/string-downcase-ascii name, kind = OfPair, takes = [one-text, one-text], repeats = False
-      , gives = Given { ..one-text, holds = Some Whole }, is-pure = True, can-fail = False, place })
+      , gives = Given { ..one-text, holds = Some Whole }, columns = [], is-pure = True, can-fail = False, place })
     else Err [string/concat-all ["\"", name, "\" should only be the name of a collation, as in \"by_number\""]]
 
 -- | A comment such as `-- function: slug(title TEXT) TEXT`.
 promised: Place -> Kind -> String -> Result (List String) Promised
 promised place kind text =
-  let wrong = string/concat-all ["\"", text, "\" should be ", if kind == OfRow then "a function with its types, as in \"slug(title TEXT) TEXT\"" else "an aggregate with its types, as in \"median(REAL) REAL?\""]
+  let wrong = string/concat-all ["\"", text, "\" should be ", if kind /= OfRow then "an aggregate with its types, as in \"median(REAL) REAL?\""
+        else if scan/string-contains "TABLE" (scan/string-upcase-ascii text) then "a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\""
+        else "a function with its types, as in \"slug(title TEXT) TEXT\""]
   in case (cut "(" text, cut ")" text) of
     (Some (name, _), Some (before, after)) | is-name (scan/string-strip name) ->
       let
@@ -226,12 +232,36 @@ promised place kind text =
           error : or : rest | is-same error "ERROR" && is-same or "OR" -> (True, list/reverse rest)
           _ -> (False, result)
         (takes, misread) = each-given (argument wrong) (if repeats then without-dots inside else inside)
-        unfit = if kind == OfRow then [] else unfit-for-groups is-pure (list/length-nat inside)
-      in case (list/append misread unfit, given-back wrong (scan/string-unwords type-of)) of
-        ([], Ok gives) -> Ok (Promised { name = scan/string-downcase-ascii (scan/string-strip name), kind, takes, repeats, gives, is-pure, can-fail, place })
-        (all, Ok _) -> Err all
-        (all, Err why) -> Err (list/nub (list/append all [why]))
+        back = scan/string-unwords type-of
+        one = Promised
+          { name = scan/string-downcase-ascii (scan/string-strip name), kind, takes, repeats, is-pure, can-fail, place, columns = []
+          , gives = Given { name = None, holds = Some Anything, typed = None, nullable = True } }
+      in case columns-in back of
+        Some all | kind == OfRow ->
+          let (columns, wrong-columns) = each-given (column wrong) all
+          in case list/concat [misread, wrong-columns, unfit-for-rows repeats all] of
+            [] -> Ok ({ ..one, kind = OfTable, columns })
+            problems -> Err (list/nub problems)
+        _ -> case (list/append misread (if kind == OfRow then [] else unfit-for-groups is-pure (list/length-nat inside)), given-back wrong back) of
+          ([], Ok gives) -> Ok ({ ..one, gives })
+          (all, Ok _) -> Err all
+          (all, Err why) -> Err (list/nub (list/append all [why]))
     _ -> Err [wrong]
+
+-- | The columns of the rows that a function gives, as in `TABLE (word TEXT, place INTEGER)`.
+columns-in: String -> Option (List String)
+columns-in text = case cut "(" text of
+  Some (table, rest) | is-same (scan/string-strip table) "TABLE" && string/has-suffix ")" rest -> Some (listed (string/slice rest 0 (nat-less (string/length rest) 1)))
+  _ -> None
+
+column: String -> String -> Result String Given
+column wrong text = case argument wrong text of
+  Ok its | not (option/maybe False is-name its.name) -> Err (string/concat-all ["\"", text, "\" should be a column with its type, as in \"word TEXT\""])
+  other -> other
+
+unfit-for-rows: (repeats: Bool) -> (columns: List String) -> List String
+unfit-for-rows repeats columns = list/filter-map (\(is-wrong, why) -> if is-wrong then Some why else None)
+  [(repeats, "a function that gives rows takes a certain number of arguments, so it can't have three dots"), (list/is-empty columns, "the rows need a column, as in \"TABLE (word TEXT)\"")]
 
 -- | What an aggregate can't have. In Cinch it takes all that a row has in one tuple.
 unfit-for-groups: Bool -> Nat -> List String
@@ -243,9 +273,10 @@ is-same one other = scan/string-upcase-ascii one == other
 
 -- | The parts of a text before and after the first of some sign.
 cut: String -> String -> Option (String, String)
-cut sign text = case scan/string-split-on sign text of
-  before : rest | not (list/is-empty rest) -> Some (before, string/join rest sign)
-  _ -> None
+cut sign text =
+  if not (scan/string-contains sign text) then None
+    else let before = option/from "" (list/head (scan/string-split-on sign text))
+      in Some (before, string/slice text (string/length before + string/length sign) (string/length text))
 
 is-name: String -> Bool
 is-name name = case string/unpack name of
@@ -261,7 +292,7 @@ without-dots all = case all of
 
 argument: String -> String -> Result String Given
 argument wrong text = case type-in wrong text of
-  Ok its | its.holds == Some RawWords -> Err "UTF8 is only for the parameters of statements: a function that takes text has TEXT"
+  Ok its | its.holds == Some RawWords -> Err "UTF8 is only for the parameters of statements: functions have TEXT"
   Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
   Err why -> Err why
 

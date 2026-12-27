@@ -9,21 +9,41 @@ import data/result as result
 import data/string as string
 import text/scan as scan
 
-import checker/functions (Argument, Declared, Kind, OfGroup, OfPair)
+import checker/functions (
+  Argument, Declared, Kind, OfGroup, OfPair, OfTable, declared-as, declared-in-from
+)
 import checker/names (field-name)
 import checker/source (Given, Place, Problem, Promised, Source, Typing)
-import checker/tokens (Token, is-sign, line-in, named, tokens)
+import checker/tokens (Token, any-word, is-sign, line-in, named, tokens)
 import checker/values (Class, Held, Words, class-for)
-import sqlite (Conn, Error, Null, ReadWrite, Row)
+import sqlite (Conn, Error, Failed, Null, ReadWrite, Row)
 import sqlite as sqlite
 
 export declared, own-names, unusable, unsafe, with-hint, unknown-in, unmoving
 
--- | What SQLite has itself, as `function lower` and `collation nocase`.
-own-names: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
-own-names db = sqlite/query db (sqlite/dynamic """
-  SELECT DISTINCT 'function ' || lower(name) FROM pragma_function_list
-  UNION ALL SELECT 'collation ' || lower(name) FROM pragma_collation_list
+-- | What SQLite has itself, as `function lower` and `collation nocase`. It only lists some of
+-- its functions with rows once something has used them, so this tries the names of the program's.
+own-names: Ref (Conn ReadWrite) -> List Promised -> [IO] Result Error (List String)
+own-names db all = do
+  tables <- own-tables db (list/nub (map name-promised all))
+  names <-? listed-names db
+  Ok (tables <> names)
+
+own-tables: Ref (Conn ReadWrite) -> List String -> [IO] List String
+own-tables db names = case names of
+  [] -> []
+  name : rest -> do
+    found <- sqlite/query db (sqlite/dynamic (string/concat-all ["EXPLAIN SELECT * FROM \"", name, "\""]) (\_ -> Ok ())) []
+    others <- own-tables db rest
+    case found of
+      Err failed | string/has-prefix "no such table: " (sqlite/message failed) -> others
+      _ -> ("function " <> name) : others
+
+listed-names: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+listed-names db = sqlite/query db (sqlite/dynamic """
+  SELECT 'function ' || lower(name) FROM pragma_function_list
+  UNION SELECT 'function ' || lower(name) FROM pragma_module_list
+  UNION SELECT 'collation ' || lower(name) FROM pragma_collation_list
   """ (\row -> sqlite/text row 0)) []
 
 -- | The functions that the files declare, given what SQLite has itself.
@@ -43,10 +63,11 @@ one-declared: List String -> Promised -> Result Problem Declared
 one-declared made one =
   let
     arguments = list/filter-map (argument-in made) one.takes
-    unclear = list/find (is-unclear made) (list/append one.takes [one.gives])
+    columns = list/filter-map (argument-in made) one.columns
+    unclear = list/find (is-unclear made) (one.takes <> [one.gives] <> one.columns)
   in case (unclear, held-by made one.gives) of
     (None, Some gives) -> Ok (Declared
-      { name = one.name, kind = one.kind, arguments, repeats = one.repeats, gives, is-pure = one.is-pure, can-fail = one.can-fail })
+      { name = one.name, kind = one.kind, arguments, repeats = one.repeats, gives, columns, is-pure = one.is-pure, can-fail = one.can-fail })
     (Some given, _) ->
       let type-of = type-name given
       in Err (Problem { place = one.place, why = string/concat-all [one.name, ": say what SQLite holds for ", type-of, ", as in \"INTEGER AS ", type-of, "\""] })
@@ -75,11 +96,16 @@ clash known before one =
     alike = list/filter (\name -> field-name name == field-name one.name) names
     wrong parts = Some (Problem { place = one.place, why = string/concat-all parts })
     called = string/concat-all [sort-of one.kind, " ", one.name]
+    fields = list/filter-map field-of one.columns
   in if list/elem called known then wrong ["SQLite has a ", called, " of its own. Give this one another name"]
     else if list/elem one.name names then wrong [one.name, " is declared twice"]
-    else case alike of
-      other : _ -> wrong [one.name, " and ", other, " would both be ", field-name one.name, " in Cinch. Give one of them another name"]
-      [] -> None
+    else case (alike, list/find (\field -> list/length (list/filter (\other -> other == field) fields) > 1) fields) of
+      (other : _, _) -> wrong [one.name, " and ", other, " would both be ", field-name one.name, " in Cinch. Give one of them another name"]
+      (_, Some field) -> wrong [one.name, ": two columns would be the field \"", field, "\". Give one of them another name"]
+      _ -> None
+
+field-of: Given -> Option String
+field-of column = option/map field-name column.name
 
 name-promised: Promised -> String
 name-promised one = one.name
@@ -92,7 +118,10 @@ unusable: Ref (Conn ReadWrite) -> List Promised -> [IO] List Problem
 unusable db all = case all of
   [] -> []
   one : rest -> do
-    let use = string/concat-all (if one.kind == OfPair then ["EXPLAIN SELECT '' COLLATE ", one.name] else ["EXPLAIN SELECT ", one.name, "()"])
+    let use = "EXPLAIN SELECT " <> (case one.kind of
+          OfPair -> "'' COLLATE " <> one.name
+          OfTable -> string/concat-all ["* FROM ", one.name, "()"]
+          _ -> one.name <> "()")
     compiled <- sqlite/query db (sqlite/dynamic use (\_ -> Ok ())) []
     others <- unusable db rest
     case compiled of
@@ -120,35 +149,65 @@ calls-of names words = case words of
       _ -> others
   _ -> []
 
--- | SQLite's message for some SQL, with what to do about a function or a collation that it
--- doesn't know.
-with-hint: Error -> String
-with-hint failed = string/concat (sqlite/message failed) (case (unknown-function failed, unknown-collation failed) of
-  (Some name, _) -> string/concat-all [". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\", or \"-- aggregate:\" for one over the rows of a group"]
-  (_, Some name) -> string/concat-all [". If the program has it, say so, as in \"-- collation: ", name, "\""]
-  _ -> "")
+-- | Something that SQLite doesn't know and that the program could have.
+data Unknown
+  | NoFunction: String -> Unknown
+  | NoTable: String -> Unknown
+  | NoCollation: String -> Unknown
 
-unknown-function: Error -> Option String
-unknown-function failed = after-start "no such function: " (sqlite/message failed)
-
-unknown-collation: Error -> Option String
-unknown-collation failed = after-start "no such collation sequence: " (sqlite/message failed)
+unknown: Error -> Option Unknown
+unknown failed =
+  let after start make = option/map make (after-start start (sqlite/message failed))
+  in option/or-else (after "no such function: " NoFunction)
+    -- In a view or a trigger it's `main.words`
+    (option/or-else (after "no such table: " (\name -> NoTable (option/from name (after-start "main." name)))) (after "no such collation sequence: " NoCollation))
 
 after-start: String -> String -> Option String
 after-start start text = if string/has-prefix start text then Some (string/slice text (string/length start) (string/length text)) else None
 
+-- | SQLite's message for some SQL, with what to do about a function or a collation that it
+-- doesn't know.
+with-hint: List Declared -> Error -> String
+with-hint all failed = case (unknown failed, failed) of
+  (Some one, Failed known) | not (list/is-empty (uses-of one (tokens known.sql))) -> sqlite/message failed <> hint all one
+  _ -> sqlite/message failed
+
+hint: List Declared -> Unknown -> String
+hint all one = case one of
+  NoFunction name ->
+    if option/is-some (declared-in-from all (scan/string-downcase-ascii name)) then ". It gives rows, so call it in a FROM"
+      else string/concat-all [". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\", or \"-- aggregate:\" for one over the rows of a group"]
+  NoTable name ->
+    if option/is-some (declared-as all (scan/string-downcase-ascii name)) then ". The function of that name gives one value, so it can't be in a FROM"
+      else string/concat-all [". If the program has a function for it, say so, as in \"-- function: ", name, "(TEXT) TABLE (word TEXT)\""]
+  NoCollation name -> string/concat-all [". If the program has it, say so, as in \"-- collation: ", name, "\""]
+
 -- | Where the files of a schema use the function or the collation that an error is about.
 -- SQLite takes a view with one that it doesn't know, and only has an error once something
 -- reads the view.
-unknown-in: List (String, String) -> Error -> List Problem
-unknown-in schemas failed =
-  let
-    uses-in words = case (unknown-function failed, unknown-collation failed) of
-      (Some name, _) -> map (\(_, one) -> one) (calls-of [scan/string-downcase-ascii name] words)
-      (_, Some name) -> sorted-by (scan/string-downcase-ascii name) words
-      _ -> []
-  in list/concat-map (\(file, sql) -> map (\one -> Problem
-    { place = Place { file, line = line-in sql one }, why = with-hint failed }) (uses-in (tokens sql))) schemas
+unknown-in: List Declared -> List (String, String) -> Error -> List Problem
+unknown-in all schemas failed = case unknown failed of
+  Some one -> list/concat-map (\(file, sql) -> map (\word -> Problem
+    { place = Place { file, line = line-in sql word }, why = sqlite/message failed <> hint all one }) (uses-of one (tokens sql))) schemas
+  None -> []
+
+uses-of: Unknown -> List Token -> List Token
+uses-of one words = case one of
+  NoFunction name -> called name words
+  NoTable name -> in-from (scan/string-downcase-ascii name) words
+  NoCollation name -> sorted-by (scan/string-downcase-ascii name) words
+
+called: String -> List Token -> List Token
+called name words = map (\(_, one) -> one) (calls-of [scan/string-downcase-ascii name] words)
+
+-- | The calls of a function for its rows. A foreign key and an INSERT also have a name and then
+-- brackets.
+in-from: String -> List Token -> List Token
+in-from name words = case words of
+  before : one : open : rest ->
+    let others = in-from name (one : open : rest)
+    in if (any-word ["FROM", "JOIN", "IN"] before || is-sign "," before) && named one == Some name && is-sign "(" open then one : others else others
+  _ -> []
 
 -- | The uses of a collation.
 sorted-by: String -> List Token -> List Token

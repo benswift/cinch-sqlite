@@ -5,7 +5,7 @@ import data/option as option
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/functions (OfGroup, OfPair, OfRow, OfWindow)
+import checker/functions (OfGroup, OfPair, OfRow, OfTable, OfWindow)
 import checker/source (Asked, Given, Place, Promised, Source, Typing, Wanted, read, shown)
 import checker/values (Class, class-name)
 import support/check (run-cases)
@@ -110,6 +110,27 @@ main = run-cases
          , assert-eq "what's wrong with the others"
              ["people.sql:6: \"median\" should be an aggregate with its types, as in \"median(REAL) REAL?\"", "people.sql:7: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can have five arguments at most"]
              (map shown problems)])
+  , Case "functions that give rows" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- function: Split(text TEXT, separator TEXT) TABLE (part TEXT, position INTEGER)"
+            , "--function:words(TEXT) table(word TEXT)"
+            , "-- function: rated(TEXT AS Mood, REAL?) [IO] TABLE (mood TEXT AS Mood, day Date?, raw ANY) or error"
+            , "-- function: now() TABLE ( seconds INTEGER )"
+            , "-- function: none(TEXT) TABLE ()"
+            , "-- function: joined(TEXT...) TABLE (word TEXT)"
+            , "-- function: unnamed(TEXT) TABLE (TEXT)"
+            , "-- function: untyped(TEXT) TABLE (word)"
+            , "-- function: strange(I64) TABLE (a word TEXT, raw UTF8)"
+            , "-- function: open(TEXT) TABLE (word TEXT"
+            , "-- function: more(TEXT) TABLE (word TEXT) TEXT"
+            , "-- aggregate: listed(TEXT) TABLE (word TEXT)"
+            ] "\n")
+      in [assert-eq "each with its columns"
+            ["split(text TEXT, separator TEXT) TABLE (part TEXT, position INTEGER) 1", "words(TEXT) TABLE (word TEXT) 2", "rated(TEXT AS Mood, REAL?) [IO] TABLE (mood TEXT AS Mood, day Date?, raw ANY) or error 3", "now() TABLE (seconds INTEGER) 4"]
+            (map promised source.functions)
+         , assert-eq "what's wrong with the others"
+             ["people.sql:5: the rows need a column, as in \"TABLE (word TEXT)\"", "people.sql:6: a function that gives rows takes a certain number of arguments, so it can't have three dots", "people.sql:7: \"TEXT\" should be a column with its type, as in \"word TEXT\"", "people.sql:8: \"untyped(TEXT) TABLE (word)\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:9: I64 is called INTEGER here", "people.sql:9: \"a word TEXT\" should be a column with its type, as in \"word TEXT\"", "people.sql:9: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:10: \"open(TEXT) TABLE (word TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:11: \"more(TEXT) TABLE (word TEXT) TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:12: \"listed(TEXT) TABLE (word TEXT)\" should be an aggregate with its types, as in \"median(REAL) REAL?\""]
+             (map shown problems)])
   , Case "mistakes in functions" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- function: slug"
@@ -127,7 +148,7 @@ main = run-cases
             , "-- function: slug(...) TEXT"
             , "-- function: slug(UTF8, I64) the TEXT"
             ] "\n")
-      in [assert-eq "each is reported" ["people.sql:1: \"slug\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:2: \"slug(TEXT)\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:3: \"slug TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:4: \"slug(TEXT TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:5: \"a slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:6: \"1slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:7: String is called TEXT here", "people.sql:8: UTF8 is only for the parameters of statements: a function that takes text has TEXT", "people.sql:9: \"slug(TEXT..., TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:10: \"slug(TEXT) [IO]\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:11: \"slug(TEXT) TEXT error\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:12: \"slug(TEXT) [io] TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:13: \"slug(...) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:14: UTF8 is only for the parameters of statements: a function that takes text has TEXT", "people.sql:14: I64 is called INTEGER here", "people.sql:14: \"slug(UTF8, I64) the TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\""] (map shown problems), assert-eq "and none is taken" [] (map promised source.functions)])
+      in [assert-eq "each is reported" ["people.sql:1: \"slug\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:2: \"slug(TEXT)\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:3: \"slug TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:4: \"slug(TEXT TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:5: \"a slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:6: \"1slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:7: String is called TEXT here", "people.sql:8: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:9: \"slug(TEXT..., TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:10: \"slug(TEXT) [IO]\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:11: \"slug(TEXT) TEXT error\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:12: \"slug(TEXT) [io] TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:13: \"slug(...) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:14: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:14: I64 is called INTEGER here", "people.sql:14: \"slug(UTF8, I64) the TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\""] (map shown problems), assert-eq "and none is taken" [] (map promised source.functions)])
   , Case "mistakes in types" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- type: id PersonId"
@@ -202,7 +223,9 @@ promised one = string/concat-all
       OfGroup -> "group "
       OfWindow -> "window "
       OfPair -> "collation "
-  , one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] ", given one.gives
+      OfTable -> ""
+  , one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] "
+  , if one.kind == OfTable then string/concat-all ["TABLE (", string/join (map given one.columns) ", ", ")"] else given one.gives
   , if one.can-fail then " or error " else " ", string/from-nat one.place.line]
 
 given: Given -> String

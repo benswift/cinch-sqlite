@@ -10,7 +10,9 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/functions (Declared, declared-as, expected-by, is-strict, lacks, taken)
+import checker/functions (
+  Declared, declared-as, declared-in-from, expected-by, is-strict, lacks, taken
+)
 import checker/infer (
   changed, clauses-of, in-brackets, item-width, returning, value-of, values-in, width, with-tables
 )
@@ -151,11 +153,12 @@ in-source around scope at source = case source of
   Rows select _ -> in-select around [] select
   Group inside _ -> in-from around (in-brackets scope at inside) at inside
   Function name arguments _ ->
-    let
-      called = option/from "" (list/last name)
+    let called = option/from "" (list/last name)
+    in case (list/lookup called scope.tables, declared-in-from scope.schema.functions called) of
       -- The argument of a table is what a search looks for
-      is-table = option/is-some (list/lookup called scope.tables)
-    in in-each scope (if is-table then [takes Words called] else usual called arguments) arguments
+      (Some _, _) -> in-each scope [takes Words called] arguments
+      (_, Some its) -> in-each scope (own-slots its arguments) arguments <> own-misuses scope its arguments
+      _ -> in-each scope (usual called arguments) arguments
   _ -> []
 
 -- Expressions

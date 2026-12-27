@@ -30,21 +30,21 @@
     {"type_name":"PostId","named_for":"post.id"}
   ],
   "SqliteFunctionFact": [
-    {"function_name":"slug","field_name":"slug","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"or_else","field_name":"or-else","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"word_count","field_name":"word-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"half","field_name":"half","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":false},
-    {"function_name":"reversed","field_name":"reversed","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"BLOB","type_name":"","is_nullable":false},
-    {"function_name":"is_long","field_name":"is-long","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"Bool","is_nullable":false},
-    {"function_name":"next_day","field_name":"next-day","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"Date","is_nullable":true},
-    {"function_name":"other_state","field_name":"other-state","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"State","is_nullable":false},
-    {"function_name":"after","field_name":"after","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"PostId","is_nullable":true},
-    {"function_name":"joined","field_name":"joined","kind":"row","is_pure":true,"can_fail":false,"repeats":true,"holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"checked","field_name":"checked","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"counted_up","field_name":"counted-up","kind":"row","is_pure":false,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"fetched","field_name":"fetched","kind":"row","is_pure":false,"can_fail":true,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":true},
-    {"function_name":"whatever","field_name":"whatever","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"ANY","type_name":"","is_nullable":false},
-    {"function_name":"regexp","field_name":"regexp","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"Bool","is_nullable":false}
+    {"function_name":"slug","field_name":"slug","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"or_else","field_name":"or-else","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"word_count","field_name":"word-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"half","field_name":"half","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":false},
+    {"function_name":"reversed","field_name":"reversed","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"BLOB","type_name":"","is_nullable":false},
+    {"function_name":"is_long","field_name":"is-long","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"Bool","is_nullable":false},
+    {"function_name":"next_day","field_name":"next-day","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"Date","is_nullable":true},
+    {"function_name":"other_state","field_name":"other-state","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"State","is_nullable":false},
+    {"function_name":"after","field_name":"after","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"PostId","is_nullable":true},
+    {"function_name":"joined","field_name":"joined","kind":"row","is_pure":true,"can_fail":false,"repeats":true,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"checked","field_name":"checked","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"counted_up","field_name":"counted-up","kind":"row","is_pure":false,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"fetched","field_name":"fetched","kind":"row","is_pure":false,"can_fail":true,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":true},
+    {"function_name":"whatever","field_name":"whatever","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"ANY","type_name":"","is_nullable":false},
+    {"function_name":"regexp","field_name":"regexp","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"Bool","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"slug","ordinal":0,"argument_name":"title","holds":"TEXT","type_name":"","is_nullable":false},
@@ -66,6 +66,7 @@
     {"function_name":"regexp","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
     {"function_name":"regexp","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false}
   ],
+  "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [
     {"type_name":"State","table_name":"post","column_name":"state"}
   ],

@@ -1,3 +1,4 @@
 -- function: slug(TEXT) TEXT
 -- aggregate: middle(REAL) REAL?
 -- window: mean(REAL) REAL?
+-- function: words(TEXT) TABLE (word TEXT, position INTEGER)

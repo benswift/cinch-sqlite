@@ -198,7 +198,7 @@ run-each db functions tried files steps troubles = case files of
   [] -> Ok (list/reverse steps, troubles)
   file : rest -> do
     found <- (if list/elem (checksum file) tried then [] else with-rows db functions file)
-    outcome <- run db file
+    outcome <- run db functions file
     case outcome of
       Ok step -> run-each db functions tried rest (step : steps) (list/append troubles found)
       -- What happens with rows says no more than this
@@ -211,15 +211,15 @@ with-rows db functions file = do
     Ok all -> map (\(line, why) -> at file line why) all
     Err failed -> [at file 1 (string/concat "it can't be tried with rows: " (sqlite/message failed))]
 
-run: Ref (Conn ReadWrite) -> File -> [IO] Result Problem Migration
-run db file = do
+run: Ref (Conn ReadWrite) -> List Declared -> File -> [IO] Result Problem Migration
+run db functions file = do
   -- The library runs all of them in one transaction. Here each has its own, because SQLite
   -- doesn't copy a database that's in one.
   run <- sqlite/transaction db (\_ -> sqlite/exec-script db file.sql)
   broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
   shape <- migration/shape db
   case (run, (broken, shape)) of
-    (Err failed, _) -> Err (at file (error-line file.sql failed) (with-hint failed))
+    (Err failed, _) -> Err (at file (error-line file.sql failed) (with-hint functions failed))
     (_, (Err failed, _)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
     (_, (_, Err failed)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
     (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "it leaves rows in " one))

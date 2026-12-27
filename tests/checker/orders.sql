@@ -3,3 +3,4 @@
 -- collation: by_number
 -- function: left(TEXT, INTEGER) TEXT
 -- function: order(TEXT) TEXT
+-- function: values(TEXT) TABLE (one TEXT)

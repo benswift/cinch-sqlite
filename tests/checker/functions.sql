@@ -11,6 +11,7 @@
 -- function: next_day(Date) Date?
 -- function: loud(TEXT) [IO] TEXT
 -- function: regexp(TEXT, TEXT) Bool
+-- function: lines_at(address TEXT, from INTEGER) [IO] TABLE (line TEXT, number INTEGER)
 
 -- name: another-class
 SELECT slug(id) AS slug, half(title) AS half FROM post;
@@ -50,3 +51,30 @@ SELECT count(*) FILTER (WHERE slug(id) = 'x') FROM post;
 
 -- name: in-a-change
 UPDATE post SET title = slug(id), body = half(1) WHERE slug(state) = 5;
+
+-- name: in-a-from
+SELECT post.id, l.line FROM post JOIN lines_at(post.id, 'x') AS l ON l.number = 1;
+
+-- name: a-parameter-in-a-from
+SELECT line FROM lines_at(:address, :address);
+
+-- name: too-few-in-a-from
+SELECT line FROM lines_at('a');
+
+-- name: too-many-in-a-from
+SELECT line FROM lines_at('a', 1, 2);
+
+-- name: rows-without-a-from
+SELECT lines_at('a', 1) FROM post;
+
+-- name: a-value-in-a-from
+SELECT * FROM slug('a');
+
+-- name: not-there-in-a-from
+SELECT * FROM lines_of('a');
+
+-- name: not-a-column
+SELECT words FROM lines_at('a', 1);
+
+-- name: a-table-that-is-not-there
+SELECT * FROM posts WHERE lines_at = 1;

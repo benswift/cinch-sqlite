@@ -9,7 +9,7 @@ import data/string as string
 import checker/checks (checked)
 import checker/declared (unmoving, with-hint)
 import checker/describe (Description, Origin, describe)
-import checker/functions (Declared)
+import checker/functions (Argument, Declared)
 import checker/infer (outermost)
 import checker/names (apart, constructors, field-name, is-plain, is-value-name, type-name)
 import checker/parameters (bare, misuses, types-of, with-types)
@@ -28,7 +28,8 @@ import checker/values (Held, Whole, class-name, library-class)
 import sqlite (Conn, Error, Failed, Failure)
 import sqlite/error (line-at)
 
-export Field (..), Statement-binding (..), Table-binding (..), Bindings (..), bindings
+export Field (..), Statement-binding (..), Table-binding (..), Function-binding (..), Bindings (..)
+export bindings
 
 -- | A field of a record, or a value by itself.
 data Field =
@@ -66,10 +67,17 @@ data Table-binding =
   -- ^ and those of its values
   }
 
+data Function-binding =
+  { function: Declared
+  , field: String
+  , gives: List Field
+  -- ^ the columns of its rows, if it gives those
+  , row: Option String
+  }
+
 data Bindings =
   { tables: List Table-binding
-  , functions: List (Declared, String)
-  -- ^ each with the name of its field
+  , functions: List Function-binding
   , types: List (Made-type, List String)
   -- ^ each with its constructors
   , named: List (String, String)
@@ -93,16 +101,38 @@ bindings db stored source = do
     problems = list/concat-map (\one -> case one of
       Ok _ -> []
       Err all -> all) bound
-    rows = list/filter-map table-row tables
-    (shared, unlike) = share rows statements
-    records = record-names tables shared <> (if list/is-empty schema.functions then [] else ["Functions"])
+    functions = map function-binding schema.functions
+    (shared, unlike) = share (list/filter-map table-row tables <> list/filter-map function-row functions) statements
+    of-tables = table-records tables
+    of-functions = list/filter-map row-of functions
+    records = of-tables <> of-functions <> statement-records shared <> (if list/is-empty functions then [] else ["Functions"])
     made = list/zip types (constructors records (map (\one -> (one.name, one.texts)) types))
-    functions = map with-field schema.functions
   (Bindings { tables, functions, types = made, named = named-types source (map (\one -> one.name) types), statements = shared }
-    , mistyped <> unwanted <> problems <> unlike <> repeated (list/is-empty functions) tables records made shared)
+    , mistyped <> unwanted <> problems <> unlike <> repeated-after of-tables (list/filter-map (row-place source.functions) functions) <> repeated (list/is-empty functions) tables records made shared)
 
-with-field: Declared -> (Declared, String)
-with-field one = (one, field-name one.name)
+function-binding: Declared -> Function-binding
+function-binding one =
+  let
+    gives = list/filter-map column-field one.columns
+    is-record = list/length gives > 1
+  in Function-binding
+    { function = one, field = field-name one.name, row = if is-record then Some (type-name one.name <> "Row") else None
+    , gives = if is-record then gives else map (\column -> Field { ..column, field = "" }) gives }
+
+column-field: Argument -> Option Field
+column-field column = option/map (\name -> Field { sql = name, field = field-name name, held = column.held }) column.label
+
+row-of: Function-binding -> Option String
+row-of one = one.row
+
+function-row: Function-binding -> Option (String, List Field)
+function-row one = option/map (\name -> (name, one.gives)) one.row
+
+-- | The record of a function's rows, with the place where the files declare it.
+row-place: List Promised -> Function-binding -> Option (String, Place)
+row-place all one = case (one.row, list/find (\its -> its.name == one.function.name) all) of
+  (Some name, Some its) -> Some (name, its.place)
+  _ -> None
 
 each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
 each act all = case all of
@@ -125,7 +155,7 @@ typing-name: Typing -> Option (String, String)
 typing-name one = option/map (\name -> (name, string/concat-all [one.table, ".", one.column])) one.typed
 
 function-names: Promised -> List (String, String)
-function-names one = list/filter-map (given-name one.name) (one.takes <> [one.gives])
+function-names one = list/filter-map (given-name one.name) (one.takes <> [one.gives] <> one.columns)
 
 statement-names: Asked -> List (String, String)
 statement-names one = list/filter-map (given-name one.name) (one.takes <> one.gives)
@@ -188,7 +218,7 @@ statement-binding db syntax scope asked =
     else do
       described <- describe db asked.sql
       case described of
-        Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", with-hint failed] }]
+        Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", with-hint scope.schema.functions failed] }]
         Ok description -> do
           fixed <- unmoving db scope.schema.functions (list/length-nat description.parameters) asked.sql
           let
@@ -200,7 +230,7 @@ statement-binding db syntax scope asked =
             problems = misuses (with-types scope takes.types) statement <> takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
               <> (case fixed of
                 Ok names -> map left-behind names
-                Err failed -> [with-hint failed])
+                Err failed -> [with-hint scope.schema.functions failed])
             begins = type-name (option/from asked.name asked.row)
             is-record = list/length gives > 1 || option/is-some asked.row
           if list/is-empty problems then Ok (Statement-binding
@@ -268,8 +298,8 @@ same-field what fields = case fields of
 
 -- Together
 
--- | Let statements with the same name for their rows share a record, which is the table's if
--- there is one.
+-- | Let statements with the same name for their rows share a record, which is that of a table or
+-- of a function if there is one.
 share: List (String, List Field) -> List Statement-binding -> (List Statement-binding, List Problem)
 share taken statements = case statements of
   [] -> ([], [])
@@ -285,7 +315,10 @@ share taken statements = case statements of
 
 alike: List Field -> List Field -> Bool
 alike some others =
-  list/length some == list/length others && list/all (\(one, other) -> one.field == other.field && one.held == other.held) (list/zip some others)
+  list/length some == list/length others && list/all is-alike (list/zip some others)
+
+is-alike: (Field, Field) -> Bool
+is-alike (one, other) = one.field == other.field && one.held == other.held
 
 -- | Names that two things would have: values, or types with their constructors.
 repeated: Bool -> List Table-binding -> List String -> List (Made-type, List String) -> List Statement-binding -> List Problem
@@ -295,11 +328,11 @@ repeated is-without tables records types statements =
     <> repeated-after records (map (\(one, _) -> (one.name, one.place)) types)
     <> repeated-after records (list/concat-map (\(one, makers) -> map (\maker -> (maker, one.place)) makers) types)
 
--- | The records that tables and statements have.
-record-names: List Table-binding -> List Statement-binding -> List String
-record-names tables statements =
-  list/concat-map (\one -> option/maybe [] (\base -> map (base <> _) ["Row", "New", "Change", "Key"]) one.base) tables
-    <> list/concat-map (\one -> option/to-list one.params <> (if one.makes-row then option/to-list one.row else [])) statements
+table-records: List Table-binding -> List String
+table-records tables = list/concat-map (\one -> option/maybe [] (\base -> map (base <> _) ["Row", "New", "Change", "Key"]) one.base) tables
+
+statement-records: List Statement-binding -> List String
+statement-records statements = list/concat-map (\one -> option/to-list one.params <> (if one.makes-row then option/to-list one.row else [])) statements
 
 repeated-after: List String -> List (String, Place) -> List Problem
 repeated-after taken names = case names of

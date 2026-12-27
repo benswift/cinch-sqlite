@@ -10,14 +10,14 @@ import data/string as string
 import text/scan as scan
 
 import checker/functions (
-  Declared, aggregate, by-declaration, declared-as, expected-by, is-steady, is-strict, scalar,
-  table-columns, windowed, with-texts
+  Argument, Declared, aggregate, by-declaration, declared-as, declared-in-from, expected-by,
+  is-steady, is-strict, scalar, table-columns, windowed, with-texts
 )
 import checker/parse (Grammar)
 import checker/possible (
   Possible, always, any-of, bits, cast, classes, compared, divided, either, joined-text, literal,
-  minus, negative, nothing, null, number, plus, rest, same, text, times, truth, unknown, whole-from,
-  widened
+  minus, negative, nothing, null, number, of-held, or-null, plus, rest, same, text, times, truth,
+  unknown, whole-from, widened
 )
 import checker/rows (
   AnyNumber, Count, NoRows, OneAtMost, Side, Tie, counted, is-tied, no-side, settled
@@ -745,14 +745,27 @@ table-for scope name = case name of
 
 -- | A virtual table can be called like a function, and a function can stand for a table.
 function-for: Scope -> String -> Relation
-function-for scope name = case (list/lookup name scope.tables, table-columns name) of
-  (Some found, _) -> found
-  (_, Some columns) ->
+function-for scope name = case (list/lookup name scope.tables, declared-in-from scope.schema.functions name, table-columns name) of
+  (Some found, _, _) -> found
+  (_, Some its, _) -> own-rows its
+  (_, _, Some columns) ->
     let
       cell = \is-hidden (column, value) -> Cell { name = Some column, value, hidden = is-hidden }
       given = unknown "it's what the function was given"
     in Relation { ..no-relation, cells = map (cell False) columns <> map (cell True) [("json", given), ("root", given)], number = Some number, complete = True, steady = True }
   _ -> no-relation
+
+-- | The rows of a function that the program has. SQLite has its arguments in hidden columns.
+own-rows: Declared -> Relation
+own-rows its = Relation
+  { ..no-relation, number = Some number, complete = True, steady = its.is-pure
+  , cells = map own-column its.columns <> map own-argument (list/indexed its.arguments) }
+
+own-column: Argument -> Cell
+own-column one = Cell { name = one.label, value = of-held one.held, hidden = False }
+
+own-argument: (Nat, Argument) -> Cell
+own-argument (at, one) = Cell { name = Some (string/concat "argument " (string/from-nat (at + 1))), value = or-null (of-held one.held), hidden = True }
 
 -- | What a query gives, as something to read from. Its columns can get other names.
 relation-of: List String -> Shown -> Relation

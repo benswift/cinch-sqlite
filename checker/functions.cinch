@@ -17,7 +17,8 @@ import checker/possible (
 )
 import checker/values (Anything, Class, Fraction, Held, Whole, Words)
 
-export Declared (..), Argument (..), Kind (..), declared-as, by-declaration, expected-by
+export Declared (..), Argument (..), Kind (..), declared-as, declared-in-from, by-declaration,
+  expected-by
 export is-strict, lacks
 export scalar, with-texts, is-steady, aggregate, windowed, table-columns, taken
 
@@ -30,6 +31,8 @@ data Declared =
   , repeats: Bool
   -- ^ whether the last one can be there any number of times
   , gives: Held
+  , columns: List Argument
+  -- ^ of its rows, if it gives those
   , is-pure: Bool
   , can-fail: Bool
   }
@@ -44,14 +47,23 @@ data Kind
   -- ^ on a group that can lose its first row again, so that a window can move
   | OfPair: Kind
   -- ^ on two texts, to sort them. SQL uses it with COLLATE and can't call it
+  | OfTable: Kind
+  -- ^ on one row too, and it gives any number of them, so SQL only calls it in a FROM
   deriving (Eq)
 
 -- | The one that a call is of.
 declared-as: List Declared -> String -> Option Declared
-declared-as all name = list/find (is-called name) all
+declared-as all name = list/find (gives-value name) all
 
-is-called: String -> Declared -> Bool
-is-called name one = one.name == name && one.kind /= OfPair
+gives-value: String -> Declared -> Bool
+gives-value name one = one.name == name && one.kind /= OfPair && one.kind /= OfTable
+
+-- | The one that's called in a FROM.
+declared-in-from: List Declared -> String -> Option Declared
+declared-in-from all name = list/find (gives-rows name) all
+
+gives-rows: String -> Declared -> Bool
+gives-rows name one = one.name == name && one.kind == OfTable
 
 -- | What each of so many arguments is declared to be.
 expected-by: forall a. Declared -> List a -> List (a, Held)
