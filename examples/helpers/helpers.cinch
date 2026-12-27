@@ -4,11 +4,12 @@ import algebra/semigroup
 import data/list as list
 import data/machine
 import data/string as string
+import text/scan as scan
 
 import sqlite (Aggregate)
 import sqlite as sqlite
 
-export by-number, median
+export by-number, median, split
 
 -- | An order of texts in which digits in a row are a number, so "1.9" comes before "1.10".
 by-number: String -> String -> Ordering
@@ -55,3 +56,7 @@ middle all =
       high <-? list/nth (count / 2) sorted
       Some (mul-f64 (add-f64 low high) 0.5)
     else None
+
+-- | The parts of a text between separators.
+split: String -> String -> List String
+split text separator = scan/string-split-on separator text

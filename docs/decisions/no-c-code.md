@@ -8,5 +8,5 @@ would have to compile and link them itself.
 What it costs: a few reads and writes of memory are inline LLVM in
 [ffi.cinch](../../src/sqlite/ffi.cinch). SQLite also has to call Cinch, for
 [functions of the program](functions-in-cinch.md). `foreign export` gives a
-Cinch function a C symbol, and two lines of assembly find its address, in a form
-for each processor and system. C would do that with an `&`.
+Cinch function a C symbol, and a few lines of assembly make a table of their
+addresses, in a form for each processor and system. C would do that with an `&`.

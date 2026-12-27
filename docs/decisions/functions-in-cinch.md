@@ -78,6 +78,26 @@ library can't check that the function gives an order.
 A program that only needs a sorted result can also call a function in the
 `ORDER BY`. SQLite calls that once for each row.
 
+## Rows
+
+To SQLite, a function that gives rows is a virtual table with hidden columns for
+the arguments, and `split('a, b', ', ')` is that table with two conditions on
+those columns. The library calls them `"argument 1"` and so on. If one were
+called `text`, a statement that joins the function with a table that has a
+`text` couldn't say `text` by itself any more. `json_each` has that problem with
+`json`.
+
+The Cinch function gives a list, which is the simplest to write. All rows of a
+call are in memory then, and a `LIMIT` saves no work. A `Producer` from Cinch's
+library makes one after another, but the type of its state is part of its type,
+and hiding that takes more code here and in the program. That can come once
+there's a function that needs it.
+
+The library keeps its compiled statements. SQLite compiles them again if a
+function that gives one value is replaced, but not if one that gives rows is. So
+`add-functions` adds a function of the same name that gives one value as well.
+Calling that is an error, which says that the name belongs in a `FROM`.
+
 ## Stand-ins
 
 SQLite compiles a statement only if the connection has all its functions, and it
@@ -85,8 +105,8 @@ runs those in a generated column or an index for each row. The tool can't build
 the program, so it gives SQLite stand-ins. One makes up a value of the right
 type from its arguments. Different arguments mostly give different values, so
 that a `UNIQUE` index can be tried with rows. For an aggregate that goes for the
-rows of a group. If a migration then fails on such a value, the message says
-that it was made up.
+rows of a group. A function that gives rows gives two. If a migration then fails
+on such a value, the message says that it was made up.
 
 One for a collation compares bytes, so different texts are never equal. `--try`
 works on a copy of a real database, whose indexes have the program's order. A
@@ -102,6 +122,9 @@ no effects, SQLite calls it once for the whole statement.
 For each row, an aggregate takes about 0.2 µs more than `sum`. A collation takes
 about 0.15 µs more than SQLite's own for each comparison, and a sort of 100,000
 rows has 1.7 million of them.
+
+A function that gives rows takes 0.7 µs for a call and 0.2 µs for each row,
+apart from its own work. `json_each`, which is in C, takes 0.1 µs and 0.04 µs.
 
 Functions need the compiler that's written in Rust. SQLite holds on to a
 function as a machine word, and only the runtime of that compiler has a way to

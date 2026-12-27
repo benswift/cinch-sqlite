@@ -1,9 +1,9 @@
--- Some things that SQLite lacks, written in Cinch: an order in which "1.9" comes before "1.10",
--- and a median.
+-- Some things that SQLite lacks, written in Cinch: an order in which "1.9" comes before "1.10", a
+-- median, and a function that gives a row for each part of a text.
 
 import data/string as string
 
-import helpers (by-number, median)
+import helpers (by-number, median, split)
 import sqlite (Conn, Error, ReadWrite, Unset)
 import sqlite as sqlite
 import sqlite/extend (add-functions)
@@ -27,18 +27,30 @@ fill-and-ask = do
 
 answers: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 answers db = do
-  _ <-? add-functions db (functions (Functions { by-number, median }))
+  _ <-? add-functions db (functions (Functions { by-number, median, split }))
   _ <-? sqlite/exec-script db schema
-  _ <-? sqlite/transaction db (\_ -> add-each db [("1.10", 41.5), ("1.9", 44.0), ("1.2", 97.0), ("2.0", 40.0), ("1.11", 40.5)])
+  _ <-? sqlite/transaction db (\_ -> add-each db
+    [("1.10", 41.5, "parser, docs")
+    , ("1.9", 44.0, "parser")
+    , ("1.2", 97.0, "docs")
+    , ("2.0", 40.0, "parser, checker")
+    , ("1.11", 40.5, "checker, parser")
+    ])
   newer <-? sqlite/query db since "1.9"
   usual <-? sqlite/query-one db usual-time ()
-  Ok [string/concat "Since 1.9: " (string/join newer ", "), string/concat "The build usually takes " usual]
+  changed <-? sqlite/query db changes ()
+  Ok [string/concat "Since 1.9: " (string/join newer ", ")
+     , string/concat "The build usually takes " usual
+     , string/concat "Releases that changed a part: " (string/join (map often changed) ", ")]
 
-add-each: Ref (Conn ReadWrite) -> List (String, F64) -> [IO] Result Error Unit
+often: ChangesRow -> String
+often one = string/concat-all [one.part, " ", string/from-i64 one.releases]
+
+add-each: Ref (Conn ReadWrite) -> List (String, F64, String) -> [IO] Result Error Unit
 add-each db all = case all of
   [] -> Ok ()
-  (version, seconds) : rest -> do
-    _ <-? sqlite/insert db release-table (ReleaseNew { id = Unset, version, seconds })
+  (version, seconds, changed) : rest -> do
+    _ <-? sqlite/insert db release-table (ReleaseNew { id = Unset, version, seconds, changed })
     add-each db rest
 
 say: Int -> List String -> [IO] Int

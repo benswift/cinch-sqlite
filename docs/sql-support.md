@@ -265,6 +265,37 @@ that a connection lacks when it compiles the statement.
 - `a REGEXP b` calls `regexp(b, a)`, which SQLite doesn't have. With
   `-- function: regexp(pattern TEXT, text TEXT) Bool` the program provides it.
 
+### Functions that give rows
+
+With `TABLE` and some columns, a function gives rows, and SQL calls it in a
+`FROM`:
+
+```sql
+-- function: split(text TEXT, separator TEXT) TABLE (part TEXT)
+-- function: related(text TEXT) TABLE (word TEXT, weight REAL)
+-- function: lines_of(path TEXT) [IO] TABLE (line TEXT, number INTEGER) or error
+
+-- name: changes
+SELECT part, count(*) FROM release, split(changed, ', ') GROUP BY part;
+```
+
+| in the line                             | in Cinch                                                                                |
+| --------------------------------------- | --------------------------------------------------------------------------------------- |
+| `(TEXT, TEXT) TABLE (part TEXT)`        | `String -> String -> List String`                                                       |
+| `(TEXT) TABLE (word TEXT, weight REAL)` | `String -> List RelatedRow`. The record has a field for each column                     |
+| `(TEXT) [IO] TABLE (…) or error`        | `String -> [IO] Result String (List LinesOfRow)`. An `Err` is an error of the statement |
+
+- An argument can come from another table of the `FROM`, as `changed` does here.
+  SQLite then calls the function for each row of that table.
+- If an argument is NULL, there are no rows, unless it has a question mark or is
+  `ANY`.
+- A column has no NULL, unless it has a question mark or is `ANY`.
+- To rely on the order of the rows, give them a column for it and use
+  `ORDER BY`.
+- All rows of a call are in memory at once, even if the statement has a `LIMIT`.
+- A view and a trigger can call one that has no effects. The last argument can't
+  be repeated.
+
 ### Aggregates and window functions
 
 `-- aggregate:` is for a function of all the rows in a group. `-- window:` is
@@ -362,14 +393,15 @@ do, say so with `LIMIT 1`.
 
 ## Names in Cinch
 
-| in the files                 | in Cinch                                                                                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-- name: books-by`          | `books-by`, with the types `BooksByParams` and `BooksByRow` if it has several parameters or columns                                                            |
-| `-- row: person`             | `PersonRow` for the rows                                                                                                                                       |
-| `-- table: person`           | `PersonRow`, `PersonNew` for `insert`, `PersonChange` for `update`, `person-table`, `person-unchanged`, and `PersonKey` if the primary key has several columns |
-| `-- enum: … State`           | `State`, with a constructor for each text: `on shelf` is `OnShelf`                                                                                             |
-| `-- function: word_count(…)` | the field `word-count` of the record `Functions`, which `functions` turns into what `add-functions` takes                                                      |
-| the schema                   | `schema`, the text of the schema files                                                                                                                         |
+| in the files                      | in Cinch                                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-- name: books-by`               | `books-by`, with the types `BooksByParams` and `BooksByRow` if it has several parameters or columns                                                            |
+| `-- row: person`                  | `PersonRow` for the rows                                                                                                                                       |
+| `-- table: person`                | `PersonRow`, `PersonNew` for `insert`, `PersonChange` for `update`, `person-table`, `person-unchanged`, and `PersonKey` if the primary key has several columns |
+| `-- enum: … State`                | `State`, with a constructor for each text: `on shelf` is `OnShelf`                                                                                             |
+| `-- function: word_count(…)`      | the field `word-count` of the record `Functions`, which `functions` turns into what `add-functions` takes                                                      |
+| `-- function: split(…) TABLE (…)` | the same, and `SplitRow` if its rows have several columns                                                                                                      |
+| the schema                        | `schema`, the text of the schema files                                                                                                                         |
 
 - `is_read` and `isRead` are the field `is-read`, and `pet_owner` begins the
   types `PetOwnerRow` and so on.
@@ -387,5 +419,4 @@ it.
 
 ## Not supported
 
-- Table-valued functions of the program's own.
 - Attached databases. The tool knows only the tables of your schema.

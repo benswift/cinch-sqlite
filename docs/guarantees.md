@@ -39,7 +39,8 @@ And for the statements and tables of a snapshot:
   and `query-each` one that never gives more.
 - A program has a function for each `-- function:`, `-- aggregate:`,
   `-- window:` and `-- collation:` of its files, with the types and effects that
-  the line says. A window function has a way to take a row back.
+  the line says. The rows of a function have the columns that its line says. A
+  window function has a way to take a row back.
 - A new row of a table has every column for which SQLite has no value of its
   own, and can't have one that SQLite computes. Only a table with a primary key
   has `find`, `update` and `delete`.
@@ -74,8 +75,9 @@ of nothing there, you have to write down what it holds.
 The arguments of a [function in Cinch](sql-support.md#functions-of-the-program)
 have to be of the types that its line says. The tool can't call it. Where SQLite
 runs the schema or a migration, it calls a stand-in that makes up a value of the
-right type. An aggregate that can't take a row back can't be in a window whose
-start moves, also if that's in a view or a trigger that a statement uses.
+right type, or two rows of them. An aggregate that can't take a row back can't
+be in a window whose start moves, also if that's in a view or a trigger that a
+statement uses.
 
 The type of a parameter is a guess at what you mean, because SQLite takes any
 value almost everywhere. If you write down another one, it has to suit the

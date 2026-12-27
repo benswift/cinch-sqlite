@@ -208,6 +208,21 @@ SELECT version FROM release WHERE version >= :version ORDER BY version;
 The column has `COLLATE by_number` in the schema, so its index has that order
 too. In Cinch it's a function from two texts to an `Ordering`.
 
+A function can also give rows, and a statement reads those in its `FROM`:
+
+```sql
+-- function: split(text TEXT, separator TEXT) TABLE (part TEXT)
+
+-- name: changes
+SELECT part, count(*) AS releases
+FROM release, split(changed, ', ')
+GROUP BY part
+ORDER BY releases DESC, part;
+```
+
+In Cinch that's a `String -> String -> List String`. If the rows have several
+columns, it gives a list of records.
+
 [examples/vectors](examples/vectors) searches notes by what they're about, which
 SQLite can't do by itself:
 

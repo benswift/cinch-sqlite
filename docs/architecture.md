@@ -33,6 +33,7 @@ on those above it:
 | `script`      | running a text of several statements                                 |
 | `conn`        | `Conn`, opening, closing and settings                                |
 | `keep`        | a Cinch value that C holds for a while                               |
+| `virtual`     | what SQLite calls to read the rows that a function gives             |
 | `extend`      | `add-functions`, which gives functions to a connection               |
 | `statement`   | `Statement`, the functions that run one, and `Cursor`                |
 | `table`       | `Table`, and a row's `insert`, `find`, `update` and `delete`         |
@@ -98,6 +99,12 @@ For a collation, SQLite passes on the word and the two texts. An error can't be
 reported there, so `ordered` has a place for every text: one that isn't UTF-8
 comes after all others, by its bytes.
 
+A function that gives rows is a virtual table: a set of C functions that SQLite
+calls to begin a call, to go on to the next row and to read a column of it. Most
+of them only need numbers and addresses, which `virtual` keeps in C's memory.
+The rows themselves are in a cell, so `extend` has the three functions that need
+them. They begin a call, give a value, and let go of the rows at the end.
+
 The compiler that's written in Cinch has no such cells yet. So
 `src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
 other compiler.
@@ -148,7 +155,8 @@ view keeps it inside the function that reads the row.
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions take and give, and those of the program                                         |
-| `declared`   | reads the types of the program's functions, and makes stand-ins for SQLite to call                            |
+| `declared`   | reads the types of the program's functions, and finds what's wrong with the declarations and calls            |
+| `stand-ins`  | gives SQLite functions to call in place of the program's                                                      |
 | `uses`       | finds views, triggers and foreign keys that fail when something uses them                                     |
 | `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
 | `types`      | gives the columns the program's types, and passes them on by foreign keys                                     |
