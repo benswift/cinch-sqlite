@@ -1,5 +1,5 @@
 -- What a connection remembers: the statements that it has compiled, so that each is compiled
--- once, and whether it's in a transaction.
+-- once, whether it's in a transaction, and which addresses SQLite gets for a program's functions.
 --
 -- A slot in use isn't given out again, so a statement can run inside itself. The table is
 -- divided into sets of four slots, and a new statement takes the place of the one in its set
@@ -15,7 +15,7 @@ import sqlite/error (Error, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
 
 export Compiled, address-of, is-new, create, destroy, acquire, release, prepare, compile-raw
-export set-transaction, check-transaction
+export set-transaction, check-transaction, calls-of
 
 -- | A statement in use: its address, its slot or 0 if it has none, and whether it was
 -- compiled just now.
@@ -30,13 +30,13 @@ is-new: Ref Compiled -> Bool
 is-new compiled = case compiled of
   MkCompiled _ _ fresh -> copyOut fresh
 
--- The table is a clock, whether a transaction has begun, and then 32 sets of four slots. A
--- slot has five words: the statement, the hash and the length of its text, when it was last
--- used, and whether it's in use.
+-- The table is a clock, whether a transaction has begun, the addresses, and then 32 sets of
+-- four slots. A slot has five words: the statement, the hash and the length of its text, when it
+-- was last used, and whether it's in use.
 
 -- | Where the slots begin.
 slots: I64
-slots = 16
+slots = 24
 
 slot-size: I64
 slot-size = 40
@@ -44,14 +44,19 @@ slot-size = 40
 set-size: I64
 set-size = 160
 
--- | An empty table, or 0 if there's no memory for one.
-create: [IO] I64
-create = do
-  let words = 642
+-- | An empty table, or 0 if there's no memory for one. `calls` is 0, or the address of what SQLite
+-- calls for functions, if that isn't what `sqlite/extend` has.
+create: (calls: I64) -> [IO] I64
+create calls = do
+  let words = 643
   table <- ffi/malloc64 (wrapping-mul-i64 words 8)
   if table == 0 then 0 else do
     clear table words 0
+    _ <- ffi/store (wrapping-add-i64 table 16) calls
     table
+
+calls-of: (table: I64) -> [IO] I64
+calls-of table = ffi/load (wrapping-add-i64 table 16)
 
 clear: I64 -> I64 -> I64 -> [IO] Unit
 clear table words at = if at < words then do

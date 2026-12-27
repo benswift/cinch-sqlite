@@ -83,7 +83,7 @@ open-with (MkMode flags) path = if ffi/has-zero path then
         Err failed
       else do
         _ <- ffi/busy-timeout connection 5000
-        table <- cache/create
+        table <- cache/create 0
         if table == 0 then do
             _ <- ffi/close-v2 connection
             failed <- coded 7

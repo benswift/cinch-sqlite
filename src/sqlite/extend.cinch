@@ -16,6 +16,7 @@ import data/nat as nat
 import data/option as option
 import data/string as string
 
+import sqlite/cache as cache
 import sqlite/conn (Conn)
 import sqlite/conn as conn
 import sqlite/error (Error, coded, failure)
@@ -29,40 +30,43 @@ import sqlite/row (MkArguments)
 import sqlite/value (Null)
 import sqlite/virtual as virtual
 
-export add-functions, add-to
+export add-functions
 
 -- | Add functions to a connection, for all statements that it runs from now on. One of the
 -- same name and number of arguments takes the place of an earlier one, also of SQLite's own.
 add-functions: forall access. Ref (Conn access) -> List Function -> [IO] Result Error Unit
-add-functions conn all = add-to (conn/raw conn) all
+add-functions conn all = do
+  others <- cache/calls-of (conn/statements conn)
+  calls <- (if others == 0 then addresses 0 else others)
+  add-each (conn/raw conn) calls all
 
-add-to: (connection: I64) -> List Function -> [IO] Result Error Unit
-add-to connection all = case all of
+add-each: (connection: I64) -> (calls: I64) -> List Function -> [IO] Result Error Unit
+add-each connection calls all = case all of
   [] -> Ok ()
   one : rest -> do
-    _ <-? add connection one
-    add-to connection rest
+    _ <-? add connection calls one
+    add-each connection calls rest
 
 -- | SQLite lets go of the function when the connection closes, when another takes its place,
 -- and if it can't be added.
-add: I64 -> Function -> [IO] Result Error Unit
-add connection one = if ffi/has-zero one.name then do
+add: (connection: I64) -> (calls: I64) -> Function -> [IO] Result Error Unit
+add connection calls one = if ffi/has-zero one.name then do
     failed <- coded 21
     Err failed
   else do
-    drops <- address 6
+    drops <- address calls 6
     code <- case one.run of
-      EachRow _ -> add-row connection one drops
+      EachRow _ -> add-row connection calls one
       EachGroup with-group -> do
         word <- keep (with-group (callbacks one.name))
-        steps <- address 1
-        inverses <- address 2
-        values <- address 3
-        finals <- address 4
+        steps <- address calls 1
+        inverses <- address calls 2
+        values <- address calls 3
+        finals <- address calls 4
         ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) word steps finals values inverses drops)
       EachPair compare -> do
         word <- keep compare
-        orders <- address 5
+        orders <- address calls 5
         added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 word orders drops)
         -- Here SQLite doesn't let go of the word if it fails
         _ <- if added == 0 then () else let-go word
@@ -70,32 +74,32 @@ add connection one = if ffi/has-zero one.name then do
       EachTable columns _ -> if one.arguments < 0 then 21 else do
         -- SQLite only compiles statements again if another function of a row takes the place of
         -- one. So this has one of those too, which is also there for a call outside of a FROM.
-        reserved <- add-row connection (elsewhere one.name) drops
-        if reserved /= 0 then reserved else add-table connection one columns
+        reserved <- add-row connection calls (elsewhere one.name)
+        if reserved /= 0 then reserved else add-table connection calls one columns
     if code == 0 then Ok () else do
       failed <- failure connection ""
       Err failed
 
-add-row: I64 -> Function -> (drops: I64) -> [IO] I32
-add-row connection one drops = do
+add-row: (connection: I64) -> (calls: I64) -> Function -> [IO] I32
+add-row connection calls one = do
   word <- keep one
-  calls <- address 0
-  ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+  rows <- address calls 0
+  drops <- address calls 6
+  ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word rows 0 0 drops)
 
 elsewhere: (name: String) -> Function
 elsewhere name = Function { name, arguments = -1, is-pure = True, run = EachRow (\_ -> Err (refused (string/concat name "() gives rows, so it can only be in a FROM"))) }
 
-add-table: I64 -> Function -> (columns: List String) -> [IO] I32
-add-table connection one columns = do
+add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> [IO] I32
+add-table connection calls one columns = do
   word <- keep one
   block <- virtual/described one.name columns one.arguments one.is-pure word
   if block == 0 then do
       let-go word
       7
     else do
-      all <- addresses 0
-      drops <- address 7
-      ffi/with-text one.name (\name _ -> create-module connection name (wrapping-add-i64 all 64) block drops)
+      drops <- address calls 7
+      ffi/with-text one.name (\name _ -> create-module connection name (wrapping-add-i64 calls 64) block drops)
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
@@ -267,10 +271,8 @@ foreign export ccall "cinch_export_sqlite_column" run-column: I64 -> I64 -> I32 
 foreign export ccall "cinch_export_sqlite_close" close: I64 -> [IO] I32
 
 -- | The address of one of the first eight, by its place from 0.
-address: I64 -> [IO] I64
-address at = do
-  all <- addresses 0
-  ffi/load (wrapping-add-i64 all (wrapping-mul-i64 at 8))
+address: (calls: I64) -> (at: I64) -> [IO] I64
+address calls at = ffi/load (wrapping-add-i64 calls (wrapping-mul-i64 at 8))
 
 -- | The addresses of the first eight, and after them SQLite's structure for a virtual table. The
 -- assembler makes this, because Cinch has no address of a function. In the text, `\40` is an @,
