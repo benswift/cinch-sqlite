@@ -14,6 +14,8 @@ import sqlite/error (
 )
 import sqlite/error (Changed, Dangling, Newer, Replaced, Unknown)
 import sqlite/error as error
+import sqlite/function (Function)
+import sqlite/function as function
 import sqlite/migration (Migration, Migrations)
 import sqlite/migration as migration
 import sqlite/row (Row, View)
@@ -49,9 +51,12 @@ export statement/query-fold, statement/query-each
 export statement/exec, statement/exec-count, statement/exec-each
 export Cursor, Step (..), statement/open-cursor, statement/next, statement/close-cursor
 
-export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable
+export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable, row/all-from
 export Stored, to-stored, from-stored, stored/typed
 export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
+
+-- `sqlite/extend` gives a connection these, and programs import that by itself.
+export Function, function/function, function/action
 
 export Table (..), Setting (..), NoKey, table/insert, table/find, table/update, table/delete
 

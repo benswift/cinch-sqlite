@@ -14,6 +14,9 @@ links that as .work/cinch. Elsewhere, build it with `tooling/bootstrap.sh --stag
 Stage 3 has a command that finds the modules of a program by itself, but that one doesn't
 find the rules behind `deriving`. The other takes one file. So this writes the modules of a
 program to one file, with those of the library that `base.cpk` lacks.
+
+It can't build a program that gives SQLite functions, and src/sqlite/keep.cinch says why. This
+leaves those programs out.
 """
 
 import json
@@ -49,8 +52,8 @@ def packed(package: Path) -> set[str]:
     return {text[start : start + length].decode() for start, length in spans}
 
 
-def joined(program: Path, base: set[str]) -> str:
-    """A program and the modules that it needs, as one file."""
+def modules(program: Path, base: set[str]) -> dict[str, str]:
+    """The texts of a program and of the modules that it needs."""
 
     def source(module: str) -> Path | None:
         in_base = module in base and not module.startswith("meta/")
@@ -65,6 +68,10 @@ def joined(program: Path, base: set[str]) -> str:
             if module not in texts and (file := source(module)):
                 texts[module] = file.read_text()
                 wanted.append(module)
+    return texts
+
+
+def joined(texts: dict[str, str]) -> str:
     return "\n".join(f"-- source: {m}.cinch\n{text}" for m, text in texts.items())
 
 
@@ -73,7 +80,7 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
     runtime = json.loads(objects.read_text())["runtime_archive"]
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
         folder = Path(name)
-        (folder / "joined.cinch").write_text(joined(program, base))
+        (folder / "joined.cinch").write_text(joined(modules(program, base)))
         for snapshot in [*ROOT.glob("tests/*/*.json"), *program.parent.glob("*.json")]:
             if not (folder / snapshot.name).exists():
                 (folder / snapshot.name).symlink_to(snapshot)
@@ -133,6 +140,9 @@ def main() -> int:
         TOOL,
     ]
     base = packed(STAGE3 / "base.cpk")
+    for program in [p for p in programs if "sqlite/keep" in modules(p, base)]:
+        print(f"left out {program.relative_to(ROOT)}: it needs sqlite/keep")
+        programs.remove(program)
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
         # Stage 3 links a program with one archive, so SQLite goes into a copy of it.
         settings = json.loads((STAGE3 / "base-objects.json").read_text())

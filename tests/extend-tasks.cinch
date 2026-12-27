@@ -1,0 +1,79 @@
+-- Functions for SQL in several tasks at the same time, each with a connection of its own. Two
+-- connections have the very same functions, and go to other tasks. All functions use the same
+-- words. So the tasks count together how often each of these is in use.
+
+import data/list as list
+import data/machine
+import data/string as string
+
+import sqlite (Conn, Error, Function, Integer, ReadWrite, Text)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+
+functions: List String -> List Function
+functions words =
+  [sqlite/function "word" 1 (\row -> sqlite/integer row 0) (\at -> Ok (Text (nth-of words at)))
+  , sqlite/function "known" 1 (\row -> sqlite/text row 0) (\one -> Ok (Integer (if list/elem one words then 1 else 0)))]
+
+nth-of: List String -> I64 -> String
+nth-of words at = case words of
+  [] -> "none"
+  one : rest -> if at > 0 then nth-of rest (wrapping-sub-i64 at 1) else one
+
+-- | How often a word is found, out of so many times.
+count: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error I64
+count db most = sqlite/query-one db (sqlite/dynamic "WITH RECURSIVE up (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM up WHERE i < ?) SELECT sum(known(word(i % 5))) FROM up" (\row -> sqlite/integer row 0)) [Integer most]
+
+opened: List Function -> [IO] Result Error (Conn ReadWrite)
+opened all = do
+  db <-? sqlite/open-in-memory
+  added <- add-functions (borrow db) all
+  case added of
+    Ok _ -> Ok db
+    Err failed -> do
+      sqlite/close db
+      Err failed
+
+with-own: List String -> I64 -> [IO r] Result LoadError I64
+with-own words most = do
+  db <- opened (functions words)
+  case db of
+    Ok its -> with-given its most
+    Err _ -> Ok (-1)
+
+with-given: Conn ReadWrite %1 -> I64 -> [IO r] Result LoadError I64
+with-given db most = do
+  found <- count (borrow db) most
+  sqlite/close db
+  Ok (case found of
+    Ok total -> total
+    Err _ -> -1)
+
+main: [Async r, IO r, Cancel r] Int
+main = do
+  let
+    words = ["zero", "one", "two", "three"]
+    all = functions words
+  first <- opened all
+  case first of
+    Err _ -> 2
+    Ok db -> do
+      second <- opened all
+      case second of
+        Err _ -> do
+          sqlite/close db
+          2
+        Ok other -> do
+          found <- withScope (\s -> do
+            one <- spawn s (with-given db 30000)
+            two <- spawn s (with-given other 35000)
+            three <- spawn s (with-own words 25000)
+            four <- spawn s (with-own words 20000)
+            joinAllOrCancel s one two three four)
+          case found of
+            Ok (one, two, three, four) ->
+              if one == 24000 && two == 28000 && three == 20000 && four == 16000 && list/length all == 2 then do
+                  ioWrite (string/to-bytes "ok four tasks with the same functions\n")
+                  0
+                else 1
+            Err _ -> 2

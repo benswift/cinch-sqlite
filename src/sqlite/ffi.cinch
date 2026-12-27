@@ -16,6 +16,9 @@ export bind-parameter-count, bind-parameter-index, bind-parameter-name
 export bind-null, bind-int64, bind-double, bind-text64, bind-blob64, bind-zeroblob
 export column-count, column-name
 export column-type, column-int64, column-double, column-text, column-blob, column-bytes
+export value-type, value-int64, value-double, value-text, value-blob, value-bytes
+export result-null, result-int64, result-double, result-text64, result-blob64, result-zeroblob
+export result-error, result-error-code
 export backup-init, backup-step, backup-finish
 export malloc64, free, load, store, load-byte, copy-from, text-at, with-text, has-zero, address-in
 
@@ -68,6 +71,24 @@ foreign import ccall "sqlite3_column_double" column-double: I64 -> I32 -> [IO] F
 foreign import ccall "sqlite3_column_text" column-text: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_blob" column-blob: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_bytes" column-bytes: I64 -> I32 -> [IO] I32
+
+-- Functions
+
+foreign import ccall "sqlite3_value_type" value-type: I64 -> [IO] I32
+foreign import ccall "sqlite3_value_int64" value-int64: I64 -> [IO] I64
+foreign import ccall "sqlite3_value_double" value-double: I64 -> [IO] F64
+foreign import ccall "sqlite3_value_text" value-text: I64 -> [IO] I64
+foreign import ccall "sqlite3_value_blob" value-blob: I64 -> [IO] I64
+foreign import ccall "sqlite3_value_bytes" value-bytes: I64 -> [IO] I32
+
+foreign import ccall "sqlite3_result_null" result-null: I64 -> [IO] Unit
+foreign import ccall "sqlite3_result_int64" result-int64: I64 -> I64 -> [IO] Unit
+foreign import ccall "sqlite3_result_double" result-double: I64 -> F64 -> [IO] Unit
+foreign import ccall "sqlite3_result_text64" result-text64: I64 -> I64 -> I64 -> I64 -> I32 -> [IO] Unit
+foreign import ccall "sqlite3_result_blob64" result-blob64: I64 -> I64 -> I64 -> I64 -> [IO] Unit
+foreign import ccall "sqlite3_result_zeroblob" result-zeroblob: I64 -> I32 -> [IO] Unit
+foreign import ccall "sqlite3_result_error" result-error: I64 -> I64 -> I32 -> [IO] Unit
+foreign import ccall "sqlite3_result_error_code" result-error-code: I64 -> I32 -> [IO] Unit
 
 -- Backup
 

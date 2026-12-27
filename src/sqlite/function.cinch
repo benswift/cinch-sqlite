@@ -1,0 +1,110 @@
+-- Functions for SQL that are written in Cinch.
+--
+-- A `Function` says how SQL calls one. `sqlite/extend` gives them to a connection, and
+-- `sqlite/extension` to any program that loads them from a shared library.
+--
+-- Where the SQL files declare a function, as in `-- function: slug(TEXT) TEXT`, the compiler
+-- makes its `Function`. `function` and `action` make one of any Cinch function.
+
+import data/bytes as bytes
+import data/machine
+import data/string as string
+import foreign/managed (with-alive)
+
+import sqlite/error (Error, Failed, Failure, Mismatched, message)
+import sqlite/ffi as ffi
+import sqlite/row (MkArguments, Row)
+import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
+
+export Function (..), function, action, refused, flags, call, answer
+
+data Function =
+  { name: String
+  , arguments: I32
+  -- ^ how many it takes, or -1 for any number
+  , is-pure: Bool
+  -- ^ whether it always gives the same for the same arguments, and does nothing else
+  , run: forall (s: Region). Ref s Row -> [IO] Result Error Value
+  }
+
+-- | A function that always gives the same for the same arguments, so that SQL can use it
+-- anywhere, also in an index. The first part reads the arguments, with the functions that read
+-- a row. The second gives a value, or a message for SQLite's error:
+--
+--   function "slug" 1 (\row -> sqlite/text row 0) (\title -> Ok (Text (slug-of title)))
+--
+-- If an argument is NULL and isn't read with `nullable`, then so is the result.
+function: forall a. String -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> Result String Value) -> Function
+function name arguments read give = Function
+  { name, arguments, is-pure = True
+  , run = \row -> do
+      given <-? read row
+      case give given of
+        Ok value -> Ok value
+        Err why -> Err (refused why)
+  }
+
+-- | The same for a function that does something else as well, or gives something else each
+-- time. Only a statement can call it. SQLite doesn't let a schema do so, because another
+-- program could have written that.
+action: forall a. String -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> [IO] Result String Value) -> Function
+action name arguments read act = Function
+  { name, arguments, is-pure = False
+  , run = \row -> do
+      given <-? read row
+      outcome <- act given
+      case outcome of
+        Ok value -> Ok value
+        Err why -> Err (refused why)
+  }
+
+-- | An error with the message of a function.
+refused: String -> Error
+refused message = Failed (Failure { code = 1, extended = 1, message, sql = "", offset = None })
+
+-- For the modules that SQLite calls
+
+-- | What SQLite has to know of a function: that its texts are UTF-8, and either that it's
+-- deterministic and innocuous, or that only a statement can call it.
+flags: (is-pure: Bool) -> I32
+flags is-pure = if is-pure then 2099201 else 524289
+
+-- | Run a function for SQLite.
+call: Function -> (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit
+call one context count values = do
+  outcome <- one.run (borrow (MkArguments values count))
+  answer context one.name outcome
+
+-- | Give SQLite the outcome of a function.
+answer: (context: I64) -> (name: String) -> Result Error Value -> [IO] Unit
+answer context name outcome = case outcome of
+  Ok value -> give context name value
+  Err (Mismatched known) ->
+    if known.found == "NULL" then ffi/result-null context
+      else fail context 1 (string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
+  Err (Failed known) -> fail context known.extended known.message
+  Err failed -> fail context 1 (message failed)
+
+fail: I64 -> I32 -> String -> [IO] Unit
+fail context code why = do
+  ffi/with-text why (\address size -> ffi/result-error context address (wrapping-i64-to-i32 size))
+  ffi/result-error-code context code
+
+-- | SQLite copies a text or a blob before it returns, and takes a missing address to be NULL.
+give: I64 -> String -> Value -> [IO] Unit
+give context name value = case value of
+  Null -> ffi/result-null context
+  Integer whole -> ffi/result-int64 context whole
+  Real fraction ->
+    if fne-f64 fraction fraction then fail context 1 (string/concat name "() gave NaN, which SQLite would take for NULL")
+      else ffi/result-double context fraction
+  Text words -> give-text context (string/to-bytes words)
+  Utf8 raw -> give-text context raw
+  Blob raw ->
+    if bytes/len-i64 raw == 0 then ffi/result-zeroblob context 0
+      else with-alive raw (ffi/result-blob64 context (bytes-data raw) (bytes/len-i64 raw) (-1))
+
+give-text: I64 -> Bytes -> [IO] Unit
+give-text context raw =
+  if bytes/len-i64 raw == 0 then ffi/result-text64 context context 0 (-1) 1
+    else with-alive raw (ffi/result-text64 context (bytes-data raw) (bytes/len-i64 raw) (-1) 1)

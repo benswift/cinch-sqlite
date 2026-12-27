@@ -1,4 +1,4 @@
--- Reading the current row of a statement.
+-- Reading the current row of a statement, or the arguments of a function.
 --
 -- A row is only lent to the function that reads it, because the next step of the statement
 -- replaces it. Each reader checks the storage class first. SQLite would convert the value
@@ -13,63 +13,67 @@ import sqlite/error (Error, Mismatch, Mismatched)
 import sqlite/ffi as ffi
 import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
 
-export Row (..), integer, real, text, blob, value, nullable, unlike
+export Row (..), integer, real, text, blob, value, nullable, all-from, unlike
 export View, text-view, blob-view, view-length, view-byte, view-copy
 
--- | The current row of a statement in use. Only `sqlite/statement` makes one.
+-- | What the readers take values from.
 data Row
   | MkRow I64
+  -- ^ the current row of a statement in use. Only `sqlite/statement` makes one.
+  | MkArguments I64 I32
+  -- ^ the arguments of a function that SQLite calls: where they are, and how many. Only
+  -- `sqlite/function` makes one.
 
--- | The columns of a row count from zero.
+-- | The columns of a row count from zero, and so do arguments.
 integer: Ref Row -> I32 -> [IO] Result Error I64
 integer row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 1 then do
-      found <- ffi/column-int64 statement column
+      found <- whole-in row column
       Ok found
-    else mismatch statement column kind "INTEGER"
+    else mismatch row column kind "INTEGER"
 
 -- | A whole number that a REAL holds exactly is accepted too. SQLite's sums and the like can
 -- give either.
 real: Ref Row -> I32 -> [IO] Result Error F64
 real row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 2 then do
-      found <- ffi/column-double statement column
+      found <- fraction-in row column
       Ok found
     else if kind == 1 then do
-      whole <- ffi/column-int64 statement column
-      found <- ffi/column-double statement column
+      whole <- whole-in row column
+      found <- fraction-in row column
       if whole <= 9007199254740992 && whole >= (-9007199254740992) then Ok found
-        else mismatch statement column kind "REAL"
-    else mismatch statement column kind "REAL"
+        else mismatch row column kind "REAL"
+    else mismatch row column kind "REAL"
 
 text: Ref Row -> I32 -> [IO] Result Error String
 text row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 3 then do
-      raw <- text-bytes statement column
+      address <- text-in row column
+      size <- size-in row column
+      raw <- ffi/copy-from address (length size)
       case string/from-bytes raw of
         Some words -> Ok words
-        None -> mismatched statement column "TEXT" "text that isn't UTF-8"
-    else mismatch statement column kind "TEXT"
+        None -> mismatched row column "TEXT" "text that isn't UTF-8"
+    else mismatch row column kind "TEXT"
 
 blob: Ref Row -> I32 -> [IO] Result Error Bytes
 blob row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 4 then do
-      raw <- blob-bytes statement column
+      address <- blob-in row column
+      size <- size-in row column
+      raw <- ffi/copy-from address (length size)
       Ok raw
-    else mismatch statement column kind "BLOB"
+    else mismatch row column kind "BLOB"
 
 -- | Whatever a column holds.
 value: Ref Row -> I32 -> [IO] Result Error Value
 value row column = do
-  kind <- ffi/column-type (statement-of row) column
+  kind <- kind-of row column
   if kind == 1 then do
       found <- integer row column
       map (\number -> Integer number) found
@@ -87,54 +91,111 @@ value row column = do
 -- | What a column holds unless that's NULL, as in `nullable text row 2`.
 nullable: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (Option a)
 nullable read row column = do
-  kind <- ffi/column-type (statement-of row) column
+  kind <- kind-of row column
   if kind == 5 then Ok None else do
     found <- read row column
     map (\known -> Some known) found
 
-statement-of: Ref Row -> I64
-statement-of row = case row of
-  MkRow statement -> copyOut statement
+-- | What a row has from one column on, or what a function gets from one argument on, as in
+-- `all-from text row 1`.
+all-from: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (List a)
+all-from read row column = do
+  count <- width row
+  some-from read row column (i32-to-i64 (wrapping-sub-i32 count column))
 
--- SQLite says how long a text or a blob is in the form that the call before asked for, so the
--- address comes first.
+some-from: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> I64 -> [IO] Result Error (List a)
+some-from read row column left = if left > 0 then do
+    here <-? read row column
+    others <-? some-from read row (wrapping-add-i32 column 1) (wrapping-sub-i64 left 1)
+    Ok (here : others)
+  else Ok []
 
-text-bytes: I64 -> I32 -> [IO] Bytes
-text-bytes statement column = do
-  address <- ffi/column-text statement column
-  size <- ffi/column-bytes statement column
-  ffi/copy-from address (length size)
+width: Ref Row -> [IO] I32
+width row = case row of
+  MkRow statement -> ffi/column-count (copyOut statement)
+  MkArguments _ count -> copyOut count
 
-blob-bytes: I64 -> I32 -> [IO] Bytes
-blob-bytes statement column = do
-  address <- ffi/column-blob statement column
-  size <- ffi/column-bytes statement column
-  ffi/copy-from address (length size)
+-- Where a value is. SQLite says how long a text or a blob is in the form that the call before
+-- asked for, so the address comes first.
+
+kind-of: Ref Row -> I32 -> [IO] I32
+kind-of row column = case row of
+  MkRow statement -> ffi/column-type (copyOut statement) column
+  MkArguments start count ->
+    if 0 <= column && column < copyOut count then do
+        found <- argument (copyOut start) column
+        ffi/value-type found
+      else 5
+
+whole-in: Ref Row -> I32 -> [IO] I64
+whole-in row column = case row of
+  MkRow statement -> ffi/column-int64 (copyOut statement) column
+  MkArguments start _ -> do
+    found <- argument (copyOut start) column
+    ffi/value-int64 found
+
+fraction-in: Ref Row -> I32 -> [IO] F64
+fraction-in row column = case row of
+  MkRow statement -> ffi/column-double (copyOut statement) column
+  MkArguments start _ -> do
+    found <- argument (copyOut start) column
+    ffi/value-double found
+
+text-in: Ref Row -> I32 -> [IO] I64
+text-in row column = case row of
+  MkRow statement -> ffi/column-text (copyOut statement) column
+  MkArguments start _ -> do
+    found <- argument (copyOut start) column
+    ffi/value-text found
+
+blob-in: Ref Row -> I32 -> [IO] I64
+blob-in row column = case row of
+  MkRow statement -> ffi/column-blob (copyOut statement) column
+  MkArguments start _ -> do
+    found <- argument (copyOut start) column
+    ffi/value-blob found
+
+size-in: Ref Row -> I32 -> [IO] I32
+size-in row column = case row of
+  MkRow statement -> ffi/column-bytes (copyOut statement) column
+  MkArguments start _ -> do
+    found <- argument (copyOut start) column
+    ffi/value-bytes found
+
+-- | The address of one of the values that SQLite gives a function.
+argument: I64 -> I32 -> [IO] I64
+argument start at = ffi/load (wrapping-add-i64 start (wrapping-mul-i64 (i32-to-i64 at) 8))
 
 length: I32 -> Nat
 length size = case nat/checked-from-i64 (i32-to-i64 size) of
   Some known -> known
   None -> 0
 
-mismatch: forall a. I64 -> I32 -> I32 -> String -> [IO] Result Error a
-mismatch statement column kind wanted = mismatched statement column wanted (class-name kind)
+mismatch: forall a. Ref Row -> I32 -> I32 -> String -> [IO] Result Error a
+mismatch row column kind wanted = mismatched row column wanted (class-name kind)
 
-mismatched: forall a. I64 -> I32 -> String -> String -> [IO] Result Error a
-mismatched statement column wanted found = do
-  address <- ffi/column-name statement column
-  name <- ffi/text-at address
+mismatched: forall a. Ref Row -> I32 -> String -> String -> [IO] Result Error a
+mismatched row column wanted found = do
+  name <- name-of row column
   Err (Mismatched (Mismatch
     { wanted, found
     , column = case name of
         Some known -> known
         None -> string/from-i64 (i32-to-i64 column) }))
 
+-- | The name of a column, or the number of an argument, from 1.
+name-of: Ref Row -> I32 -> [IO] Option String
+name-of row column = case row of
+  MkRow statement -> do
+    address <- ffi/column-name (copyOut statement) column
+    ffi/text-at address
+  MkArguments _ _ -> Some (string/from-i64 (wrapping-add-i64 (i32-to-i64 column) 1))
+
 -- | The error for a value that has the right storage class, and isn't one of a type.
 unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
 unlike row column wanted = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
-  mismatched statement column wanted (string/concat (class-name kind) " that isn't one")
+  kind <- kind-of row column
+  mismatched row column wanted (string/concat (class-name kind) " that isn't one")
 
 -- Reading in place
 
@@ -145,23 +206,21 @@ data View (r: Region)
 
 text-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
 text-view row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 3 then do
-      address <- ffi/column-text statement column
-      size <- ffi/column-bytes statement column
+      address <- text-in row column
+      size <- size-in row column
       Ok (MkView address (i32-to-i64 size))
-    else mismatch statement column kind "TEXT"
+    else mismatch row column kind "TEXT"
 
 blob-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
 blob-view row column = do
-  let statement = statement-of row
-  kind <- ffi/column-type statement column
+  kind <- kind-of row column
   if kind == 4 then do
-      address <- ffi/column-blob statement column
-      size <- ffi/column-bytes statement column
+      address <- blob-in row column
+      size <- size-in row column
       Ok (MkView address (i32-to-i64 size))
-    else mismatch statement column kind "BLOB"
+    else mismatch row column kind "BLOB"
 
 -- | How many bytes there are.
 view-length: forall (r: Region). View r -> I64

@@ -1,0 +1,101 @@
+-- Giving a connection functions that are written in Cinch:
+--
+--   import sqlite/extend (add-functions)
+--
+--   added <- add-functions (borrow db) (functions (Functions { slug = slug-of }))
+--
+-- A statement that calls one fails on a connection without it, and so does one that writes to
+-- a table with an index on such a call. So add them right after opening, and before `migrate`.
+--
+-- Programs import this module by itself, because the compiler that's written in Cinch can't
+-- build it yet. `sqlite/keep` says why.
+
+import data/machine
+
+import sqlite/conn (Conn)
+import sqlite/conn as conn
+import sqlite/error (Error, coded, failure)
+import sqlite/ffi as ffi
+import sqlite/function (Function, call, flags)
+import sqlite/keep (keep, kept, let-go)
+import sqlite/value (Null)
+
+export add-functions, add-to
+
+-- | Add functions to a connection, for all statements that it runs from now on. One of the
+-- same name and number of arguments takes the place of an earlier one, also of SQLite's own.
+add-functions: forall access. Ref (Conn access) -> List Function -> [IO] Result Error Unit
+add-functions conn all = add-to (conn/raw conn) all
+
+add-to: (connection: I64) -> List Function -> [IO] Result Error Unit
+add-to connection all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? add connection one
+    add-to connection rest
+
+-- | SQLite lets go of the function when the connection closes, when another takes its place,
+-- and if it can't be added.
+add: I64 -> Function -> [IO] Result Error Unit
+add connection one = if ffi/has-zero one.name then do
+    failed <- coded 21
+    Err failed
+  else do
+    word <- keep one
+    calls <- call-address 0
+    drops <- drop-address 0
+    code <- ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+    if code == 0 then Ok () else do
+      failed <- failure connection ""
+      Err failed
+
+foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
+
+-- What SQLite calls
+
+run-function: I64 -> I32 -> I64 -> [IO] Unit
+run-function context count values = do
+  word <- user-data context
+  one <- kept no-function word
+  call one context count values
+
+no-function: Function
+no-function = Function { name = "", arguments = 0, is-pure = True, run = \_ -> Ok Null }
+
+drop-function: I64 -> [IO] Unit
+drop-function word = let-go word
+
+foreign export ccall "cinch_export_sqlite_call" run-function: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_drop" drop-function: I64 -> [IO] Unit
+
+-- Their addresses, from the table that the linker makes. `\40` is an @, which the compiler
+-- would take for a function that LLVM has to know.
+
+prim call-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_call\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_call\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_call]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_call\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_call\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim drop-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_drop\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_drop\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_drop]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_drop\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_drop\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64

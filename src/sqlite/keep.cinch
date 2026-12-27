@@ -1,0 +1,65 @@
+-- Values of Cinch that C keeps for a while.
+--
+-- C can only hold a machine word. This puts a value in a cell and gives C the cell's address,
+-- which counts as a use of the value until `let-go`. The cells are those behind the library's
+-- `TVar`. The compiler that's written in Cinch doesn't have them yet, so it can't build this
+-- module or those that use it.
+-- workaround: no-cells-for-values
+
+import data/machine
+import foreign/managed (with-alive)
+
+import sqlite/ffi as ffi
+
+export keep, kept, let-go
+
+foreign import ccall "cinch.runtime.stmCellNew" cell-new: forall a. a -> TVar a
+foreign import ccall "cinch.runtime.stmCellAddr" cell-address: forall a. TVar a -> I64
+foreign import ccall "cinch.runtime.stmCellOpen" cell-open: forall a. TVar a -> I64 -> a
+
+-- | One more use of the block at an address.
+prim retain: I64 -> [IO] I64
+  unsafe llvm {
+    call void @cinch_dup(i64 %0)
+    ret i64 %0
+  } uses (cinch_dup: I64 -> Unit)
+
+-- | One use less.
+prim release: I64 -> [IO] I64
+  unsafe llvm {
+    call void @cinch_drop(i64 %0)
+    ret i64 %0
+  } uses (cinch_drop: I64 -> Unit)
+
+-- | Count the uses of a block, and of all that it leads to, in a way that threads can share. A
+-- connection can move to another task.
+prim share: I64 -> [IO] I64
+  unsafe llvm {
+    call void @cinch_mark_mt(i64 %0)
+    ret i64 %0
+  } uses (cinch_mark_mt: I64 -> Unit)
+
+-- | Keep a value for C, which gets the address of its cell.
+keep: forall a. a -> [IO] I64
+keep one = do
+  let cell = cell-new one
+  with-alive cell (keep-cell (cell-address cell))
+
+keep-cell: I64 -> [IO] I64
+keep-cell address = do
+  _ <- retain address
+  share address
+
+-- | The value in a cell. It has to be of the same type as the first argument, which is only
+-- there to say so.
+kept: forall a. a -> I64 -> [IO] a
+kept like address = do
+  value <- ffi/load (wrapping-add-i64 address 8)
+  _ <- retain value
+  cell-open (cell-new like) value
+
+-- | What C calls when it's through with a value.
+let-go: I64 -> [IO] Unit
+let-go address = do
+  _ <- release address
+  ()

@@ -1,0 +1,154 @@
+-- Functions for SQL that are written in Cinch, on a connection.
+
+import algebra/semigroup
+import data/bytes as bytes
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+
+import sqlite (Blob, Conn, Error, Function, Integer, Null, ReadWrite, Real, Row, Text, Value)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import support/check (assert-list, because, failing, in-memory, run-cases)
+
+main: [IO] Int
+main = do
+  values <- in-memory "each kind of value goes in and comes out" values
+  wrong <- in-memory "arguments that a function doesn't take" arguments
+  given <- in-memory "what a function may give" results
+  stored <- in-memory "functions in a schema" schema
+  effects <- in-memory "a function with effects" effects
+  replaced <- in-memory "one function in place of another" replaced
+  run-cases [values, wrong, given, stored, effects, replaced]
+
+ask: forall a. Ref (Conn ReadWrite) -> String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> [IO] Result Error a
+ask db sql read = sqlite/query-one db (sqlite/dynamic sql read) []
+
+one-text: Ref (Conn ReadWrite) -> String -> [IO] Result Error String
+one-text db sql = ask db sql (\row -> sqlite/text row 0)
+
+-- | Whatever it gets.
+same: Function
+same = sqlite/function "same" 1 (\row -> sqlite/value row 0) (\value -> Ok value)
+
+shout: Function
+shout = sqlite/function "shout" 1 (\row -> sqlite/text row 0) (\words -> Ok (Text (string/concat words "!")))
+
+twice: Function
+twice = sqlite/function "twice" 1 (\row -> sqlite/integer row 0) (\n -> Ok (Integer (wrapping-add-i64 n n)))
+
+half: Function
+half = sqlite/function "half" 1 (\row -> sqlite/real row 0) (\n -> Ok (Real (mul-f64 n 0.5)))
+
+or-else: Function
+or-else = sqlite/function "or_else" 2 (\row -> do
+  first <-? sqlite/nullable sqlite/text row 0
+  other <-? sqlite/text row 1
+  Ok (first, other)) (\(first, other) -> Ok (Text (option/from other first)))
+
+values: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+values db = do
+  _ <-? add-functions db [same, shout, twice, half, or-else]
+  let given =
+        [Null, Integer 0, Integer (-9223372036854775808), Real 0.5, Real (mul-f64 1.0e300 1.0e300), Text "", Text "naïve 日本語 🦆", Text "a\u{0}b"
+        , Blob (bytes/new 0), Blob (string/to-bytes "\u{0}\u{1}")]
+  found <- sqlite/query-each db (sqlite/dynamic "SELECT same(?) LIMIT 1" (\row -> sqlite/value row 0)) (list/map (\one -> [one]) given)
+  sums <-? ask db "WITH RECURSIVE n (x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 100000) SELECT sum(twice(x)) FROM n" (\row -> sqlite/integer row 0)
+  words <-? one-text db "SELECT group_concat(shout(value), ' ') FROM json_each('[\"one\", \"two\"]')"
+  half-way <-? ask db "SELECT half(7), half(0.5)" (\row -> do
+    one <-? sqlite/value row 0
+    other <-? sqlite/value row 1
+    Ok [one, other])
+  missing <-? ask db "SELECT shout(NULL), twice(NULL), or_else(NULL, 'b'), or_else('a', 'b'), or_else('a', NULL)" (\row -> do
+    first <-? sqlite/value row 0
+    second <-? sqlite/value row 1
+    third <-? sqlite/value row 2
+    fourth <-? sqlite/value row 3
+    fifth <-? sqlite/value row 4
+    Ok [first, second, third, fourth, fifth])
+  Ok [assert "values" (case found of
+        Ok all -> list/length all == list/length given && list/all (\(one, other) -> one == Some other) (list/zip all given)
+        Err _ -> False)
+     , assert-eq "called for each row" 10000100000 sums
+     , assert-eq "in an aggregate" "one! two!" words
+     , assert-list "an INTEGER as a REAL" [Real 3.5, Real 0.25] half-way
+     , assert-list "NULL gives NULL, unless the function looks for it" [Null, Null, Text "b", Text "a", Null] missing]
+
+arguments: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+arguments db = do
+  let beyond = sqlite/function "beyond" 1 (\row -> sqlite/text row 1) (\words -> Ok (Text words))
+  _ <-? add-functions db [shout, twice, beyond]
+  number <- one-text db "SELECT shout(7)"
+  words <- one-text db "SELECT twice('7')"
+  broken <- one-text db "SELECT shout(CAST(x'ff41' AS TEXT))"
+  many <- one-text db "SELECT shout('a', 'b')"
+  unknown <- one-text db "SELECT whisper('a')"
+  none <-? ask db "SELECT beyond('a')" (\row -> sqlite/value row 0)
+  after <-? one-text db "SELECT shout('still here')"
+  Ok [because "a number for a text" "shout() takes TEXT as its argument 1, and got INTEGER" number
+     , because "a text for a number" "twice() takes INTEGER as its argument 1, and got TEXT" words
+     , because "not UTF-8" "shout() takes TEXT as its argument 1, and got text that isn't UTF-8" broken
+     , because "too many" "wrong number of arguments to function shout()" many
+     , because "not there" "no such function: whisper" unknown
+     , assert-eq "an argument that isn't there is NULL" Null none
+     , assert-eq "after an error" "still here!" after]
+
+results: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+results db = do
+  let
+    undefined = sqlite/function "undefined" 0 (\_ -> Ok ()) (\_ -> Ok (Real (div-f64 0.0 0.0)))
+    fussy = sqlite/function "fussy" 1 (\row -> sqlite/text row 0) (\words -> if words == "" then Err "there's nothing here" else Ok (Text words))
+  _ <-? add-functions db [undefined, fussy]
+  nan <- ask db "SELECT undefined()" (\row -> sqlite/value row 0)
+  nothing <- one-text db "SELECT fussy('')"
+  something <-? one-text db "SELECT fussy('a')"
+  zero <- add-functions db [sqlite/function "a\u{0}b" 0 (\_ -> Ok ()) (\_ -> Ok Null)]
+  Ok [because "NaN" "undefined() gave NaN, which SQLite would take for NULL" nan
+     , because "an error of its own" "there's nothing here" nothing
+     , assert-eq "no error" "a" something
+     , failing "a name with a zero in it" (\_ -> True) zero]
+
+-- | SQLite only takes a function that always gives the same there.
+schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+schema db = do
+  let loud = sqlite/action "loud" 1 (\row -> sqlite/text row 0) (\words -> Ok (Text (string/concat words "!")))
+  _ <-? add-functions db [shout, loud]
+  _ <-? sqlite/exec-script db "CREATE TABLE word (id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (shout(name) <> '!'), loud TEXT AS (shout(name)) STORED) STRICT; CREATE INDEX word_shout ON word (shout(name)); INSERT INTO word (name) VALUES ('b'), ('a')"
+  empty <- sqlite/exec-script db "INSERT INTO word (name) VALUES ('')"
+  plan <-? ask db "EXPLAIN QUERY PLAN SELECT id FROM word WHERE shout(name) = 'a!'" (\row -> sqlite/text row 3)
+  found <-? sqlite/query db (sqlite/dynamic "SELECT loud FROM word ORDER BY shout(name)" (\row -> sqlite/text row 0)) []
+  index <- sqlite/exec-script db "CREATE INDEX word_loud ON word (loud(name))"
+  _ <-? sqlite/exec-script db "CREATE VIEW louder AS SELECT loud(name) FROM word"
+  view <- sqlite/query db (sqlite/dynamic "SELECT * FROM louder" (\row -> sqlite/text row 0)) []
+  Ok [because "in a CHECK" "CHECK constraint failed: shout(name) <> '!'" empty
+     , assert (string/concat "in an index: " plan) (string/has-prefix "SEARCH word" plan)
+     , assert-list "in a generated column" ["a!", "b!"] found
+     , because "an effect in an index" "unsafe use of loud()" index
+     , because "an effect in a view" "unsafe use of loud()" view]
+
+foreign import ccall "getpid" process-id: [IO] I32
+
+effects: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+effects db = do
+  let
+    reading = \_ -> do
+      number <- process-id
+      if number > 1 then Ok (Integer 1) else Err "this isn't a process"
+    failing-one = \_ -> Err "the server is away"
+  _ <-? add-functions db [sqlite/action "running" 0 (\_ -> Ok ()) reading, sqlite/action "fetched" 0 (\_ -> Ok ()) failing-one]
+  found <-? ask db "SELECT running()" (\row -> sqlite/integer row 0)
+  failed <- ask db "SELECT fetched()" (\row -> sqlite/integer row 0)
+  Ok [assert-eq "it ran" 1 found, because "it failed" "the server is away" failed]
+
+-- | The connection has compiled a statement with the first already.
+replaced: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+replaced db = do
+  _ <-? add-functions db [shout]
+  before <-? one-text db "SELECT shout('a')"
+  _ <-? add-functions db [sqlite/function "shout" 1 (\row -> sqlite/text row 0) (\words -> Ok (Text (string/concat words "?")))]
+  after <-? one-text db "SELECT shout('a')"
+  _ <-? add-functions db [sqlite/function "lower" 1 (\_ -> Ok ()) (\_ -> Ok (Text "mine"))]
+  lower <-? one-text db "SELECT lower('A')"
+  Ok [assert-eq "the first" "a!" before, assert-eq "the second" "a?" after, assert-eq "in place of SQLite's own" "mine" lower]
