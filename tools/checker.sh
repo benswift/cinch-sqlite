@@ -46,6 +46,8 @@ says functions.txt "$folder/none.json" --schema $tests/functions-schema.sql --st
 says declared.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/declared.sql
 says undeclared.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/undeclared.sql
 says effects.txt "$folder/none.json" --schema $tests/effects-schema.sql --statements $tests/functions.sql
+says groups.txt "$folder/none.json" --schema $tests/groups-schema.sql --statements $tests/groups.sql
+says view.txt "$folder/none.json" --schema $tests/view-schema.sql --statements $tests/view.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
 for kind in names numbers words sql references keyless different; do
@@ -66,6 +68,9 @@ is "no snapshot of files with mistakes" "" "$(ls "$folder"/*.json 2>/dev/null ||
 cat $tests/schema.sql >"$folder/schema.sql"
 cp -R $tests/migrations/right "$folder/migrated"
 cp $tests/migrations/schema.sql "$folder/migrated/schema.sql"
+cp -R $tests/migrations/called "$folder/called"
+cp $tests/migrations/called-schema.sql "$folder/called/schema.sql"
+cp $tests/migrations/called.sql "$folder/called/statements.sql"
 echo '-- name: names
 SELECT name FROM person;' >"$folder/statements.sql"
 cd "$folder"
@@ -133,6 +138,24 @@ is "a database that isn't ours" "strange.sqlite: the database has no record of m
 exit 1" "$(try_on people.json strange.sqlite)"
 is "no database" "none.sqlite: unable to open database file: No such file or directory
 exit 1" "$(try_on people.json none.sqlite)"
+
+# Its copy needs stand-ins for the functions that a migration calls
+cd ../called
+"$python3" - visits.sqlite 0001-first.sql <<'END'
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+db.executescript(open(sys.argv[2]).read())
+db.execute("INSERT INTO visit VALUES (1, 'here', 2.5), (2, 'there', 1.5), (3, 'here', 4)")
+db.commit()
+END
+is "a snapshot with functions" "" \
+    "$("$tool" visits.json --schema schema.sql --migrations 000*.sql --statements statements.sql 2>&1)"
+is "a migration that calls them" "0001-first has run
+0002-usual would run
+exit 0" "$(try_on visits.json visits.sqlite)"
+cd ../migrated
 
 printf -- '-- The names\nCREATE TABLE person (\n  id integer primary key,\n  name TEXT NOT NULL\n) STRICT;\n' >0001-first.sql
 is "a comment and spaces in the first" "exit 0" "$(migrated)"

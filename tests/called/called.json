@@ -22,8 +22,8 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"size","field_name":"size","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"fetched","field_name":"fetched","is_pure":false,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false}
+    {"function_name":"size","field_name":"size","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"fetched","field_name":"fetched","kind":"row","is_pure":false,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"size","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},

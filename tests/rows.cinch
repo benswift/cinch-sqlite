@@ -23,6 +23,7 @@ statements =
     -- Without a GROUP BY, an aggregate gives a row for an empty table too
     , "SELECT count(*) FROM person"
     , "SELECT max(age), name FROM person"
+    , "SELECT middling(age) FROM person WHERE id > 5"
     , "SELECT count(*) FROM person WHERE id = 5"
     , "SELECT count(*) FROM person LIMIT 5"
     , "SELECT max(name) FROM sqlite_schema WHERE type = 'table'"
@@ -45,6 +46,7 @@ statements =
   , ("at most one",
     ["SELECT 1 WHERE :really"
     , "SELECT count(*) FROM person HAVING count(*) > 1"
+    , "SELECT middling(age) FROM person HAVING amount() > 1"
     , "SELECT count(*) FROM person LIMIT 0"
     , "SELECT count(*) FROM person LIMIT :most"
     , "SELECT count(*) FROM person LIMIT 1 OFFSET 1"

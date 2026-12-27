@@ -1,0 +1,3 @@
+-- function: slug(TEXT) TEXT
+-- aggregate: middle(REAL) REAL?
+-- window: mean(REAL) REAL?

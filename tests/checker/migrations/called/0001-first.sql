@@ -1,0 +1,5 @@
+CREATE TABLE visit (
+  id INTEGER PRIMARY KEY,
+  place TEXT NOT NULL,
+  seconds REAL NOT NULL
+) STRICT;

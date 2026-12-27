@@ -341,9 +341,12 @@ def aggregate(scope: list[Source], depth: int) -> str:
     name = one(
         *["count", "max", "min", "sum", "total", "avg", "group_concat"],
         "json_group_array",
+        # Those of the program
+        *["middling", "amount", "any_odd"],
     )
     made = one(
         *["count(*)", "COUNT(*)", '"count"(*)', f"string_agg({inner}, ','{order})"],
+        *["amount()", f"strung({inner}, {literal()}{order})"],
         *[f"{name}({unique}{inner}{order})"] * 6,
     )
     if chance(0.2):

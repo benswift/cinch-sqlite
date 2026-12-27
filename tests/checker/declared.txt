@@ -1,8 +1,13 @@
 tests/checker/declared.sql:11: "half REAL" should be a function with its types, as in "slug(title TEXT) TEXT"
+tests/checker/declared.sql:12: "middle REAL" should be an aggregate with its types, as in "median(REAL) REAL?"
+tests/checker/declared.sql:13: an aggregate can't have effects, so leave out the [IO]
+tests/checker/declared.sql:14: an aggregate can have five arguments at most
 tests/checker/declared.sql:7: to_day: say what SQLite holds for Day, as in "INTEGER AS Day"
 tests/checker/declared.sql:8: from_day: say what SQLite holds for Day, as in "INTEGER AS Day"
 tests/checker/declared.sql:3: SQLite has a function lower of its own. Give this one another name
 tests/checker/declared.sql:4: SQLite has a function json of its own. Give this one another name
 tests/checker/declared.sql:6: slug is declared twice
 tests/checker/declared.sql:10: _is_day and is_day would both be is-day in Cinch. Give one of them another name
+tests/checker/declared.sql:15: SQLite has a function total of its own. Give this one another name
+tests/checker/declared.sql:17: half_day is declared twice
 exit 1

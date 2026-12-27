@@ -1,0 +1,169 @@
+-- Aggregates and window functions that the SQL files declare, with the types that the compiler
+-- makes for them.
+
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import effect/test (Case, Check, assert, assert-eq)
+
+import sqlite (Conn, Error, Integer, Null, ReadWrite, Real, Stored, Text, Value)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+import support/check (assert-list, because, in-memory, run-cases)
+
+snapshot grouped = "grouped.json"
+
+data Fingerprint
+  | Fingerprint I64
+  deriving (Eq, Stored)
+
+main: [IO] Int
+main = do
+  groups <- in-memory "each with its types" groups
+  windows <- in-memory "windows" windows
+  empty <- in-memory "a table without rows" without-rows
+  wrong <- in-memory "other values than those that are declared" unfit
+  run-cases [groups, windows, empty, wrong]
+
+mine: Functions
+mine = Functions
+  { median = sqlite/aggregate [] (\all one -> one : all) (\all -> middle (list/sort-by in-order all))
+  , streak = sqlite/aggregate (None, 0, 0) onwards (\(_, _, most) -> most)
+  , weighted = sqlite/aggregate (0.0, 0) (\(sum, all) (value, weight) -> (add-f64 sum (mul-f64 value (i64-to-f64 weight)), wrapping-add-i64 all weight)) (\(sum, all) ->
+      if all < 0 then Err "the weights are less than nothing" else if all == 0 then Ok None else Ok (Some (div-f64 sum (i64-to-f64 all))))
+  , listed = sqlite/aggregate "" (\so-far (sign, all) -> string/concat-all [so-far, "[", string/join (map shown all) sign, "]"]) (\text -> text)
+  , count-of = sqlite/aggregate 0 (\count _ -> wrapping-add-i64 count 1) (\count -> count)
+  , fingerprint = sqlite/aggregate 7 (\sum (day, place, value, weight, kind) ->
+      wrapping-add-i64 (wrapping-mul-i64 sum 31) (list/foldl wrapping-add-i64 weight [string/byte-length-i64 place, if day == date/constrain 2026 1 1 then 100 else 0, if option/is-none value then 1000 else 0, if kind == Manual then 10000 else 0])) Fingerprint
+  , total-of = sqlite/window 0 wrapping-add-i64 wrapping-sub-i64 (\sum -> sum)
+  , latest = sqlite/window [] (\all day -> list/append all [day]) (\all _ -> list/drop 1 all) (\all -> list/last all)
+  , any-manual = sqlite/window 0 (\count kind -> if kind == Manual then wrapping-add-i64 count 1 else count) (\count kind -> if kind == Manual then wrapping-sub-i64 count 1 else count) (\count -> count > 0)
+  }
+
+in-order: F64 -> F64 -> Ordering
+in-order one other = if flt-f64 one other then LT else if flt-f64 other one then GT else EQ
+
+middle: List F64 -> Option F64
+middle all =
+  let count = list/length-nat all
+  in case list/drop (count / 2) all of
+    [] -> None
+    above : _ | count % 2 == 1 -> Some above
+    above : _ -> option/map (\below -> mul-f64 (add-f64 below above) 0.5) (list/last (list/take (count / 2) all))
+
+-- | The last day, how many days in a row there were up to that, and the most of those so far.
+-- It takes the days in their order.
+onwards: (Option Date, I64, I64) -> Date -> (Option Date, I64, I64)
+onwards (last, run, most) day =
+  let now = if last == Some day then run else if and-next last day then wrapping-add-i64 run 1 else 1
+  in (Some day, now, if now > most then now else most)
+
+and-next: Option Date -> Date -> Bool
+and-next last day = case last of
+  Some before -> date/tomorrow before == Some day
+  None -> False
+
+fraction: Option F64 -> Value
+fraction one = sqlite/or-null Real one
+
+shown: Value -> String
+shown value = case value of
+  Text words -> words
+  Integer number -> string/from-i64 number
+  Real _ -> "real"
+  Null -> "-"
+  _ -> "?"
+
+add-all: Ref (Conn ReadWrite) -> List AddReadingParams -> [IO] Result Error Unit
+add-all db all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? sqlite/exec db add-reading one
+    add-all db rest
+
+readings: List AddReadingParams
+readings =
+  [of-day 1 "north" (Some 1.0) 1 Auto
+  , of-day 2 "north" (Some 4.0) 3 Auto
+  , of-day 3 "north" None 5 Manual
+  , of-day 5 "north" (Some 2.0) 1 Auto
+  , of-day 1 "south" (Some 10.0) 1 Manual
+  , of-day 3 "south" (Some 20.0) 1 Auto]
+
+of-day: I64 -> String -> Option F64 -> I64 -> Kind -> AddReadingParams
+of-day day place value weight kind = AddReadingParams { day = date/constrain 2026 1 day, place, value, weight, kind }
+
+ready: Ref (Conn ReadWrite) -> List AddReadingParams -> [IO] Result Error Unit
+ready db all = do
+  _ <-? add-functions db (functions mine)
+  _ <-? sqlite/exec-script db schema
+  add-all db all
+
+groups: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+groups db = do
+  _ <-? ready db readings
+  each <-? sqlite/query db by-place ()
+  all <-? sqlite/query-unique db overall ()
+  viewed <-? sqlite/query db places ()
+  scaled <-? sqlite/query-unique db scaled 2.0
+  manual <-? sqlite/query-unique db of-kind Manual
+  texts <-? sqlite/query db lists ()
+  prints <-? sqlite/query db prints 2
+  Ok [assert-list "its groups" ["north", "south"] (map (\row -> row.place) each)
+     , assert-list "a fraction" [Real 2.0, Real 15.0] (map (\row -> fraction row.middle) each)
+     , assert-list "a type of the library" [3, 1] (map (\row -> row.days) each)
+     , assert-list "two arguments" [Real 3.0, Real 15.0] (map (\row -> fraction row.mean) each)
+     , assert-list "none" [4, 2] (map (\row -> row.count) each)
+     , assert-list "through a view" [Text "north", Real 2.0, Integer 3, Text "south", Real 15.0, Integer 1] (list/concat-map (\row -> [Text row.name, fraction row.middle, Integer row.days]) viewed)
+     , assert-list "all rows" [Real 4.0, Integer 12] [fraction all.middle, Integer all.weight]
+     , assert "a date and a Bool" (all.last == Some (date/constrain 2026 1 3) && all.manual)
+     , assert-eq "of a calculation with a parameter" (Real 8.0) (fraction scaled)
+     , assert-eq "with a filter" 6 manual
+     , assert-list "any number of arguments" ["[north 1 real][north 2 real][north 4 real][south 6 real]", "[north 3 -][south 5 real]"] texts
+     , assert "five arguments" (map (\row -> row.print) prints == [Fingerprint 9971497])]
+
+windows: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+windows db = do
+  _ <-? ready db readings
+  found <-? sqlite/query db running ()
+  Ok [assert-list "that grows" [1, 4, 9, 10, 11, 12] (map (\row -> row.weight) found)
+     , assert-list "that moves" [1, 4, 8, 6, 2, 2] (map (\row -> row.lately) found)
+     , assert-list "of an aggregate, for a whole part" [Real 2.0, Real 2.0, Real 2.0, Real 2.0, Real 15.0, Real 15.0] (map (\row -> fraction row.usual) found)]
+
+without-rows: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+without-rows db = do
+  _ <-? ready db []
+  each <-? sqlite/query db by-place ()
+  all <-? sqlite/query-unique db overall ()
+  Ok [assert "no group" (list/is-empty each)
+     , assert "one row all the same" (option/is-none all.middle && option/is-none all.last && not all.manual)
+     , assert-list "what it starts with" [0, 0] [all.days, all.weight]]
+
+-- | SQL that no file has can give a function anything.
+unfit: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+unfit db = do
+  _ <-? ready db readings
+  class <- gives db "median(place)"
+  second <- gives db "weighted(value, place)"
+  day <- gives db "streak(place)"
+  kind <- gives db "any_manual(place)"
+  failed <- gives db "weighted(value, -weight)"
+  whole <-? gives db "median(weight)"
+  alone <-? gives db "listed(',')"
+  none <-? gives db "listed()"
+  moving <- gives db "max(one) FROM (SELECT median(value) OVER (ORDER BY id ROWS 1 PRECEDING) AS one FROM reading) CROSS JOIN reading"
+  Ok [because "a text" "median() takes REAL as its argument 1, and got TEXT" class
+     , because "the second of two" "weighted() takes INTEGER as its argument 2, and got TEXT" second
+     , because "no day" "streak() takes Date as its argument 1, and got TEXT that isn't one" day
+     , because "no kind" "any_manual() takes Kind as its argument 1, and got TEXT that isn't one" kind
+     , because "an error of its own" "the weights are less than nothing" failed
+     , assert "whole numbers for fractions" (whole == Real 1.0)
+     , assert-list "only the first of several, or none" [Text "[][][][][][]", Text ""] [alone, none]
+     , because "a window that moves" "median() can't be used in a window whose start moves" moving]
+
+gives: Ref (Conn ReadWrite) -> String -> [IO] Result Error Value
+gives db call = sqlite/query-one db (sqlite/dynamic (string/concat-all ["SELECT ", call, if string/has-suffix "reading" call then "" else " FROM reading"]) (\row -> sqlite/value row 0)) []

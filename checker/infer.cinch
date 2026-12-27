@@ -363,11 +363,11 @@ called scope call =
     others = list/map (\one -> about inside one) call.order <> list/concat-map (\one -> window-parts scope one) call.over
     parts = arguments <> filter <> others
     strange = unknown (string/concat-all ["the tool doesn't know what ", call.function, " gives"])
-  in if is-together then together scope.levels call.function (list/is-empty filter) arguments parts
+  in if is-together then together scope call.function (list/is-empty filter) arguments parts
     else if not (list/is-empty call.over) then
       let is-empty = not (list/is-empty filter) || list/any (is-framed scope.levels) call.over
       in About
-        { ..plain (option/from strange (option/or-else (aggregate is-empty call.function (values-of arguments)) (windowed is-empty call.function (values-of arguments)))) parts
+        { ..plain (option/from strange (option/or-else (of-group scope is-empty call.function arguments) (windowed is-empty call.function (values-of arguments)))) parts
         , steady = False }
     else case (call.function, arguments) of
       ("likely", [one]) -> expected one
@@ -394,15 +394,21 @@ expected: About -> About
 expected one = About { ..one, side = no-side, steady = one.steady && not one.side.chosen }
 
 -- | An aggregate belongs to the innermost query whose columns are in it.
-together: List Level -> String -> Bool -> List About -> List About -> About
-together levels name is-whole arguments parts =
+together: Scope -> String -> Bool -> List About -> List About -> About
+together scope name is-whole arguments parts =
   let
     found = plain nothing parts
-    owners = owners-of levels found.reads
-    is-empty = case levels of
+    owners = owners-of scope.levels found.reads
+    is-empty = case scope.levels of
       level : _ | owners == [level.depth] -> level.empty || not is-whole
       _ -> True
-  in About { ..found, value = option/from (unknown (string/concat-all ["the tool doesn't know what ", name, " gives"])) (aggregate is-empty name (values-of arguments)), owners = list/nub (owners <> found.owners) }
+  in About { ..found, value = option/from (unknown (string/concat-all ["the tool doesn't know what ", name, " gives"])) (of-group scope is-empty name arguments), owners = list/nub (owners <> found.owners) }
+
+-- | What an aggregate gives, SQLite's or the program's, with whether there can be no row.
+of-group: Scope -> Bool -> String -> List About -> Option Possible
+of-group scope is-empty name arguments = case declared-as scope.schema.functions name of
+  Some its -> Some (by-declaration its (values-of arguments))
+  None -> aggregate is-empty name (values-of arguments)
 
 owners-of: List Level -> List (Nat, Nat) -> List Nat
 owners-of levels reads = case levels of

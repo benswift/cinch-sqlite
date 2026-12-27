@@ -5,6 +5,7 @@ import data/option as option
 import data/string as string
 import effect/test (Case, assert-eq)
 
+import checker/functions (OfGroup, OfRow, OfWindow)
 import checker/source (Asked, Given, Place, Promised, Source, Typing, Wanted, read, shown)
 import checker/values (Class, class-name)
 import support/check (run-cases)
@@ -80,6 +81,23 @@ main = run-cases
              , "later(day Date?, by INTEGER AS Days...) Date? or error 7", "now_ms() [IO] INTEGER 8"]
              (map promised source.functions)
          , assert-eq "the statement" ["one 4 5 [] [] SELECT 1"] (map asked source.statements)])
+  , Case "aggregates of the program" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- aggregate: median(REAL) REAL?"
+            , "--aggregate: Listed(sign TEXT, day Date, ANY...) TEXT or error"
+            , "-- window: total_of(INTEGER) INTEGER"
+            , "-- aggregate: count_of() INTEGER"
+            , "-- window: wide(a TEXT, b TEXT, c TEXT, d TEXT, e INTEGER AS Days ...) Date"
+            , "-- aggregate: median"
+            , "-- window: noted(TEXT) [IO] TEXT"
+            , "-- aggregate: wide(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) [IO] TEXT"
+            ] "\n")
+      in [assert-eq "each with its types"
+            ["group median(REAL) REAL? 1", "group listed(sign TEXT, day Date, ANY...) TEXT or error 2", "window total_of(INTEGER) INTEGER 3", "group count_of() INTEGER 4", "window wide(a TEXT, b TEXT, c TEXT, d TEXT, e INTEGER AS Days...) Date 5"]
+            (map promised source.functions)
+         , assert-eq "what's wrong with the others"
+             ["people.sql:6: \"median\" should be an aggregate with its types, as in \"median(REAL) REAL?\"", "people.sql:7: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can have five arguments at most"]
+             (map shown problems)])
   , Case "mistakes in functions" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- function: slug"
@@ -167,7 +185,11 @@ asked one = string/concat-all
 
 promised: Promised -> String
 promised one = string/concat-all
-  [one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] ", given one.gives
+  [case one.kind of
+      OfRow -> ""
+      OfGroup -> "group "
+      OfWindow -> "window "
+  , one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] ", given one.gives
   , if one.can-fail then " or error " else " ", string/from-nat one.place.line]
 
 given: Given -> String

@@ -29,8 +29,8 @@
   ],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"word_count","field_name":"word-count","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"score","field_name":"score","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":false}
+    {"function_name":"word_count","field_name":"word-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"score","field_name":"score","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"holds":"REAL","type_name":"","is_nullable":false}
   ],
   "SqliteArgumentFact": [
     {"function_name":"word_count","ordinal":0,"argument_name":"body","holds":"TEXT","type_name":"","is_nullable":false},

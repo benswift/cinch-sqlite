@@ -8,6 +8,7 @@ import data/list as list
 import data/nat as nat
 import data/option as option
 import data/string as string
+import meta/derive/eq
 import text/scan as scan
 
 import checker/possible (
@@ -16,13 +17,15 @@ import checker/possible (
 )
 import checker/values (Anything, Class, Fraction, Held, Whole, Words)
 
-export Declared (..), Argument (..), declared-as, by-declaration, expected-by, is-strict, lacks
+export Declared (..), Argument (..), Kind (..), declared-as, by-declaration, expected-by
+export is-strict, lacks
 export scalar, with-texts, is-steady, aggregate, windowed, table-columns, taken
 
 -- | A function that the program has for SQL.
 data Declared =
   { name: String
   -- ^ in lower case, as SQLite's names don't differ by case
+  , kind: Kind
   , arguments: List Argument
   , repeats: Bool
   -- ^ whether the last one can be there any number of times
@@ -32,6 +35,14 @@ data Declared =
   }
 
 data Argument = { label: Option String, held: Held }
+
+-- | What a function works on.
+data Kind
+  | OfRow: Kind
+  | OfGroup: Kind
+  | OfWindow: Kind
+  -- ^ on a group that can lose its first row again, so that a window can move
+  deriving (Eq)
 
 -- | The one that a name stands for.
 declared-as: List Declared -> String -> Option Declared
@@ -59,13 +70,14 @@ lacks one count = count + (if one.repeats then 1 else 0) < list/length-nat one.a
 is-strict: Held -> Bool
 is-strict one = not (one.nullable || one.holds == Anything)
 
--- | What a declared function gives for some arguments.
+-- | What a declared function gives for some arguments. An aggregate passes over the rows for
+-- which another function isn't called.
 by-declaration: Declared -> List Possible -> Possible
 by-declaration one given =
   let
     result = of-held one.gives
     is-skipped = list/any (\(value, held) -> value.null && is-strict held) (expected-by one given)
-  in Possible { ..result, null = result.null || is-skipped || lacks one (list/length-nat given) }
+  in if one.kind == OfRow then Possible { ..result, null = result.null || is-skipped || lacks one (list/length-nat given) } else result
 
 -- | The most that a text or a blob can have, in bytes.
 longest: Int
@@ -178,7 +190,7 @@ absolute one =
     , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text, grown = one.grown && not from-text
     , zero = one.zero || from-text, infinite = one.infinite || from-text })
 
--- | What an aggregate gives, with whether there can be no row for it.
+-- | What an aggregate of SQLite's gives, with whether there can be no row for it.
 aggregate: Bool -> String -> List Possible -> Option Possible
 aggregate is-empty name arguments =
   let

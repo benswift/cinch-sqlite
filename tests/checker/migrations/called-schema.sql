@@ -1,0 +1,12 @@
+CREATE TABLE visit (
+  id INTEGER PRIMARY KEY,
+  place TEXT NOT NULL,
+  seconds REAL NOT NULL
+) STRICT;
+
+CREATE TABLE usual (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL,
+  seconds REAL,
+  lately REAL
+) STRICT;

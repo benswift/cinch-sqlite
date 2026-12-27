@@ -9,6 +9,12 @@
 -- function: is_day(Date) Bool
 -- function: _is_day(Date) Bool
 -- function: half REAL
+-- aggregate: middle REAL
+-- aggregate: noted(TEXT) [IO] TEXT
+-- window: wide(TEXT, TEXT, TEXT, TEXT, TEXT, ANY...) TEXT
+-- window: total(REAL) REAL
+-- aggregate: half_day(TEXT) TEXT
+-- function: half_day(TEXT) TEXT
 
 -- name: one
 SELECT nothing FROM post;

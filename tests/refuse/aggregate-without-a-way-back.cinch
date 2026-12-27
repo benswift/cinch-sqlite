@@ -1,0 +1,18 @@
+-- An aggregate where the file declares a window function.
+-- refuse: type mismatch: expected Aggregate I64 I64, got Window I64 I64
+
+import data/list as list
+import data/machine
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot summed = "summed.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { middle = sqlite/aggregate [] (\all one -> one : all) (\all -> list/head all), total-of = sqlite/aggregate 0 wrapping-add-i64 (\sum -> sum) }))
+
+main: [IO] Int
+main = 0

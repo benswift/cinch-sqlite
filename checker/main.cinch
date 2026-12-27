@@ -13,7 +13,7 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
-import checker/declared (declared, stand-in-for, unsafe, with-hint)
+import checker/declared (declared, stand-in-for, unknown-in, unsafe, with-hint)
 import checker/functions (Declared)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
@@ -219,7 +219,9 @@ compared: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> Resu
 compared db functions schemas past source with-others = do
   known <- schema/read db functions
   case known of
-    Err failed -> Err [sqlite/explain failed]
+    Err failed -> Err (case unknown-in schemas failed of
+      [] -> [sqlite/explain failed]
+      problems -> map shown problems)
     Ok found -> do
       (bound, wrong) <- bindings db found source
       version <- sqlite/version

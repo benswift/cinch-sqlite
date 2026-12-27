@@ -7,7 +7,7 @@ import data/result as result
 import data/string as string
 
 import checker/checks (checked)
-import checker/declared (with-hint)
+import checker/declared (unmoving, with-hint)
 import checker/describe (Description, Origin, describe)
 import checker/functions (Declared)
 import checker/infer (outermost)
@@ -189,7 +189,8 @@ statement-binding db syntax scope asked =
       described <- describe db asked.sql
       case described of
         Err failed -> Err [Problem { place = Place { ..asked.place, line = error-line asked failed }, why = string/concat-all [asked.name, ": ", with-hint failed] }]
-        Ok description ->
+        Ok description -> do
+          fixed <- unmoving db scope.schema.functions (list/length-nat description.parameters) asked.sql
           let
             statement = read syntax words
             takes = parameters scope statement asked.takes description.parameters
@@ -197,9 +198,12 @@ statement-binding db syntax scope asked =
             (outcomes, wrong-gives) = decided columns asked.gives
             gives = map (\one -> Field { sql = one.name, field = field-name one.name, held = one.held }) outcomes
             problems = misuses (with-types scope takes.types) statement <> takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
+              <> (case fixed of
+                Ok names -> map left-behind names
+                Err failed -> [with-hint failed])
             begins = type-name (option/from asked.name asked.row)
             is-record = list/length gives > 1 || option/is-some asked.row
-          in if list/is-empty problems then Ok (Statement-binding
+          if list/is-empty problems then Ok (Statement-binding
               { name = asked.name, place = asked.place, sql = asked.sql, reads-only = description.reads-only, makes-row = True
               , takes = if list/length takes.fields > 1 then takes.fields else map (\one -> Field { ..one, field = "" }) takes.fields
               , params = if list/length takes.fields > 1 then Some (type-name asked.name <> "Params") else None
@@ -207,6 +211,9 @@ statement-binding db syntax scope asked =
               , rows, row = if is-record then Some (begins <> "Row") else None
               })
             else Err (map wrong (list/nub problems))
+
+left-behind: String -> String
+left-behind name = name <> "() would have to take rows back, because the start of a window moves. Declare it with \"-- window:\", and give the program a way to do that"
 
 -- | The line that SQLite's error is about.
 error-line: Asked -> Error -> Nat

@@ -11,7 +11,7 @@ import data/string as string
 import text/json as json
 
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
-import checker/functions (Argument, Declared)
+import checker/functions (Argument, Declared, Kind, OfGroup, OfRow, OfWindow)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
@@ -152,12 +152,19 @@ function-fact: (Declared, String) -> List (String, Json)
 function-fact (one, field) =
   [("function_name", JStr one.name)
   , ("field_name", JStr field)
+  , ("kind", JStr (kind-name one.kind))
   , ("is_pure", JBool one.is-pure)
   , ("can_fail", JBool one.can-fail)
   , ("repeats", JBool one.repeats)
   , ("holds", JStr (class-name one.gives.holds))
   , ("type_name", optional one.gives.typed)
   , ("is_nullable", JBool one.gives.nullable)]
+
+kind-name: Kind -> String
+kind-name kind = case kind of
+  OfRow -> "row"
+  OfGroup -> "group"
+  OfWindow -> "window"
 
 argument-facts: (Declared, String) -> List (List (String, Json))
 argument-facts (one, _) = map (argument-fact one.name) (list/indexed one.arguments)

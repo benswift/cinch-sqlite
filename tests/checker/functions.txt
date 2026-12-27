@@ -5,7 +5,7 @@ tests/checker/functions.sql:18: a-literal-of-another-class: next_day(…) takes 
 tests/checker/functions.sql:21: another-type: next_day(…) takes Date, which SQLite holds as TEXT, and state is State
 tests/checker/functions.sql:24: too-few: wrong number of arguments to function joined()
 tests/checker/functions.sql:28: too-many: wrong number of arguments to function slug()
-tests/checker/functions.sql:31: not-there: no such function: sluggish. If the program has it, say so, as in "-- function: sluggish(TEXT) TEXT"
+tests/checker/functions.sql:31: not-there: no such function: sluggish. If the program has it, say so, as in "-- function: sluggish(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
 tests/checker/functions.sql:33: a-parameter-of-two-types: :x is used with slug(…), which takes TEXT, and with post.id, which takes PostId
 tests/checker/functions.sql:36: a-parameter-of-another-class: :title can't be INTEGER: slug(…) takes TEXT
 tests/checker/functions.sql:45: an-operator: regexp(…) takes TEXT, and 5 is INTEGER

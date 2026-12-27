@@ -332,6 +332,13 @@ statements =
   , ("SELECT slugged(:a) AS a, packed(:b, :c) AS b, halved(:d) AS c, whatever(:e) AS d, tallied(:f, :g) AS e, :h REGEXP :i AS f"
     , ":a TEXT, :b BLOB?, :c INTEGER, :d REAL, :e ANY?, :f ANY?, :g ANY?, :h TEXT, :i TEXT, a TEXT, b BLOB, c REAL?, d ANY?, e INTEGER, f Bool")
   , ("SELECT id FROM pet WHERE slugged(name) = :slug", ":slug TEXT, id INTEGER")
+  , ("SELECT middling(age) AS a, amount() AS b, strung(name, id) AS c, any_odd(age) AS d FROM person", "a REAL?, b INTEGER, c TEXT, d Bool")
+  , ("SELECT name, middling(weight) AS a, any_odd(id) AS b FROM pet GROUP BY name HAVING amount(id) > :least", ":least INTEGER, name TEXT, a REAL?, b Bool")
+  , ("SELECT name, strung(initial, age) FILTER (WHERE age > 3) AS a FROM person", "name TEXT?, a TEXT")
+  , ("SELECT middling(weight) OVER (ORDER BY id) AS a, strung(name, id) OVER (ORDER BY id ROWS BETWEEN 5 FOLLOWING AND 6 FOLLOWING) AS b, amount(weight) OVER () + 0.5 AS c FROM pet"
+    , "a REAL?, b TEXT, c REAL")
+  , ("SELECT middling(:a) AS a, strung(:b, :c) AS b, amount(:d) AS c FROM pet", ":a REAL, :b TEXT, :c INTEGER, :d ANY?, a REAL?, b TEXT, c INTEGER")
+  , ("SELECT (SELECT strung(person.name, 1)) AS a, (SELECT middling(age) FROM person AS other WHERE other.id = person.id) AS b FROM person", "a TEXT, b REAL?")
   -- What a wrong rule would get past the others
   , ("SELECT max(id) FILTER (WHERE id > 5) FROM person GROUP BY name", "max(id) FILTER (WHERE id > 5) INTEGER?")
   , ("SELECT (SELECT max(person.id) FILTER (WHERE person.id > 5)) FROM person GROUP BY name", "(SELECT max(person.id) FILTER (WHERE person.id > 5)) INTEGER?")

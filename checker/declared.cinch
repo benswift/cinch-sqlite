@@ -3,8 +3,8 @@
 -- SQLite only compiles a call of a function that the connection has, and an index only takes
 -- one that always gives the same. The tool can't call those of the program, so it has stand-ins
 -- for them. They make up a value of the type that a function gives, or NULL where it would be
--- NULL without a call. Other arguments give another value, for the sake of UNIQUE columns. The
--- snapshot has none of these values.
+-- NULL without a call. Other arguments give another value, for the sake of UNIQUE columns, and
+-- so do other rows for an aggregate. The snapshot has none of these values.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -16,9 +16,12 @@ import data/option as option
 import data/result as result
 import data/string as string
 import foreign/managed (with-alive)
+import text/scan as scan
 import text/show (show)
 
-import checker/functions (Argument, Declared, expected-by, is-strict)
+import checker/functions (
+  Argument, Declared, Kind, OfGroup, OfRow, OfWindow, expected-by, is-strict
+)
 import checker/names (field-name)
 import checker/source (Given, Place, Problem, Promised, Source, Typing)
 import checker/tokens (Token, is-sign, line-in, named, tokens)
@@ -30,7 +33,7 @@ import sqlite/ffi as ffi
 import sqlite/function (answer, flags)
 import sqlite/row (MkArguments)
 
-export declared, declared-in, unsafe, stand-in-for, stood-in, with-hint
+export declared, declared-in, unsafe, stand-in-for, stood-in, with-hint, unknown-in, unmoving
 
 -- | The functions that the files declare, given the names of SQLite's own.
 declared: (known: List String) -> Source -> Result (List Problem) (List Declared)
@@ -52,7 +55,7 @@ one-declared made one =
     unclear = list/find (is-unclear made) (list/append one.takes [one.gives])
   in case (unclear, held-by made one.gives) of
     (None, Some gives) -> Ok (Declared
-      { name = one.name, arguments, repeats = one.repeats, gives, is-pure = one.is-pure, can-fail = one.can-fail })
+      { name = one.name, kind = one.kind, arguments, repeats = one.repeats, gives, is-pure = one.is-pure, can-fail = one.can-fail })
     (Some given, _) ->
       let type-of = type-name given
       in Err (Problem { place = one.place, why = string/concat-all [one.name, ": say what SQLite holds for ", type-of, ", as in \"INTEGER AS ", type-of, "\""] })
@@ -93,6 +96,7 @@ name-promised one = one.name
 declared-in: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Declared)
 declared-in db snapshot = sqlite/query db (sqlite/dynamic """
   SELECT f.value ->> 'function_name', f.value ->> 'holds', f.value ->> 'type_name', f.value ->> 'is_pure', f.value ->> 'repeats',
+    ifnull(f.value ->> 'kind', 'row'),
     (SELECT count(*) FROM json_each(?1, '$.SqliteArgumentFact') a WHERE a.value ->> 'function_name' = f.value ->> 'function_name')
   FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionFact') f
   """ (\row -> do
@@ -101,11 +105,18 @@ declared-in db snapshot = sqlite/query db (sqlite/dynamic """
   type-of <-? sqlite/text row 2
   is-pure <-? sqlite/integer row 3
   repeats <-? sqlite/integer row 4
-  count <-? sqlite/integer row 5
+  kind <-? sqlite/text row 5
+  count <-? sqlite/integer row 6
   let
     gives = Held { holds = option/from Anything (class-named holds), typed = if type-of == "" then None else Some type-of, nullable = False }
     arguments = list/replicate (option/from 0 (nat/checked-from-i64 count)) (Argument { label = None, held = gives })
-  Ok (Declared { name, arguments, repeats = repeats == 1, gives, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
+  Ok (Declared { name, kind = kind-called kind, arguments, repeats = repeats == 1, gives, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
+
+kind-called: String -> Kind
+kind-called name = case name of
+  "group" -> OfGroup
+  "window" -> OfWindow
+  _ -> OfRow
 
 -- | Where a file of a schema calls functions that only a statement can call. In a view or a
 -- trigger, SQLite doesn't notice before something uses it.
@@ -129,12 +140,25 @@ calls-of names words = case words of
 
 -- | SQLite's message for some SQL, with what to do about a function that it doesn't know.
 with-hint: Error -> String
-with-hint failed =
+with-hint failed = case unknown-name failed of
+  Some name -> string/concat-all [sqlite/message failed, ". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\", or \"-- aggregate:\" for one over the rows of a group"]
+  None -> sqlite/message failed
+
+-- | The function that SQLite doesn't know, if that's what is wrong.
+unknown-name: Error -> Option String
+unknown-name failed =
   let
     message = sqlite/message failed
     before = "no such function: "
-    name = string/slice message (string/length before) (string/length message)
-  in if string/has-prefix before message then string/concat-all [message, ". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\""] else message
+  in if string/has-prefix before message then Some (string/slice message (string/length before) (string/length message)) else None
+
+-- | Where the files of a schema call the function that an error is about. SQLite takes a view
+-- with one that it doesn't know, and only has an error once something reads the view.
+unknown-in: List (String, String) -> Error -> List Problem
+unknown-in schemas failed = case unknown-name failed of
+  Some name -> list/concat-map (\(file, sql) -> map (\(_, one) -> Problem
+    { place = Place { file, line = line-in sql one }, why = with-hint failed }) (calls-of [scan/string-downcase-ascii name] (tokens sql))) schemas
+  None -> []
 
 -- | What to add to a problem with some SQL that calls functions.
 stood-in: List Declared -> String -> String
@@ -147,6 +171,23 @@ stood-in all sql =
 name-of: Declared -> String
 name-of one = one.name
 
+-- | The aggregates that would have to take rows back for some SQL and can't. SQLite only does
+-- that where a window's start moves, and its own listing of the program shows it.
+unmoving: forall access. Ref (Conn access) -> List Declared -> (parameters: Nat) -> String -> [IO] Result Error (List String)
+unmoving db all parameters sql =
+  let names = list/filter-map (\one -> if one.kind == OfGroup then Some one.name else None) all
+  in if list/is-empty names then Ok [] else do
+    taking-back <-? sqlite/query db (sqlite/dynamic ("EXPLAIN " <> sql) taken-back) (list/replicate parameters Null)
+    Ok (list/filter (\name -> list/elem (Some name) taking-back) names)
+
+-- | The function of an instruction that takes a row back. SQLite writes it as `median(1)`.
+taken-back: forall (r: Region). Ref r Row -> [IO] Result Error (Option String)
+taken-back row = do
+  does <-? sqlite/text row 1
+  if does /= "AggInverse" then Ok None else do
+    called <-? sqlite/text row 5
+    Ok (list/head (scan/string-split-on "(" called))
+
 -- Stand-ins
 
 -- | Give a connection a stand-in for each function.
@@ -157,13 +198,19 @@ stand-in-for db all = case all of
     address <- stand-in-address 0
     let
       count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
-    code <- ffi/with-text one.name (\name _ -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) address 0 0 0)
+    steps <- group-step-address 0
+    values <- group-value-address 0
+    code <- ffi/with-text one.name (\name _ ->
+      if one.kind == OfRow then create-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) address 0 0 0
+        else create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word one) steps values values steps 0)
     if code == 0 then stand-in-for db rest else do
       failed <- failure (sqlite/raw db) ""
       Err failed
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
+foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
 
 -- | What a stand-in needs, in the one word that SQLite passes on to it: what the function
 -- gives in the lowest four bits, whether it has effects in the next, and from the ninth on
@@ -201,6 +248,27 @@ stand-in context count values = do
   answer context "" (Ok (case words of
     Some all -> made-up (bit-and-i64 word 15) (string/concat-all (all <> [more]))
     None -> Null))
+
+-- | Add a row to a group, as a sum of digests. A row that's taken back is added too, which
+-- also gives another value.
+group-step: I64 -> I32 -> I64 -> [IO] Unit
+group-step context count values = do
+  word <- user-data context
+  words <- texts-of (borrow (MkArguments values count)) 0 (i32-to-i64 count) word 256
+  slot <- aggregate-context context 8
+  case words of
+    Some all | slot /= 0 -> do
+      before <- ffi/load slot
+      _ <- ffi/store slot (wrapping-add-i64 before (wrapping-add-i64 1 (digest (string/concat-all all))))
+      ()
+    _ -> ()
+
+group-value: I64 -> [IO] Unit
+group-value context = do
+  word <- user-data context
+  slot <- aggregate-context context 0
+  sum <- if slot == 0 then 0 else ffi/load slot
+  answer context "" (Ok (made-up (bit-and-i64 word 15) (string/from-i64 sum)))
 
 -- | Digits that are others each time, as what a function with effects gives can be.
 some-digits: [IO] String
@@ -244,8 +312,11 @@ code-of: Char -> I64
 code-of c = option/from 0 (nat/checked-to-i64 (char/code c))
 
 foreign export ccall "cinch_export_sqlite_stand_in" stand-in: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_group_step" group-step: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_group_value" group-value: I64 -> [IO] Unit
 
--- | The address of `stand-in`. `sqlite/extend` has more on this.
+-- Their addresses. `sqlite/extend` has more on this.
+
 prim stand-in-address: I64 -> [IO] I64
   unsafe llvm {
     %a = call i64 asm "movq cinch_export_sqlite_stand_in\40GOTPCREL(%rip), $0", "=r"()
@@ -257,5 +328,33 @@ prim stand-in-address: I64 -> [IO] I64
   } when os linux when arch aarch64
   unsafe llvm {
     %a = call i64 asm "adrp $0, _cinch_export_sqlite_stand_in\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_stand_in\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim group-step-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_group_step\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_group_step\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_group_step]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_group_step\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_group_step\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim group-value-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_group_value\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_group_value\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_group_value]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_group_value\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_group_value\40GOTPAGEOFF]", "=r"()
     ret i64 %a
   } when os darwin when arch aarch64

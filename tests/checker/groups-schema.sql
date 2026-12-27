@@ -1,0 +1,14 @@
+CREATE TABLE post (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT,
+  size REAL
+) STRICT;
+
+CREATE TABLE usual (size REAL) STRICT;
+
+CREATE VIEW lately AS SELECT id, middle(size) OVER (ORDER BY id ROWS 2 PRECEDING) AS size FROM post;
+
+CREATE TRIGGER post_added AFTER INSERT ON post BEGIN
+  INSERT INTO usual SELECT middle(size) OVER (ORDER BY id ROWS 2 PRECEDING) FROM post;
+END;

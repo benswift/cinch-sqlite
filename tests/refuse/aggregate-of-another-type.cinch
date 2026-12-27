@@ -1,0 +1,17 @@
+-- An aggregate of numbers, where the file declares one of fractions.
+-- refuse: while unifying `Aggregate I64 (Option I64)` with `Aggregate F64 (Option F64)`
+
+import data/machine
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot summed = "summed.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { middle = sqlite/aggregate 0 wrapping-add-i64 (\sum -> Some sum), total-of = sqlite/window 0 wrapping-add-i64 wrapping-sub-i64 (\sum -> sum) }))
+
+main: [IO] Int
+main = 0

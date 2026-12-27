@@ -14,7 +14,7 @@ import data/string as string
 import checker/checks (checked)
 import checker/declared (stand-in-for)
 import checker/describe (Description, describe)
-import checker/functions (Argument, Declared)
+import checker/functions (Argument, Declared, OfGroup, OfRow, OfWindow)
 import checker/infer (outermost)
 import checker/parameters (Misuse, Use, types-of, uses, with-types)
 import checker/parse (Grammar, grammar)
@@ -90,12 +90,17 @@ functions =
     truth = Held { holds = Whole, typed = Some "Bool", nullable = False }
     maybe = \holds -> Held { holds, typed = None, nullable = True }
     one = \name arguments gives -> Declared
-      { name, arguments = map (\each -> Argument { label = None, held = each }) arguments, repeats = False, gives, is-pure = True, can-fail = False }
+      { name, kind = OfRow, arguments = map (\each -> Argument { label = None, held = each }) arguments, repeats = False, gives, is-pure = True, can-fail = False }
     tally = one "tallied" [held Anything] (held Whole)
     noise = one "noisy" [held Words] (held Words)
+    middle = one "middling" [held Fraction] (maybe Fraction)
+    amount = one "amount" [held Anything] (held Whole)
+    string-of = one "strung" [held Words, held Whole] (held Words)
+    any = one "any_odd" [held Whole] truth
   in [one "slugged" [held Words] (held Words), one "halved" [held Fraction] (maybe Fraction), one "packed" [maybe Raw, held Whole] (held Raw)
     , one "is_odd" [held Whole] truth, one "whatever" [held Anything] (held Anything), one "regexp" [held Words, held Words] truth
-    , Declared { ..tally, repeats = True }, Declared { ..noise, is-pure = False }]
+    , Declared { ..tally, repeats = True }, Declared { ..noise, is-pure = False }, Declared { ..middle, kind = OfGroup }
+    , Declared { ..amount, kind = OfWindow, repeats = True }, Declared { ..string-of, kind = OfGroup }, Declared { ..any, kind = OfWindow }]
 
 typings: List Typing
 typings =
