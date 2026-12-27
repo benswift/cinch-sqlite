@@ -20,7 +20,8 @@ export value-type, value-int64, value-double, value-text, value-blob, value-byte
 export result-null, result-int64, result-double, result-text64, result-blob64, result-zeroblob
 export result-error, result-error-code
 export backup-init, backup-step, backup-finish
-export malloc64, free, load, store, load-byte, copy-from, text-at, with-text, has-zero, address-in
+export malloc64, zeroed, free, load, store, load-byte, copy-from
+export text-at, with-text, owned-text, has-zero, address-in
 
 -- Connections
 
@@ -101,7 +102,14 @@ foreign import ccall "sqlite3_backup_finish" backup-finish: I64 -> [IO] I32
 foreign import ccall "sqlite3_malloc64" malloc64: I64 -> [IO] I64
 foreign import ccall "sqlite3_free" free: I64 -> [IO] Unit
 foreign import ccall "memmove" memmove: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "memset" memset: I64 -> I32 -> I64 -> [IO] I64
 foreign import ccall "strlen" strlen: I64 -> [IO] I64
+
+-- | So many zeros, which `free` takes, or 0 if there's no memory left.
+zeroed: (size: I64) -> [IO] I64
+zeroed size = do
+  block <- malloc64 size
+  if block == 0 then 0 else memset block 0 size
 
 -- | The machine word at an address.
 prim load: I64 -> [IO] I64
@@ -154,6 +162,13 @@ with-text text call = do
     ended = bytes/new (size + 1)
     _ = bytes/copy-range ended raw 0 0 size
   with-alive ended (call (bytes-data ended) (bytes/len-i64 raw))
+
+-- | A copy of a text, with a zero after it, which `free` takes. It's 0 if there's no memory
+-- left.
+owned-text: String -> [IO] I64
+owned-text text = with-text text (\address size -> do
+  copy <- zeroed (wrapping-add-i64 size 1)
+  if copy == 0 then 0 else memmove copy address size)
 
 -- | Whether a text has a zero byte, where C would take it to end. The library's own search
 -- isn't proved to end, so tasks couldn't call it.

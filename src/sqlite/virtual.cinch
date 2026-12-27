@@ -1,0 +1,284 @@
+-- Functions that give rows, which are virtual tables to SQLite.
+--
+-- SQLite reads such a table by calling C functions with the addresses of structures. These are
+-- the ones that only need what C has in memory, so both compilers can build them. The others
+-- begin with the rows of a call, give a value of one, and end. `sqlite/extend` has them for the
+-- functions of a program, and the tool for its stand-ins.
+--
+-- What there is to know of a function is a block of words, which are numbers or addresses:
+--
+--   0    what the others need
+--   8    how many columns a row has
+--   16   how many arguments there are
+--   24   0 if a view or a trigger can call it too
+--   32   the message for a call with too few arguments
+--   40   a CREATE TABLE with the columns, and with hidden ones for the arguments
+--
+-- A table begins with three words for SQLite, and then has the address of its block. A cursor
+-- begins with that of its table. After that it has
+--
+--   8    what the others keep in it for the rows
+--   16   the place of its row
+--   24   how many rows there are
+--   32   copies of the arguments, which SQLite can ask for
+
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+
+import sqlite/ffi as ffi
+
+export described, forget, word-of, begin, kept-in, keep-in, place-in, give-argument, failing, end
+
+foreign import ccall "sqlite3_declare_vtab" declare-vtab: I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_vtab_config" vtab-config: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_value_dup" value-dup: I64 -> [IO] I64
+foreign import ccall "sqlite3_value_free" value-free: I64 -> [IO] Unit
+foreign import ccall "sqlite3_result_value" result-value: I64 -> I64 -> [IO] Unit
+
+-- | Make a block, with columns as a CREATE TABLE has them. It's 0 if there's no memory left.
+described: (name: String) -> (columns: List String) -> (arguments: I32) -> (is-pure: Bool) -> (word: I64) -> [IO] I64
+described name columns arguments is-pure word = do
+  let
+    count = i32-to-i64 arguments
+    hidden = argument-names count 0
+  usage <- ffi/owned-text (string/concat-all [name, "() takes ", string/from-i64 count, if count == 1 then " argument" else " arguments"])
+  table <- ffi/owned-text (string/concat-all ["CREATE TABLE x (", string/join (list/append columns hidden) ", ", ")"])
+  block <- ffi/zeroed 48
+  if block == 0 || usage == 0 || table == 0 then do
+      ffi/free usage
+      ffi/free table
+      ffi/free block
+      0
+    else do
+      _ <- ffi/store block word
+      _ <- ffi/store (wrapping-add-i64 block 8) (list/foldl (\total _ -> wrapping-add-i64 total 1) 0 columns)
+      _ <- ffi/store (wrapping-add-i64 block 16) count
+      _ <- ffi/store (wrapping-add-i64 block 24) (if is-pure then 0 else 1)
+      _ <- ffi/store (wrapping-add-i64 block 32) usage
+      _ <- ffi/store (wrapping-add-i64 block 40) table
+      block
+
+-- | Names that no statement has by accident, as it would `text` or `separator`.
+argument-names: (count: I64) -> (at: I64) -> List String
+argument-names count at =
+  if at < count then string/concat-all ["\"argument ", string/from-i64 (wrapping-add-i64 at 1), "\" HIDDEN"] : argument-names count (wrapping-add-i64 at 1)
+    else []
+
+-- | Free a block.
+forget: (block: I64) -> [IO] Unit
+forget block = do
+  usage <- ffi/load (wrapping-add-i64 block 32)
+  table <- ffi/load (wrapping-add-i64 block 40)
+  ffi/free usage
+  ffi/free table
+  ffi/free block
+
+block-of: (table: I64) -> [IO] I64
+block-of table = ffi/load (wrapping-add-i64 table 24)
+
+-- | What the block of a cursor has in its first word.
+word-of: (cursor: I64) -> [IO] I64
+word-of cursor = do
+  table <- ffi/load cursor
+  block <- block-of table
+  ffi/load block
+
+-- What SQLite calls
+
+connect: I64 -> (block: I64) -> I32 -> I64 -> (into: I64) -> (message: I64) -> [IO] I32
+connect connection block _ _ into message = do
+  columns <- ffi/load (wrapping-add-i64 block 40)
+  declared <- declare-vtab connection columns
+  if declared /= 0 then do
+      why <- ffi/errmsg connection
+      words <- ffi/text-at why
+      copy <- ffi/owned-text (option/from "" words)
+      _ <- ffi/store message copy
+      declared
+    else do
+      is-direct <- ffi/load (wrapping-add-i64 block 24)
+      -- Whether a view and a trigger can use it, whatever SQLite is told to think of them
+      _ <- vtab-config connection (if is-direct == 0 then 2 else 3)
+      table <- ffi/zeroed 32
+      if table == 0 then 7 else do
+        _ <- ffi/store (wrapping-add-i64 table 24) block
+        _ <- ffi/store into table
+        0
+
+disconnect: (table: I64) -> [IO] I32
+disconnect table = do
+  ffi/free table
+  0
+
+-- | Say which conditions of a statement have the arguments. SQLite asks this for each order in
+-- which it could go through the tables. In some of them an argument isn't known in time.
+plan: (table: I64) -> (info: I64) -> [IO] I32
+plan table info = do
+  block <- block-of table
+  columns <- ffi/load (wrapping-add-i64 block 8)
+  arguments <- ffi/load (wrapping-add-i64 block 16)
+  count <- ffi/load info
+  conditions <- ffi/load (wrapping-add-i64 info 8)
+  uses <- ffi/load (wrapping-add-i64 info 32)
+  found <- each-argument conditions (bit-and-i64 count 4294967295) uses columns arguments 0
+  -- A call costs much, so it should come before what's done for each row. This is 1e6.
+  _ <- ffi/store (wrapping-add-i64 info 64) 4696837146684686336
+  _ <- ffi/store (wrapping-add-i64 info 72) 100
+  case found of
+    Missing -> do
+      usage <- ffi/load (wrapping-add-i64 block 32)
+      words <- ffi/text-at usage
+      complain table (option/from "" words)
+      1
+    Unknown -> 19
+    Usable -> 0
+
+data Found
+  | Usable
+  | Unknown
+  -- ^ in this order
+  | Missing
+
+each-argument: (conditions: I64) -> (count: I64) -> (uses: I64) -> (columns: I64) -> (arguments: I64) -> (at: I64) -> [IO] Found
+each-argument conditions count uses columns arguments at =
+  if at < arguments then do
+      here <- argument-in conditions count uses (wrapping-add-i64 columns at) (wrapping-add-i64 at 1) 0 Missing
+      others <- each-argument conditions count uses columns arguments (wrapping-add-i64 at 1)
+      case (here, others) of
+        (Missing, _) -> Missing
+        (_, Missing) -> Missing
+        (Unknown, _) -> Unknown
+        _ -> others
+    else Usable
+
+-- | Find the condition that gives a column its value, and ask SQLite to pass that on in a
+-- place. A condition has the column in four bytes, an operator in the next, which is 2 for =,
+-- and then whether its value is known.
+argument-in: (conditions: I64) -> (count: I64) -> (uses: I64) -> (column: I64) -> (place: I64) -> (at: I64) -> Found -> [IO] Found
+argument-in conditions count uses column place at so-far =
+  if at < count then do
+      condition <- ffi/load (wrapping-add-i64 conditions (wrapping-mul-i64 at 12))
+      if bit-and-i64 condition 1099511627775 /= wrapping-add-i64 column 8589934592 then argument-in conditions count uses column place (wrapping-add-i64 at 1) so-far
+        else if bit-and-i64 condition 280375465082880 == 0 then argument-in conditions count uses column place (wrapping-add-i64 at 1) Unknown
+        else do
+          -- The fifth byte says that SQLite doesn't have to test the condition itself
+          _ <- ffi/store (wrapping-add-i64 uses (wrapping-mul-i64 at 8)) (wrapping-add-i64 place 4294967296)
+          Usable
+    else so-far
+
+open: (table: I64) -> (into: I64) -> [IO] I32
+open table into = do
+  block <- block-of table
+  arguments <- ffi/load (wrapping-add-i64 block 16)
+  cursor <- ffi/zeroed (wrapping-add-i64 32 (wrapping-mul-i64 arguments 8))
+  if cursor == 0 then 7 else do
+    _ <- ffi/store into cursor
+    0
+
+next: (cursor: I64) -> [IO] I32
+next cursor = do
+  at <- place-in cursor
+  _ <- ffi/store (wrapping-add-i64 cursor 16) (wrapping-add-i64 at 1)
+  0
+
+is-past: (cursor: I64) -> [IO] I32
+is-past cursor = do
+  at <- place-in cursor
+  count <- ffi/load (wrapping-add-i64 cursor 24)
+  if at < count then 0 else 1
+
+-- | The rows are numbered from 1.
+number: (cursor: I64) -> (into: I64) -> [IO] I32
+number cursor into = do
+  at <- place-in cursor
+  _ <- ffi/store into (wrapping-add-i64 at 1)
+  0
+
+foreign export ccall "cinch_export_sqlite_connect" connect: I64 -> I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_disconnect" disconnect: I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_plan" plan: I64 -> I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_open" open: I64 -> I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_next" next: I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_is_past" is-past: I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_number" number: I64 -> I64 -> [IO] I32
+
+-- For the others
+
+-- | Begin a call without any rows yet, and keep copies of its arguments. It gives SQLite's code.
+begin: (cursor: I64) -> (count: I32) -> (values: I64) -> [IO] I32
+begin cursor count values = do
+  _ <- ffi/store (wrapping-add-i64 cursor 16) 0
+  _ <- ffi/store (wrapping-add-i64 cursor 24) 0
+  copy-each (wrapping-add-i64 cursor 32) values (i32-to-i64 count) 0
+
+copy-each: (into: I64) -> (values: I64) -> (count: I64) -> (at: I64) -> [IO] I32
+copy-each into values count at =
+  if at < count then do
+      let slot = wrapping-add-i64 into (wrapping-mul-i64 at 8)
+      before <- ffi/load slot
+      value-free before
+      value <- ffi/load (wrapping-add-i64 values (wrapping-mul-i64 at 8))
+      copy <- value-dup value
+      _ <- ffi/store slot copy
+      if copy == 0 then 7 else copy-each into values count (wrapping-add-i64 at 1)
+    else 0
+
+kept-in: (cursor: I64) -> [IO] I64
+kept-in cursor = ffi/load (wrapping-add-i64 cursor 8)
+
+keep-in: (cursor: I64) -> (word: I64) -> (count: I64) -> [IO] Unit
+keep-in cursor word count = do
+  _ <- ffi/store (wrapping-add-i64 cursor 8) word
+  _ <- ffi/store (wrapping-add-i64 cursor 24) count
+  ()
+
+-- | The place of the row that a cursor is at, counted from 0.
+place-in: (cursor: I64) -> [IO] I64
+place-in cursor = ffi/load (wrapping-add-i64 cursor 16)
+
+-- | Give SQLite an argument, if that's what a column is.
+give-argument: (cursor: I64) -> (context: I64) -> (column: I32) -> [IO] Bool
+give-argument cursor context column = do
+  table <- ffi/load cursor
+  block <- block-of table
+  columns <- ffi/load (wrapping-add-i64 block 8)
+  let at = wrapping-sub-i64 (i32-to-i64 column) columns
+  if at < 0 then False else do
+    value <- ffi/load (wrapping-add-i64 cursor (wrapping-add-i64 32 (wrapping-mul-i64 at 8)))
+    result-value context value
+    True
+
+-- | Tell SQLite why a call failed.
+failing: (cursor: I64) -> (why: String) -> [IO] Unit
+failing cursor why = do
+  table <- ffi/load cursor
+  complain table why
+
+complain: (table: I64) -> String -> [IO] Unit
+complain table why = do
+  let place = wrapping-add-i64 table 16
+  before <- ffi/load place
+  ffi/free before
+  copy <- ffi/owned-text why
+  _ <- ffi/store place copy
+  ()
+
+-- | Free a cursor.
+end: (cursor: I64) -> [IO] I32
+end cursor = do
+  table <- ffi/load cursor
+  block <- block-of table
+  arguments <- ffi/load (wrapping-add-i64 block 16)
+  free-each (wrapping-add-i64 cursor 32) arguments 0
+  ffi/free cursor
+  0
+
+free-each: (copies: I64) -> (count: I64) -> (at: I64) -> [IO] Unit
+free-each copies count at =
+  if at < count then do
+      copy <- ffi/load (wrapping-add-i64 copies (wrapping-mul-i64 at 8))
+      value-free copy
+      free-each copies count (wrapping-add-i64 at 1)
+    else ()

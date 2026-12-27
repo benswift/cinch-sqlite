@@ -10,7 +10,10 @@
 -- Programs import this module by itself, because the compiler that's written in Cinch can't
 -- build it yet. `sqlite/keep` says why.
 
+import data/array as array
 import data/machine
+import data/nat as nat
+import data/option as option
 import data/string as string
 
 import sqlite/conn (Conn)
@@ -18,12 +21,13 @@ import sqlite/conn as conn
 import sqlite/error (Error, coded, failure)
 import sqlite/ffi as ffi
 import sqlite/function (
-  Callbacks, Change, EachGroup, EachPair, EachRow, Function, Group, answer, call, flags, ordered,
-  refused
+  Callbacks, Change, EachGroup, EachPair, EachRow, EachTable, Function, Group, answer, call,
+  explained, flags, ordered, refused
 )
 import sqlite/keep (keep, kept, let-go, put, taken)
 import sqlite/row (MkArguments)
 import sqlite/value (Null)
+import sqlite/virtual as virtual
 
 export add-functions, add-to
 
@@ -46,33 +50,57 @@ add connection one = if ffi/has-zero one.name then do
     failed <- coded 21
     Err failed
   else do
-    drops <- drop-address 0
+    drops <- address 6
     code <- case one.run of
-      EachRow _ -> do
-        word <- keep one
-        calls <- call-address 0
-        ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+      EachRow _ -> add-row connection one drops
       EachGroup with-group -> do
         word <- keep (with-group (callbacks one.name))
-        steps <- step-address 0
-        finals <- final-address 0
-        values <- value-address 0
-        inverses <- inverse-address 0
+        steps <- address 1
+        inverses <- address 2
+        values <- address 3
+        finals <- address 4
         ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) word steps finals values inverses drops)
       EachPair compare -> do
         word <- keep compare
-        orders <- compare-address 0
+        orders <- address 5
         added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 word orders drops)
         -- Here SQLite doesn't let go of the word if it fails
         _ <- if added == 0 then () else let-go word
         added
+      EachTable columns _ -> if one.arguments < 0 then 21 else do
+        -- SQLite only compiles statements again if another function of a row takes the place of
+        -- one. So this has one of those too, which is also there for a call outside of a FROM.
+        reserved <- add-row connection (elsewhere one.name) drops
+        if reserved /= 0 then reserved else add-table connection one columns
     if code == 0 then Ok () else do
       failed <- failure connection ""
       Err failed
 
+add-row: I64 -> Function -> (drops: I64) -> [IO] I32
+add-row connection one drops = do
+  word <- keep one
+  calls <- address 0
+  ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+
+elsewhere: (name: String) -> Function
+elsewhere name = Function { name, arguments = -1, is-pure = True, run = EachRow (\_ -> Err (refused (string/concat name "() gives rows, so it can only be in a FROM"))) }
+
+add-table: I64 -> Function -> (columns: List String) -> [IO] I32
+add-table connection one columns = do
+  word <- keep one
+  block <- virtual/described one.name columns one.arguments one.is-pure word
+  if block == 0 then do
+      let-go word
+      7
+    else do
+      all <- addresses 0
+      drops <- address 7
+      ffi/with-text one.name (\name _ -> create-module connection name (wrapping-add-i64 all 64) block drops)
+
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_collation_v2" create-collation: I64 -> I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_module_v2" create-module: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
 foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
 
@@ -170,6 +198,62 @@ run-compare word one-size one other-size other = do
 drop-function: I64 -> [IO] Unit
 drop-function word = let-go word
 
+-- Functions that give rows. `sqlite/virtual` has the rest. A cursor holds a cell with an array
+-- of the rows, so that each step only changes a number.
+
+run-table: (cursor: I64) -> I32 -> I64 -> (count: I32) -> (values: I64) -> [IO] I32
+run-table cursor _ _ count values = do
+  drop-rows cursor
+  code <- virtual/begin cursor count values
+  if code /= 0 then code else do
+    word <- virtual/word-of cursor
+    one <- kept no-function word
+    case one.run of
+      EachTable _ run -> do
+        found <- run (borrow (MkArguments values count))
+        case found of
+          Ok rows -> do
+            let all = array/from-list rows
+            cell <- put all
+            virtual/keep-in cursor cell (option/from 0 (nat/checked-to-i64 (array/length all)))
+            0
+          Err failed -> case explained one.name failed of
+            Some (wrong, why) -> do
+              virtual/failing cursor why
+              wrong
+            None -> 0
+      _ -> 1
+
+run-column: (cursor: I64) -> (context: I64) -> (column: I32) -> [IO] I32
+run-column cursor context column = do
+  is-given <- virtual/give-argument cursor context column
+  if is-given then 0 else do
+    cell <- virtual/kept-in cursor
+    at <- virtual/place-in cursor
+    rows <- kept array/empty cell
+    answer context "" (Ok (case option/from None (option/map (\place -> array/get rows place) (nat/checked-from-i64 at)) of
+      Some row -> row column
+      None -> Null))
+    0
+
+close: (cursor: I64) -> [IO] I32
+close cursor = do
+  drop-rows cursor
+  virtual/end cursor
+
+drop-rows: (cursor: I64) -> [IO] Unit
+drop-rows cursor = do
+  cell <- virtual/kept-in cursor
+  if cell == 0 then () else do
+    virtual/keep-in cursor 0 0
+    let-go cell
+
+drop-table: (block: I64) -> [IO] Unit
+drop-table block = do
+  word <- ffi/load block
+  let-go word
+  virtual/forget block
+
 foreign export ccall "cinch_export_sqlite_call" run-function: I64 -> I32 -> I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_step" run-step: I64 -> I32 -> I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_inverse" run-inverse: I64 -> I32 -> I64 -> [IO] Unit
@@ -177,104 +261,30 @@ foreign export ccall "cinch_export_sqlite_value" run-value: I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_final" run-final: I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_compare" run-compare: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
 foreign export ccall "cinch_export_sqlite_drop" drop-function: I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_drop_table" drop-table: I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_filter" run-table: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_column" run-column: I64 -> I64 -> I32 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_close" close: I64 -> [IO] I32
 
--- Their addresses, from the table that the linker makes. `\40` is an @, which the compiler
--- would take for a function that LLVM has to know.
+-- | The address of one of the first eight, by its place from 0.
+address: I64 -> [IO] I64
+address at = do
+  all <- addresses 0
+  ffi/load (wrapping-add-i64 all (wrapping-mul-i64 at 8))
 
-prim call-address: I64 -> [IO] I64
+-- | The addresses of the first eight, and after them SQLite's structure for a virtual table. The
+-- assembler makes this, because Cinch has no address of a function. In the text, `\40` is an @,
+-- which the compiler would take for a function that has to be in `uses`.
+prim addresses: I64 -> [IO] I64
   unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_call\40GOTPCREL(%rip), $0", "=r"()
+    %a = call i64 asm ".pushsection .data.rel.ro,\22aw\22\0A.balign 8\0A${:private}cinch_sqlite_calls${:uid}:\0A.quad cinch_export_sqlite_call, cinch_export_sqlite_step, cinch_export_sqlite_inverse, cinch_export_sqlite_value, cinch_export_sqlite_final, cinch_export_sqlite_compare, cinch_export_sqlite_drop, cinch_export_sqlite_drop_table, 1, 0, cinch_export_sqlite_connect, cinch_export_sqlite_plan, cinch_export_sqlite_disconnect, 0, cinch_export_sqlite_open, cinch_export_sqlite_close, cinch_export_sqlite_filter, cinch_export_sqlite_next, cinch_export_sqlite_is_past, cinch_export_sqlite_column, cinch_export_sqlite_number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\0A.popsection\0Aleaq ${:private}cinch_sqlite_calls${:uid}(%rip), $0", "=r"()
     ret i64 %a
   } when arch x86_64
   unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_call\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_call]", "=r"()
+    %a = call i64 asm ".pushsection .data.rel.ro,\22aw\22\0A.balign 8\0A${:private}cinch_sqlite_calls${:uid}:\0A.quad cinch_export_sqlite_call, cinch_export_sqlite_step, cinch_export_sqlite_inverse, cinch_export_sqlite_value, cinch_export_sqlite_final, cinch_export_sqlite_compare, cinch_export_sqlite_drop, cinch_export_sqlite_drop_table, 1, 0, cinch_export_sqlite_connect, cinch_export_sqlite_plan, cinch_export_sqlite_disconnect, 0, cinch_export_sqlite_open, cinch_export_sqlite_close, cinch_export_sqlite_filter, cinch_export_sqlite_next, cinch_export_sqlite_is_past, cinch_export_sqlite_column, cinch_export_sqlite_number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\0A.popsection\0Aadrp $0, ${:private}cinch_sqlite_calls${:uid}\0Aadd $0, $0, :lo12:${:private}cinch_sqlite_calls${:uid}", "=r"()
     ret i64 %a
   } when os linux when arch aarch64
   unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_call\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_call\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim step-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_step\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_step\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_step]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_step\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_step\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim inverse-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_inverse\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_inverse\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_inverse]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_inverse\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_inverse\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim value-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_value\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_value\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_value]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_value\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_value\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim final-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_final\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_final\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_final]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_final\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_final\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim compare-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_compare\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_compare\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_compare]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_compare\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_compare\40GOTPAGEOFF]", "=r"()
-    ret i64 %a
-  } when os darwin when arch aarch64
-
-prim drop-address: I64 -> [IO] I64
-  unsafe llvm {
-    %a = call i64 asm "movq cinch_export_sqlite_drop\40GOTPCREL(%rip), $0", "=r"()
-    ret i64 %a
-  } when arch x86_64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_drop\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_drop]", "=r"()
-    ret i64 %a
-  } when os linux when arch aarch64
-  unsafe llvm {
-    %a = call i64 asm "adrp $0, _cinch_export_sqlite_drop\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_drop\40GOTPAGEOFF]", "=r"()
+    %a = call i64 asm ".pushsection __DATA,__const\0A.balign 8\0A${:private}cinch_sqlite_calls${:uid}:\0A.quad _cinch_export_sqlite_call, _cinch_export_sqlite_step, _cinch_export_sqlite_inverse, _cinch_export_sqlite_value, _cinch_export_sqlite_final, _cinch_export_sqlite_compare, _cinch_export_sqlite_drop, _cinch_export_sqlite_drop_table, 1, 0, _cinch_export_sqlite_connect, _cinch_export_sqlite_plan, _cinch_export_sqlite_disconnect, 0, _cinch_export_sqlite_open, _cinch_export_sqlite_close, _cinch_export_sqlite_filter, _cinch_export_sqlite_next, _cinch_export_sqlite_is_past, _cinch_export_sqlite_column, _cinch_export_sqlite_number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\0A.popsection\0Aadrp $0, ${:private}cinch_sqlite_calls${:uid}\40PAGE\0Aadd $0, $0, ${:private}cinch_sqlite_calls${:uid}\40PAGEOFF", "=r"()
     ret i64 %a
   } when os darwin when arch aarch64

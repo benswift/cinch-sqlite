@@ -1,0 +1,219 @@
+-- Functions that give rows, on a connection.
+
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert-eq)
+import text/scan as scan
+
+import sqlite (
+  Blob, Broken, Conn, End, Error, Function, Integer, Next, Null, ReadWrite, Real, Row, Text, Value
+)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import support/check (assert-list, because, failing, in-memory, run-cases)
+
+main: [IO] Int
+main = do
+  joined <- in-memory "in the FROM of a statement" joined
+  numbers <- in-memory "many rows, compared with those of a table" numbers
+  values <- in-memory "values of each class" values
+  arguments <- in-memory "arguments" arguments
+  conditions <- in-memory "conditions on the arguments themselves" conditions
+  wrong <- in-memory "errors, and what comes after them" errors
+  halfway <- in-memory "statements that stop halfway" halfway
+  stored <- in-memory "in a schema" schema
+  replaced <- in-memory "one function in place of another" replaced
+  run-cases [joined, numbers, values, arguments, conditions, wrong, halfway, stored, replaced]
+
+-- | The parts of a text between separators, with their places.
+split: Function
+split = sqlite/table-function "split" ["part TEXT", "place INTEGER"] 2 (\row -> do
+  text <-? sqlite/text row 0
+  separator <-? sqlite/text row 1
+  Ok (text, separator)) (\(text, separator) -> Ok (map (\(place, part) -> [Text part, Integer place]) (numbered 1 (scan/string-split-on separator text))))
+
+numbered: forall a. I64 -> List a -> List (I64, a)
+numbered from all = case all of
+  [] -> []
+  one : rest -> (from, one) : numbered (wrapping-add-i64 from 1) rest
+
+-- | The numbers up to one.
+counted: Function
+counted = sqlite/table-function "counted" ["n INTEGER"] 1 (\row -> sqlite/integer row 0) (\count ->
+  if count < 0 then Err "counted() can't count backwards" else Ok (map (\n -> [Integer n]) (up-to count 0)))
+
+up-to: I64 -> I64 -> List I64
+up-to count at = if at < count then wrapping-add-i64 at 1 : up-to count (wrapping-add-i64 at 1) else []
+
+-- | What it's given, whatever that is. The second row has only one value.
+echoed: Function
+echoed = sqlite/table-function "echoed" ["one", "other"] 2 pair (\(one, other) -> Ok [[one, other], [one]])
+
+pair: Ref Row -> [IO] Result Error (Value, Value)
+pair row = do
+  one <-? sqlite/value row 0
+  other <-? sqlite/value row 1
+  Ok (one, other)
+
+texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
+texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+
+count: Ref (Conn ReadWrite) -> String -> [IO] Result Error I64
+count db sql = sqlite/query-one db (sqlite/dynamic sql (\row -> sqlite/integer row 0)) []
+
+joined: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+joined db = do
+  _ <-? add-functions db [split]
+  _ <-? sqlite/exec-script db "CREATE TABLE note (id INTEGER PRIMARY KEY, tags TEXT); INSERT INTO note VALUES (1, 'a,b'), (2, NULL), (3, 'c'), (4, '')"
+  alone <-? texts db "SELECT place || part FROM split('x-y--z', '-')"
+  given <-? sqlite/query db (sqlite/dynamic "SELECT part FROM split(?, ?) WHERE place > 1" (\row -> sqlite/text row 0)) [Text "a b c", Text " "]
+  inner <-? texts db "SELECT id || part FROM note, split(tags, ',') ORDER BY id, place"
+  swapped <-? texts db "SELECT id || part FROM split(note.tags, ',') JOIN note ORDER BY id, place"
+  outer <-? texts db "SELECT id || coalesce(part, '-') FROM note LEFT JOIN split(tags, ',') AS s ON s.place = 2 ORDER BY id"
+  nested <-? texts db "SELECT a.part || b.place FROM split('1.2,3', ',') AS a, split(a.part, '.') AS b"
+  inside <-? texts db "SELECT (SELECT group_concat(part, '/') FROM split(tags, ',')) FROM note WHERE id = 1"
+  among <-? texts db "SELECT id || '' FROM note WHERE 'b' IN (SELECT part FROM split(note.tags, ','))"
+  looked-up <-? texts db "SELECT s.part || note.id FROM split('3 1', ' ') AS s JOIN note ON note.id = CAST(s.part AS INTEGER) ORDER BY s.place"
+  numbers <-? count db "SELECT sum(rowid) FROM split('a b c', ' ')"
+  star <-? count db "SELECT count(*) FROM pragma_table_info('split')"
+  Ok [assert-list "alone" ["1x", "2y", "3", "4z"] alone, assert-list "with parameters" ["b", "c"] given
+     , assert-list "for each row" ["1a", "1b", "3c"] inner, assert-list "before the table" ["1a", "1b", "3c"] swapped
+     , assert-list "a LEFT JOIN" ["1b", "2-", "3-", "4-"] outer, assert-list "one inside the other" ["1.21", "1.22", "31"] nested
+     , assert-list "in a subquery" ["a/b"] inside, assert-list "after IN" ["1"] among, assert-list "a lookup for each row" ["33", "11"] looked-up
+     , assert-eq "the numbers of rows" 6 numbers, assert-eq "the columns that a * gives" 2 star]
+
+numbers: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+numbers db = do
+  _ <-? add-functions db [counted]
+  _ <-? sqlite/exec-script db "CREATE TABLE number (n INTEGER PRIMARY KEY); WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 50000) INSERT INTO number SELECT n FROM n"
+  same <-? count db "SELECT count(*) FROM counted(50000) AS c JOIN number ON number.n = c.n AND number.n = c.rowid"
+  sums <-? count db "SELECT sum(b.n) FROM counted(300) AS a, counted(a.n) AS b"
+  none <-? count db "SELECT count(*) FROM counted(0)"
+  Ok [assert-eq "the same" 50000 same, assert-eq "a call for each row" 4545100 sums, assert-eq "none" 0 none]
+
+values: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+values db = do
+  _ <-? add-functions db [echoed]
+  let all = [Integer (-9223372036854775808), Real 0.5, Text "", Text "né🦆", Blob (string/to-bytes ""), Blob (string/to-bytes "a\u{0}b"), Null]
+  found <-? each-pair db "SELECT one, other FROM echoed(?1, ?2)" all
+  Ok (map (\(value, rows) -> assert-list "a value" [(value, Integer 1), (value, Null)] rows) (list/zip all found))
+
+each-pair: Ref (Conn ReadWrite) -> String -> List Value -> [IO] Result Error (List (List (Value, Value)))
+each-pair db sql all = case all of
+  [] -> Ok []
+  one : rest -> do
+    here <-? sqlite/query db (sqlite/dynamic sql pair) [one, Integer 1]
+    others <-? each-pair db sql rest
+    Ok (here : others)
+
+arguments: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+arguments db = do
+  _ <-? add-functions db [split, counted, echoed]
+  let one-row sql = sqlite/query-opt db (sqlite/dynamic (string/concat sql " LIMIT 1") (\_ -> Ok ())) []
+  few <- one-row "SELECT 1 FROM split('a')"
+  none <- one-row "SELECT 1 FROM split"
+  one-of <- one-row "SELECT 1 FROM counted()"
+  many <- one-row "SELECT 1 FROM split('a', 'b', 'c')"
+  wrong <- one-row "SELECT 1 FROM split('a', 5)"
+  missing <-? count db "SELECT count(*) FROM split(NULL, ',')"
+  by-name <- one-row "SELECT 1 FROM note"
+  as-value <- one-row "SELECT split('a', 'b')"
+  kept <-? count db "SELECT count(*) FROM echoed(NULL, 1)"
+  Ok [because "one too few" "split() takes 2 arguments" few, because "without any" "split() takes 2 arguments" none
+     , because "without the only one" "counted() takes 1 argument" one-of
+     , because "one too many" "too many arguments on split() - max 2" many
+     , because "of another class" "split() takes TEXT as its argument 2, and got INTEGER" wrong
+     , because "no function at all" "no such table: note" by-name
+     , because "outside of a FROM" "split() gives rows, so it can only be in a FROM" as-value
+     , assert-eq "no rows for a NULL" 0 missing, assert-eq "unless the function takes it" 2 kept]
+
+-- | SQLite passes on an argument as a condition on a hidden column, and can ask for that.
+conditions: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+conditions db = do
+  _ <-? add-functions db [split]
+  read <-? texts db "SELECT DISTINCT \"argument 1\" || \"argument 2\" FROM split('a-b', '-')"
+  written <-? texts db "SELECT part FROM split WHERE \"argument 2\" = '-' AND \"argument 1\" = 'a-b'"
+  twice <-? texts db "SELECT part FROM split('a-b', '-') WHERE \"argument 1\" = 'a+b'"
+  -- SQLite only leaves out its own test of the first sixteen
+  let more = string/repeat 20 " AND part <> 'c'"
+  long <-? texts db (string/concat "SELECT part FROM split('a-b-c', '-') WHERE place < 9" more)
+  chosen <-? texts db "SELECT part FROM split('a-b-c', '-') WHERE rowid IN (1, 3) ORDER BY part DESC"
+  Ok [assert-list "as columns" ["a-b-"] read, assert-list "without brackets" ["a", "b"] written, assert-list "another value too" [] twice
+     , assert-list "with many conditions" ["a", "b"] long, assert-list "sorted by SQLite" ["c", "a"] chosen]
+
+errors: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+errors db = do
+  let bad = sqlite/table-function "bad" ["a INTEGER", "a TEXT"] 0 (\_ -> Ok ()) (\_ -> Ok [])
+  _ <-? add-functions db [counted, bad]
+  at-once <- count db "SELECT count(*) FROM counted(-1)"
+  later <- count db "SELECT count(*) FROM json_each('[2, -2]') AS each, counted(each.value)"
+  after <-? count db "SELECT count(*) FROM counted(3)"
+  twice <- count db "SELECT count(*) FROM bad()"
+  any-number <- add-functions db [sqlite/table-function "any" ["a"] (-1) (\_ -> Ok ()) (\_ -> Ok [])]
+  Ok [because "its own" "counted() can't count backwards" at-once, because "for a later row" "counted() can't count backwards" later
+     , assert-eq "it works after that" 3 after, because "columns that SQLite doesn't take" "duplicate column name: a" twice
+     , failing "any number of arguments" (\_ -> True) any-number]
+
+halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+halfway db = do
+  _ <-? add-functions db [split, counted]
+  first <-? texts db "SELECT part FROM split('a b c', ' ') LIMIT 1"
+  exists <-? count db "SELECT EXISTS (SELECT * FROM counted(1000) WHERE n > 5)"
+  -- Two of one statement at a time, of which one never comes to its end
+  cursor <-? sqlite/open-cursor db (sqlite/dynamic "SELECT part FROM split('d e f', ' ')" (\row -> sqlite/text row 0)) []
+  stepped <- sqlite/next cursor
+  other <- texts db "SELECT part FROM split('d e f', ' ')"
+  part <-? (case stepped of
+    Next one rest -> do
+      closed <- sqlite/close-cursor rest
+      _ <-? closed
+      Ok one
+    End -> Ok "none"
+    Broken failed -> Err failed)
+  meanwhile <-? other
+  Ok [assert-list "the first" ["a"] first, assert-eq "any" 1 exists, assert-eq "a cursor" "d" part, assert-list "another" ["d", "e", "f"] meanwhile]
+
+schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+schema db = do
+  let direct = sqlite/table-function "direct" ["x"] 0 (\_ -> Ok ()) (\_ -> Ok [[Integer 1]])
+  _ <-? add-functions db [split]
+  _ <-? sqlite/exec-script db """
+    CREATE TABLE note (id INTEGER PRIMARY KEY, tags TEXT NOT NULL) STRICT;
+    CREATE TABLE tag (note INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (note, tag)) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER tagged AFTER INSERT ON note BEGIN
+      INSERT INTO tag SELECT new.id, part FROM split(new.tags, ' ') WHERE true ON CONFLICT DO NOTHING;
+    END;
+    CREATE VIEW tagging AS SELECT id, part FROM note, split(tags, ' ');
+    INSERT INTO note VALUES (1, 'red big red'), (2, 'big');
+    """
+  by-trigger <-? texts db "SELECT note || tag FROM tag"
+  by-view <-? texts db "SELECT id || part FROM tagging ORDER BY id, part"
+  Ok [assert-list "in a trigger" ["1big", "1red", "2big"] by-trigger, assert-list "in a view" ["1big", "1red", "1red", "2big"] by-view]
+
+replaced: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+replaced db = do
+  let
+    one-row = \text -> sqlite/table-function "given" ["x TEXT"] 0 (\_ -> Ok ()) (\_ -> Ok [[Text text]])
+    asked = "SELECT x FROM given()"
+  _ <-? add-functions db [one-row "the first"]
+  before <-? texts db asked
+  _ <-? add-functions db [one-row "the second"]
+  after <-? texts db asked
+  busy <-? while-reading db asked (one-row "the third")
+  still <-? texts db asked
+  Ok [assert-list "the first" ["the first"] before, assert-list "the second" ["the second"] after
+     , because "in use" "unable to delete/modify user-function due to active statements" busy, assert-list "still the second" ["the second"] still]
+
+while-reading: Ref (Conn ReadWrite) -> String -> Function -> [IO] Result Error (Result Error Unit)
+while-reading db sql other = do
+  cursor <-? sqlite/open-cursor db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
+  stepped <- sqlite/next cursor
+  case stepped of
+    Next _ rest -> do
+      outcome <- add-functions db [other]
+      closed <- sqlite/close-cursor rest
+      _ <-? closed
+      Ok outcome
+    End -> Ok (Ok ())
+    Broken failed -> Err failed

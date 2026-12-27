@@ -4,10 +4,11 @@
 -- `sqlite/extension` to any program that loads them from a shared library.
 --
 -- Where the SQL files declare a function, as in `-- function: slug(TEXT) TEXT`, the compiler
--- makes its `Function`. `function`, `action`, `from-aggregate`, `from-window` and `collation`
--- make one without that.
+-- makes its `Function`. `function`, `action`, `table-function`, `from-aggregate`, `from-window`
+-- and `collation` make one without that.
 
 import data/bytes as bytes
+import data/list as list
 import data/machine
 import data/string as string
 import foreign/managed (with-alive)
@@ -17,9 +18,10 @@ import sqlite/ffi as ffi
 import sqlite/row (MkArguments, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
-export Function (..), function, action, from-aggregate, from-window, collation
+export Function (..), function, action, table-function, from-aggregate, from-window, collation
 export Aggregate, Window, aggregate, window
-export Run (..), Group (..), Change (..), Callbacks (..), refused, flags, call, answer, ordered
+export Run (..), Group (..), Change (..), Callbacks (..)
+export refused, flags, call, answer, explained, ordered
 
 data Function =
   { name: String
@@ -36,6 +38,8 @@ data Run
   | EachGroup: ((forall s. Group s -> Callbacks) -> Callbacks) -> Run
   | EachPair: (String -> String -> Ordering) -> Run
   -- ^ for a collation, which says what comes first of two texts
+  | EachTable: (columns: List String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> Run
+  -- ^ for one that gives rows. Each gives the value of a column, by its place from 0.
 
 -- | A function over the rows of a group, such as a sum or a median. It gives a `b` for the
 -- `a` of each row. The type of its state is only known to the function that it's made of.
@@ -95,6 +99,29 @@ action name arguments read act = Function
         Ok value -> Ok value
         Err why -> Err (refused why))
   }
+
+-- | A function that gives rows, for a FROM, with their columns as a CREATE TABLE has them:
+--
+--   table-function "split" ["part TEXT"] 1 (\row -> sqlite/text row 0)
+--     (\text -> Ok (map (\part -> [Text part]) (string-words text)))
+--
+-- `FROM split('Hi there')` then has two rows. It has none for a NULL that isn't read with
+-- `nullable`.
+table-function: forall a. String -> (columns: List String) -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> Result String (List (List Value))) -> Function
+table-function name columns arguments read give = Function
+  { name, arguments, is-pure = True
+  , run = EachTable columns (\row -> do
+      given <-? read row
+      case give given of
+        Ok rows -> Ok (list/map in-place rows)
+        Err why -> Err (refused why))
+  }
+
+-- | The value in a place, or NULL if the row is too short.
+in-place: List Value -> I32 -> Value
+in-place values at = case values of
+  [] -> Null
+  first : rest -> if at == 0 then first else in-place rest (wrapping-sub-i32 at 1)
 
 -- | An aggregate, by the state that it starts with, what an `a` does to that, and what it
 -- gives in the end:
@@ -200,10 +227,19 @@ call one context count values = case one.run of
 answer: (context: I64) -> (name: String) -> Result Error Value -> [IO] Unit
 answer context name outcome = case outcome of
   Ok value -> give context name value
-  Err failed | is-null failed -> ffi/result-null context
-  Err (Mismatched known) -> fail context 1 (string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
-  Err (Failed known) -> fail context known.extended known.message
-  Err failed -> fail context 1 (message failed)
+  Err failed -> case explained name failed of
+    Some (code, why) -> fail context code why
+    None -> ffi/result-null context
+
+-- | SQLite's code and a message for the error of a function. There's none if an argument was
+-- NULL and shouldn't be.
+explained: (name: String) -> Error -> Option (I32, String)
+explained name failed = case failed of
+  Mismatched known ->
+    if is-null failed then None
+      else Some (1, string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
+  Failed known -> Some (known.extended, known.message)
+  _ -> Some (1, message failed)
 
 fail: I64 -> I32 -> String -> [IO] Unit
 fail context code why = do

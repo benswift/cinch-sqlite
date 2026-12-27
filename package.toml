@@ -17,6 +17,7 @@ modules = [
   { name = "sqlite/table", path = "src/sqlite/table.cinch" },
   { name = "sqlite/function", path = "src/sqlite/function.cinch" },
   { name = "sqlite/keep", path = "src/sqlite/keep.cinch" },
+  { name = "sqlite/virtual", path = "src/sqlite/virtual.cinch" },
   { name = "sqlite/extend", path = "src/sqlite/extend.cinch" },
   { name = "sqlite/transaction", path = "src/sqlite/transaction.cinch" },
   { name = "sqlite/backup", path = "src/sqlite/backup.cinch" },
