@@ -40,8 +40,8 @@ depends = ["build"]
 run = ["sh tools/snapshots.sh --check", "sh tools/checker.sh", "sh tools/test.sh", "sh tools/refuse.sh", "sh tools/package.sh"]
 
 [tasks."test:memory"]
-description = "Run the test programs with memory overwritten when it's freed, and SQLite checking its callers"
-env = { CINCH_RC_DEBUG = "1", SQLITE = ".work/sqlite3-checked.o" }
+description = "Run the test programs with memory overwritten when it's freed, a search for leaks, and SQLite checking its callers"
+env = { CINCH_RC_DEBUG = "1", CINCH_LEAK_CHECK = "1", SQLITE = ".work/sqlite3-checked.o" }
 run = "sh tools/test.sh"
 
 [tasks."test:optimised"]

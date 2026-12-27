@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = --one ]; then
     expected=$(dirname "$2")/output.txt
-    if said=$(sh tools/module.sh run "$2" 2>&1) && { [ ! -e "$expected" ] || [ "$said" = "$(cat "$expected")" ]; }; then
+    # With CINCH_LEAK_CHECK a program also says that nothing is left, or fails
+    if said=$(sh tools/module.sh run "$2" 2>&1) && said=$(printf '%s\n' "$said" | sed '/^cinch-leak: .* leaked=0$/d') && { [ ! -e "$expected" ] || [ "$said" = "$(cat "$expected")" ]; }; then
         echo "ok $2: $(printf '%s\n' "$said" | sed -n '$p')"
         exit
     fi
