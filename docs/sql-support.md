@@ -265,6 +265,49 @@ that a connection lacks when it compiles the statement.
 - `a REGEXP b` calls `regexp(b, a)`, which SQLite doesn't have. With
   `-- function: regexp(pattern TEXT, text TEXT) Bool` the program provides it.
 
+### Aggregates and window functions
+
+`-- aggregate:` is for a function of all the rows in a group. `-- window:` is
+for one that can also take a row back:
+
+```sql
+-- aggregate: median(REAL) REAL?
+-- aggregate: weighted(value REAL, weight INTEGER) REAL? or error
+-- window: mean(REAL) REAL?
+```
+
+`sqlite/aggregate` makes one from the state that it starts with, a function that
+adds a row to the state, and one that makes the result from the last state. In
+`sqlite/window`, a function that takes a row back comes before the result:
+
+```cinch
+mean: Window F64 (Option F64)
+mean = sqlite/window (0.0, 0)
+  (\(sum, count) one -> (add-f64 sum one, wrapping-add-i64 count 1))
+  (\(sum, count) one -> (sub-f64 sum one, wrapping-sub-i64 count 1))
+  (\(sum, count) -> if count == 0 then None else Some (div-f64 sum (i64-to-f64 count)))
+```
+
+| in the line                                            | in Cinch                                            |
+| ------------------------------------------------------ | --------------------------------------------------- |
+| `-- aggregate: median(REAL) REAL?`                     | `Aggregate F64 (Option F64)`                        |
+| `-- aggregate: weighted(REAL, INTEGER) REAL? or error` | `Aggregate (F64, I64) (Result String (Option F64))` |
+| `-- aggregate: count_of() INTEGER`                     | `Aggregate Unit I64`                                |
+| `-- window: mean(REAL) REAL?`                          | `Window F64 (Option F64)`                           |
+
+- The state can have any type. It isn't part of the aggregate's type.
+- A row with a NULL in an argument is left out, as SQLite's own aggregates do.
+  An argument with a question mark, or one that's `ANY`, can be NULL.
+- A group without rows gives what the first state gives. So the result is only
+  NULL if the line has a question mark.
+- The rows come in any order, unless the call has one, as in
+  `streak(day ORDER BY day)`. SQLite has that since 3.44.
+- Every aggregate works with `OVER`, as long as the window only grows or is the
+  whole partition. If its start moves, as in `ROWS 6 PRECEDING`, SQLite takes
+  rows back, and the tool reports the statement if the function is declared with
+  `-- aggregate:`.
+- An aggregate can have five arguments at most, and no `[IO]`.
+
 `sqlite/extend` has `add-functions`, and a program imports it by itself, because
 only the compiler that's written in Rust can build it for now. For SQL that's
 put together at run time, `sqlite/function` and `sqlite/action` make a function

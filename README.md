@@ -167,6 +167,33 @@ can't call it, because an index needs the same result for the same row each
 time. [Functions of the program](docs/sql-support.md#functions-of-the-program)
 has the rest.
 
+An aggregate works on the rows of a group. [examples/habits](examples/habits)
+counts the most days in a row on which somebody did something:
+
+```sql
+-- aggregate: streak(day Date) INTEGER
+
+-- name: streaks
+SELECT name, count(*) AS days, streak(day ORDER BY day) AS longest
+FROM habit
+GROUP BY name
+ORDER BY longest DESC;
+```
+
+In Cinch that's a state to start with, what a row does to the state, and what
+the last state gives:
+
+```cinch
+-- | The most days in a row, if they come in their order.
+streak: Aggregate Date I64
+streak = sqlite/aggregate (Run { last = None, days = 0, longest = 0 }) with-day (\run -> run.longest)
+
+with-day: Run -> Date -> Run
+with-day run day =
+  let days = if run.last == date/yesterday day then wrapping-add-i64 run.days 1 else 1
+  in Run { last = Some day, days, longest = if days > run.longest then days else run.longest }
+```
+
 [examples/vectors](examples/vectors) searches notes by what they're about, which
 SQLite can't do by itself:
 

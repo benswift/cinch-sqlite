@@ -18,7 +18,8 @@ must fail to compile, for the reason that its second line gives.
   reads the row. SQLite frees that memory at the next step.
 - A connection for reading takes no statement that writes, no script and no
   transaction for writing.
-- Two tasks can't use one connection, whether it's given away or lent.
+- Two tasks can't use one connection, whether it's given away or lent. A cursor
+  stays in its task.
 - A statement takes the type of input that it says, and gives the type of output
   that it says.
 - `exec` only takes a statement without rows.
@@ -36,8 +37,9 @@ And for the statements and tables of a snapshot:
   `CHECK` has to cover all its texts.
 - `query-one` only takes a statement that always gives one row, and `query-opt`
   and `query-each` one that never gives more.
-- A program has a function for each `-- function:` of its files, with the types
-  and effects that the line says.
+- A program has a function for each `-- function:`, `-- aggregate:` and
+  `-- window:` of its files, with the types and effects that the line says. A
+  window function has a way to take a row back.
 - A new row of a table has every column for which SQLite has no value of its
   own, and can't have one that SQLite computes. Only a table with a primary key
   has `find`, `update` and `delete`.
@@ -69,7 +71,8 @@ of nothing there, you have to write down what it holds.
 The arguments of a [function in Cinch](sql-support.md#functions-of-the-program)
 have to be of the types that its line says. The tool can't call it. Where SQLite
 runs the schema or a migration, it calls a stand-in that makes up a value of the
-right type.
+right type. An aggregate that can't take a row back can't be in a window whose
+start moves, also if that's in a view or a trigger that a statement uses.
 
 The type of a parameter is a guess at what you mean, because SQLite takes any
 value almost everywhere. If you write down another one, it has to suit the
@@ -145,6 +148,8 @@ something, in a database that has others.
 - That an index or a stored column has what a function gives now. If you change
   a function that the schema calls, run `REINDEX`, and update the rows of a
   table that stores its results.
+- That a window function takes back what it has added. If its two functions
+  don't fit together, a window that moves gives wrong results.
 - What `-- takes:` says of a parameter that isn't stored in a column or compared
   with one. SQLite reports a value of the wrong type only when it's stored in a
   STRICT table.

@@ -35,24 +35,23 @@ Functions for SQL that are written in Cinch. A program can add them to its own
 connections, and any program that uses SQLite can load them from a shared
 library.
 
-**Functions of one row** are done. A line in a `.sql` file such as
-`-- function: slug(TEXT) TEXT` says what one takes and gives. Statements, the
+**Functions of one row and aggregates** are done. A line in a `.sql` file such
+as `-- function: slug(TEXT) TEXT` says what one takes and gives. Statements, the
 schema and migrations can then call it, and the compiler checks the Cinch
 function against the line. [examples/search](examples/search) ranks documents by
 BM25 with one, and gives the scores of SQLite's own `bm25()`.
 [examples/vectors](examples/vectors) finds texts that are about the same thing,
 which SQLite can't do by itself. Its vectors are those of the model's own
-library.
+library. [examples/habits](examples/habits) finds the most days in a row with an
+aggregate.
 
-1. **Aggregates.** Done when one with a state of its own works in `GROUP BY` and
-   in windows, and nothing is left behind if a statement stops halfway.
-2. **Collations.** Done when a column and an index can be sorted by a Cinch
+1. **Collations.** Done when a column and an index can be sorted by a Cinch
    function.
-3. **Table-valued functions.** Done when a function that gives a list of rows
+2. **Table-valued functions.** Done when a function that gives a list of rows
    can be used in a `FROM`, with checked columns. The example is
    [shimmer](https://huggingface.co/minishlab/shimmer), a model of 1 MB that
    gives the words of a text their weights, which an ordinary table can hold.
-4. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
+3. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
    example with one of each, on Linux and macOS.
 
 These need the compiler that's written in Rust for now. The other one can't keep

@@ -50,21 +50,41 @@ and begin with a `case`. An argument with a question mark is an `Option`, and
 the function is called with its NULL too. The tool follows the same rule, so it
 can tell from the arguments whether the result can be NULL.
 
+## The state of an aggregate
+
+An `Aggregate` is made of the state that it starts with and two pure functions:
+what a row does to the state, and what the last state gives. The library keeps
+the state between the rows.
+
+The type of the state isn't in the type `Aggregate F64 (Option F64)`. Only the
+program that makes one knows whether a median keeps a list or a tree, and
+`Functions` would need a type parameter for each. `aggregate` hides it in a
+function: the state goes to whatever takes one of any type.
+
+A window function has a type of its own, `Window`, because it needs one function
+more. A program that declares `-- window:` and has no way to take a row back
+doesn't compile. For the functions that are declared with `-- aggregate:`, the
+tool reads SQLite's listing of each compiled statement (`EXPLAIN`). That shows
+whether a statement takes rows back, and of which function, so the tool needs no
+rules of its own for frames.
+
 ## Stand-ins
 
 SQLite compiles a statement only if the connection has all its functions, and it
 runs those in a generated column or an index for each row. The tool can't build
 the program, so it gives SQLite stand-ins. One makes up a value of the right
 type from its arguments. Different arguments mostly give different values, so
-that a `UNIQUE` index can be tried with rows. If a migration then fails on such
-a value, the message says that it was made up.
+that a `UNIQUE` index can be tried with rows. For an aggregate that goes for the
+rows of a group. If a migration then fails on such a value, the message says
+that it was made up.
 
 ## What it costs
 
 A call takes about 0.1 µs more than one of a function that SQLite has in C, and
 0.3 µs more if the result is a text, which has to be copied. SQLite calls a
 function for each row. If its arguments are constants or parameters, and it has
-no effects, SQLite calls it once for the whole statement.
+no effects, SQLite calls it once for the whole statement. For each row, an
+aggregate takes about 0.2 µs more than `sum`.
 
 Functions need the compiler that's written in Rust. SQLite holds on to a
 function as a machine word, and only the runtime of that compiler has a way to

@@ -87,6 +87,13 @@ an array of SQLite's values. The rules in `reflect` make it from what the
 snapshot says of a function, and `flags` tells SQLite whether the function has
 effects.
 
+An aggregate has a state for each group. SQLite sets aside eight bytes for it,
+and they hold the address of a cell with the state. For each row, `extend` takes
+the state out of its cell and puts the next one in another. Nothing else uses
+the state in between, so Cinch can change a list or a map in place. SQLite
+always asks for the result in the end, even if a statement stops halfway, and
+then the last cell goes.
+
 The compiler that's written in Cinch has no such cells yet. So
 `src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
 other compiler.
@@ -137,7 +144,7 @@ view keeps it inside the function that reads the row.
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions take and give, and those of the program                                         |
-| `declared`   | reads the types in a `-- function:`, and makes stand-ins for SQLite to call                                   |
+| `declared`   | reads the types of the program's functions, and makes stand-ins for SQLite to call                            |
 | `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
 | `types`      | gives the columns the program's types, and passes them on by foreign keys                                     |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |
