@@ -23,6 +23,8 @@ import sqlite/statement (
   Values, ZeroRows
 )
 import sqlite/statement as statement
+import sqlite/stored (Stored, from-stored, to-stored)
+import sqlite/stored as stored
 import sqlite/table (NoKey, Set, Setting, Table, Unset)
 import sqlite/table as table
 import sqlite/transaction as transaction
@@ -48,6 +50,7 @@ export statement/exec, statement/exec-count, statement/exec-each
 export Cursor, Step (..), statement/open-cursor, statement/next, statement/close-cursor
 
 export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable
+export Stored, to-stored, from-stored, stored/typed
 export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
 
 export Table (..), Setting (..), NoKey, table/insert, table/find, table/update, table/delete

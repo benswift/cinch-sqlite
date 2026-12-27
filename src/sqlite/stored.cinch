@@ -1,0 +1,140 @@
+-- The types of a program, and what SQLite holds for them.
+--
+-- An instance of `Stored` says how a type goes into a database and how it comes back:
+--
+--   instance Stored Flags I64
+--     to-stored flags = flag/to-bits flags
+--     from-stored bits = flag/from-bits bits
+--
+-- A type that wraps one value can derive it. SQLite then holds an `AuthorId` as its number,
+-- and the type checker tells it from the number of a book:
+--
+--   data AuthorId
+--     | AuthorId I64
+--     deriving (Eq, Stored)
+--
+-- Checked statements use the instances where their file names a type, as in
+-- `-- type: author.id AuthorId`.
+
+import algebra/semigroup ((<>))
+import data/bool
+import data/list as list
+import data/machine
+import data/reflect as reflect
+import data/symbol
+import data/time/date (Date)
+import data/time/date-time (DateTime)
+import meta/ast as ast
+import meta/compiler (decl, diag, package)
+import meta/derive (ctors-of, unqualified-type-text)
+import relation/eq ((/=), (==))
+
+import sqlite/error (Error)
+import sqlite/row (Row, unlike)
+import sqlite/time as time
+import sqlite/value (Value)
+
+export Stored, to-stored, from-stored, typed, kept-as, is-same-text
+
+-- | A type that SQLite holds as a `held`, which is `I64`, `F64`, `String`, `Bytes` or `Value`.
+-- `from-stored` gives `None` for what isn't one. If `to-stored` gives something else for a value
+-- than what that was read from, SQL doesn't find the row by it.
+signature Stored a held
+  to-stored: a -> held
+  from-stored: held -> Option a
+
+-- | As SQLite does it: a condition is 0 or 1.
+instance Stored Bool I64
+  to-stored one = if one then 1 else 0
+  from-stored number = if number == 0 then Some False else if number == 1 then Some True else None
+
+-- The next two are here because only the module of the signature or of the type can have them.
+
+-- | Such as `2026-12-27`.
+instance Stored Date String
+  to-stored day = time/date-text day
+  from-stored text = time/date-from text
+
+-- | Such as `2026-12-27 10:30:00`, which is what `CURRENT_TIMESTAMP` gives in UTC. The type
+-- doesn't have a time zone. A fraction is read with up to nine digits, and written with three, six
+-- or nine if it isn't 0.
+instance Stored DateTime String
+  to-stored moment = time/date-time-text moment
+  from-stored text = time/date-time-from text
+
+-- | Read a column as a type of the program, as in `typed "Flags" integer row 2`. The name is
+-- for the message if it holds something else.
+typed: forall a held. Stored a held => String -> (Ref Row -> I32 -> [IO] Result Error held) -> Ref Row -> I32 -> [IO] Result Error a
+typed name read row column = do
+  found <-? read row column
+  case from-stored found of
+    Some one -> Ok one
+    None -> unlike row column name
+
+-- For the declarations that the compiler makes
+
+-- | A value of the program as one of SQLite's, as in `kept-as Integer flags`.
+kept-as: forall a held. Stored a held => (held -> Value) -> a -> Value
+kept-as as-value one = as-value (to-stored one)
+
+is-same-text: forall a. Stored a String => a -> a -> Bool
+is-same-text one other = is-same (to-stored one) (to-stored other)
+
+is-same: String -> String -> Bool
+is-same one other = one == other
+
+-- `deriving (Stored)`
+
+scoped meta rule derive-stored = do
+  req <- compiler/DeriveRequest
+  guard (req.signature == 'sqlite/stored/Stored)
+  ty <- meta/types { symbol = req.target }
+  made-by <- sort-by (.index) (ctors-of package ty.symbol)
+  guard (wraps-one made-by)
+  insert compiler/InstanceDecl (decl/in req.target_module req.span (wrapper ty made-by))
+scoped meta rule report-not-derived = do
+  req <- compiler/DeriveRequest
+  guard (req.signature == 'sqlite/stored/Stored)
+  ty <- meta/types { symbol = req.target }
+  made-by <- sort-by (.index) (ctors-of package ty.symbol)
+  guard (not (wraps-one made-by))
+  insert compiler/Diagnostic (
+    diag/error "E-SQLITE-DERIVE" req.span ("only a type with one constructor and one field can derive Stored, and the field has to be an I64, an F64, a String, a Bytes or a Value. Write an instance for " <> ty.name)
+      |> diag/for-symbol req.target)
+
+meta wraps-one: list/List MetaCtors -> Bool
+meta wraps-one made-by = case made-by of
+  [one] -> (case one.arg_types of
+    [held] -> is-held (unqualified-type-text held)
+    _ -> False)
+  _ -> False
+
+-- Without `list/elem`, which is always false here on Stage 3.
+-- workaround: elem-in-a-rule
+meta is-held: String -> Bool
+meta is-held name = case name of
+  "I64" -> True
+  "F64" -> True
+  "String" -> True
+  "Bytes" -> True
+  "Value" -> True
+  _ -> False
+
+meta wrapper: MetaTypes -> list/List MetaCtors -> InstanceDeclAst
+meta wrapper ty made-by = quote-instance
+  instance Stored $(ty.applied_type) $(held-by made-by)
+    to-stored one = case one of
+      $(# alts [ast/alt (ast/pat-ctor (maker-of made-by) (ast/vars "v" 1)) (ast/var "v0")])
+    from-stored inner = Some ($(ast/con (maker-of made-by)) inner)
+
+meta held-by: list/List MetaCtors -> reflect/TypeExpr
+meta held-by made-by = case made-by of
+  one : _ -> (case one.arg_types of
+    held : _ -> held
+    [] -> quote-type { Unit })
+  [] -> quote-type { Unit }
+
+meta maker-of: list/List MetaCtors -> Symbol
+meta maker-of made-by = case made-by of
+  one : _ -> intern one.name
+  [] -> intern ""

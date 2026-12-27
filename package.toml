@@ -8,6 +8,8 @@ modules = [
   { name = "sqlite/error", path = "src/sqlite/error.cinch" },
   { name = "sqlite/value", path = "src/sqlite/value.cinch" },
   { name = "sqlite/row", path = "src/sqlite/row.cinch" },
+  { name = "sqlite/time", path = "src/sqlite/time.cinch" },
+  { name = "sqlite/stored", path = "src/sqlite/stored.cinch" },
   { name = "sqlite/cache", path = "src/sqlite/cache.cinch" },
   { name = "sqlite/script", path = "src/sqlite/script.cinch" },
   { name = "sqlite/conn", path = "src/sqlite/conn.cinch" },

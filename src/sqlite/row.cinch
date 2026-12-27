@@ -13,7 +13,7 @@ import sqlite/error (Error, Mismatch, Mismatched)
 import sqlite/ffi as ffi
 import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
 
-export Row (..), integer, real, text, blob, value, nullable
+export Row (..), integer, real, text, blob, value, nullable, unlike
 export View, text-view, blob-view, view-length, view-byte, view-copy
 
 -- | The current row of a statement in use. Only `sqlite/statement` makes one.
@@ -128,6 +128,13 @@ mismatched statement column wanted found = do
     , column = case name of
         Some known -> known
         None -> string/from-i64 (i32-to-i64 column) }))
+
+-- | The error for a value that has the right storage class, and isn't one of a type.
+unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
+unlike row column wanted = do
+  let statement = statement-of row
+  kind <- ffi/column-type statement column
+  mismatched statement column wanted (string/concat (class-name kind) " that isn't one")
 
 -- Reading in place
 

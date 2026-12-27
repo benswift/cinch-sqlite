@@ -1,0 +1,95 @@
+-- Dates and times in the form of SQLite's own functions.
+--
+-- `date()` gives `2026-12-27`, and `datetime()` and `CURRENT_TIMESTAMP` give
+-- `2026-12-27 10:30:00`. With the modifier `subsec` there's a fraction as well. Only that form is
+-- read, because texts with a `T` or a time zone don't compare with these as their times do.
+
+import data/machine
+import data/nat
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import data/time/date-time (DateTime)
+import data/time/date-time as date-time
+import data/time/time-of-day as time-of-day
+import text/time/scan as scan
+
+export date-text, date-from, date-time-text, date-time-from
+
+date-text: Date -> String
+date-text day =
+  let
+    year = date/year day
+    number = if year < 0 then string/concat "-" (padded 4 (wrapping-sub-i64 0 year)) else padded 4 year
+  in string/concat-all [number, "-", padded 2 (date/month day), "-", padded 2 (date/day day)]
+
+date-time-text: DateTime -> String
+date-time-text moment = string/concat-all
+  [date-text (date-time/date-part moment), " ", padded 2 (date-time/hour moment), ":", padded 2 (date-time/minute moment)
+  , ":", padded 2 (date-time/second moment), fraction (date-time/subsec-nanosecond moment)]
+
+-- | Nothing, or as many digits as it takes: three, six or nine.
+fraction: I64 -> String
+fraction nanos =
+  let
+    millis = scan/quot nanos 1000000
+    micros = scan/quot nanos 1000
+  in if nanos == 0 then ""
+    else if wrapping-mul-i64 millis 1000000 == nanos then string/concat "." (padded 3 millis)
+    else if wrapping-mul-i64 micros 1000 == nanos then string/concat "." (padded 6 micros)
+    else string/concat "." (padded 9 nanos)
+
+-- | A number with zeros in front.
+padded: Nat -> I64 -> String
+padded width number =
+  let
+    digits = string/from-i64 number
+    size = string/length digits
+  in if size < width then string/concat (string/repeat (width - size) "0") digits else digits
+
+date-from: String -> Option Date
+date-from text =
+  let raw = scan/bytes-of-string text
+  in if scan/length raw == date-end raw then date-in raw else None
+
+date-time-from: String -> Option DateTime
+date-time-from text =
+  let
+    raw = scan/bytes-of-string text
+    start = wrapping-add-i64 (date-end raw) 1
+    part = \at -> scan/digits raw (wrapping-add-i64 start at) 2
+    sign = \at -> scan/byte-at raw (wrapping-add-i64 start at)
+  in if sign (-1) /= 32 || sign 2 /= 58 || sign 5 /= 58 then None else do
+    day <-? date-in raw
+    nanos <-? fraction-from raw (wrapping-add-i64 start 8)
+    time <-? time-of-day/checked (part 0) (part 3) (part 6) nanos
+    Some (date-time/datetime day time)
+
+-- | A year before the year 0 has a minus in front.
+is-before-zero: Bytes -> Bool
+is-before-zero raw = scan/byte-at raw 0 == 45
+
+date-end: Bytes -> I64
+date-end raw = if is-before-zero raw then 11 else 10
+
+-- | The date at the start.
+date-in: Bytes -> Option Date
+date-in raw =
+  let
+    start = if is-before-zero raw then 1 else 0
+    year = scan/digits raw start 4
+    month = scan/digits raw (wrapping-add-i64 start 5) 2
+    day = scan/digits raw (wrapping-add-i64 start 8) 2
+    sign = \at -> scan/byte-at raw (wrapping-add-i64 start at)
+  in if year < 0 || sign 4 /= 45 || sign 7 /= 45 || (start == 1 && year == 0) then None
+    else date/date (if start == 1 then wrapping-sub-i64 0 year else year) month day
+
+-- | The nanoseconds of a fraction that goes to the end of the text. There needn't be one.
+fraction-from: Bytes -> I64 -> Option I64
+fraction-from raw at =
+  let
+    left = wrapping-sub-i64 (scan/length raw) (wrapping-add-i64 at 1)
+    digits = scan/digits raw (wrapping-add-i64 at 1) left
+  in if scan/length raw == at then Some 0
+    else if scan/byte-at raw at /= 46 || left > 9 || digits < 0 then None
+    else Some (wrapping-mul-i64 digits (scan/pow10 (wrapping-sub-i64 9 left)))

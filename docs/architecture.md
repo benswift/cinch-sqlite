@@ -26,6 +26,8 @@ on those above it:
 | `error`       | `Error`, and how to make one from what SQLite says                   |
 | `value`       | `Value`, one of SQLite's five storage classes                        |
 | `row`         | `Row`, the functions that read a column, and views of text and blobs |
+| `time`        | dates and times in the form of SQLite's own functions                |
+| `stored`      | `Stored`, which says what SQLite holds for a type, and deriving it   |
 | `cache`       | the compiled statements of a connection                              |
 | `script`      | running a text of several statements                                 |
 | `conn`        | `Conn`, opening, closing and settings                                |
