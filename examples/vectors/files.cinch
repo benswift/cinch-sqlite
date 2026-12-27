@@ -1,0 +1,96 @@
+-- The files of a small language model, as its authors publish them on Hugging Face: which pieces
+-- of words it knows, and tables of numbers.
+
+import data/bytes as bytes
+import data/int as int
+import data/json (JArr, JArrEnd, JNum, JObj, JStr, Json)
+import data/nat as nat
+import data/path as path
+import data/string as string
+import effect/fs as fs
+import text/json as json
+import text/parse (Failed, Parsed)
+
+export Files (..), Numbers (..), read-files, numbers
+
+-- | The names of the pieces with their numbers, what `header` says of the tables, and the file
+-- that they're in, from the place `start`.
+data Files = { names: List (String, I64), header: Json, file: Bytes, start: Nat }
+
+-- | A table of numbers. They're of the type `holds`, such as "I8" or "F32".
+data Numbers = { holds: String, shape: List I64, raw: Bytes }
+
+-- | Read tokenizer.json and model.safetensors in a folder, or say what's wrong.
+read-files: String -> [IO] Result String Files
+read-files folder = do
+  tokenizer <- fs/read (path/from-string (string/concat folder "/tokenizer.json"))
+  tensors <- fs/read (path/from-string (string/concat folder "/model.safetensors"))
+  case (tokenizer, tensors) of
+    (Ok words, Ok file) -> case taken-apart words file of
+      Some files -> Ok files
+      None -> Err (string/concat "these aren't the files of a model with a WordPiece vocabulary: " folder)
+    _ -> Err (string/concat "there's no model to read in the folder " folder)
+
+-- | A file of tables has the length of its header in eight bytes, the header, and the numbers.
+-- This reads three of the eight, which is enough for a header of 16 MB.
+taken-apart: Bytes -> Bytes -> Option Files
+taken-apart tokenizer file = do
+  whole <-? parsed tokenizer
+  words <-? member whole ["model", "vocab"]
+  start <-? if 8 <= bytes/len file then Some (8 + bytes/get file 0 + 256 * bytes/get file 1 + 65536 * bytes/get file 2) else None
+  text <-? part file 8 start
+  header <-? parsed text
+  Some (Files { names = numbered words [], header, file, start })
+
+-- | A table by its name.
+numbers: Files -> String -> Option Numbers
+numbers files name = do
+  kind <-? member files.header [name, "dtype"]
+  shape <-? member files.header [name, "shape"]
+  place <-? member files.header [name, "data_offsets"]
+  case (kind, map nat/checked-from-i64 (whole-numbers place)) of
+    (JStr holds, [Some from, Some to]) -> do
+      raw <-? part files.file (files.start + from) (files.start + to)
+      Some (Numbers { holds, shape = whole-numbers shape, raw })
+    _ -> None
+
+part: Bytes -> (from: Nat) -> (to: Nat) -> Option Bytes
+part b from to =
+  if from <= to && to <= bytes/len b then
+      let
+        out = bytes/new (to - from)
+        _ = bytes/copy-range out b 0 from (to - from)
+      in Some out
+    else None
+
+parsed: Bytes -> Option Json
+parsed text = case json/parse-json "the model" text of
+  Parsed found _ -> Some found
+  Failed _ -> None
+
+-- | What an object has at the end of a path of names.
+member: Json -> List String -> Option Json
+member found names = case names of
+  [] -> Some found
+  name : rest -> do
+    next <-? field found name
+    member next rest
+
+field: Json -> String -> Option Json
+field object name = case object of
+  JObj key value others -> if key == name then Some value else field others name
+  _ -> None
+
+whole-numbers: Json -> List I64
+whole-numbers all = case all of
+  JArr (JNum one) rest -> case int/checked-to-i64 one of
+    Some number -> number : whole-numbers rest
+    None -> []
+  _ -> []
+
+numbered: Json -> List (String, I64) -> List (String, I64)
+numbered object so-far = case object of
+  JObj name (JNum number) others -> case int/checked-to-i64 number of
+    Some row -> numbered others ((name, row) : so-far)
+    None -> numbered others so-far
+  _ -> so-far

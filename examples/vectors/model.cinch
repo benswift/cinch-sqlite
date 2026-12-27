@@ -2,18 +2,13 @@
 -- Texts that are about the same things have vectors that point the same way.
 
 import data/bytes as bytes
-import data/int as int
-import data/json (JArr, JArrEnd, JNum, JObj, JStr, Json)
 import data/list as list
 import data/machine
 import data/nat (from-i64)
-import data/path as path
 import data/string as string
 import data/wide
-import effect/fs as fs
-import text/json as json
-import text/parse (Failed, Parsed)
 
+import files (Numbers, numbers, read-files)
 import pieces (Vocabulary, pieces, vocabulary)
 
 export Model, read, from-rows, embed, similarity
@@ -22,75 +17,14 @@ export Model, read, from-rows, embed, similarity
 -- at a time, and `columns` has the first of each four.
 data Model = { known: Vocabulary, rows: Bytes, width: I64, columns: List I64 }
 
--- | Read a model from a folder with its two files, as its authors publish them, or say what's
--- wrong. The numbers in the table have to be bytes, as in minishlab/blink-8M-int8.
+-- | Read a model from a folder, or say what's wrong. The numbers in its table have to be bytes, as
+-- in minishlab/blink-8M-int8.
 read: String -> [IO] Result String Model
 read folder = do
-  tokenizer <- fs/read (path/from-string (string/concat folder "/tokenizer.json"))
-  tensors <- fs/read (path/from-string (string/concat folder "/model.safetensors"))
-  case (tokenizer, tensors) of
-    (Ok names, Ok table) -> case parts names table of
-      Some (all, rows, width) -> from-rows all rows width
-      None -> Err (string/concat "the model isn't a table of bytes with a WordPiece vocabulary: " folder)
-    _ -> Err (string/concat "there's no model to read in the folder " folder)
-
--- | The names of the pieces, the table and the width of its rows.
-parts: Bytes -> Bytes -> Option (List (String, I64), Bytes, I64)
-parts tokenizer tensors = do
-  (header, rows) <-? header-and-rows tensors
-  whole <-? parsed tokenizer
-  names <-? member whole ["model", "vocab"]
-  kind <-? member header ["embeddings", "dtype"]
-  shape <-? member header ["embeddings", "shape"]
-  case (kind, shape) of
-    (JStr "I8", JArr _ (JArr (JNum width) JArrEnd)) -> do
-      known <-? int/checked-to-i64 width
-      Some (numbered names [], rows, known)
-    _ -> None
-
--- | A file of tensors has the length of its header in eight bytes, the header, and the numbers.
--- This reads three of the eight, which is enough for a header of 16 MB.
-header-and-rows: Bytes -> Option (Json, Bytes)
-header-and-rows file =
-  let all = bytes/len file
-  in if 8 <= all then
-      let size = bytes/get file 0 + 256 * bytes/get file 1 + 65536 * bytes/get file 2
-      in if 8 + size <= all then do
-          header <-? parsed (part file 8 size)
-          Some (header, part file (8 + size) (all - (8 + size)))
-        else None
-    else None
-
-part: (at + size <= bytes/len b) => (b: Bytes) -> (at: Nat) -> (size: Nat) -> Bytes
-part b at size =
-  let out = bytes/new size
-      _ = bytes/copy-range out b 0 at size
-  in out
-
-parsed: Bytes -> Option Json
-parsed text = case json/parse-json "the model" text of
-  Parsed found _ -> Some found
-  Failed _ -> None
-
--- | What an object has at the end of a path of names.
-member: Json -> List String -> Option Json
-member found names = case names of
-  [] -> Some found
-  name : rest -> do
-    next <-? field found name
-    member next rest
-
-field: Json -> String -> Option Json
-field object name = case object of
-  JObj key value others -> if key == name then Some value else field others name
-  _ -> None
-
-numbered: Json -> List (String, I64) -> List (String, I64)
-numbered object so-far = case object of
-  JObj name (JNum number) others -> case int/checked-to-i64 number of
-    Some row -> numbered others ((name, row) : so-far)
-    None -> numbered others so-far
-  _ -> so-far
+  files <-? read-files folder
+  case numbers files "embeddings" of
+    Some (Numbers { holds = "I8", shape = [_, width], raw }) -> from-rows files.names raw width
+    _ -> Err (string/concat "the model isn't a table of bytes: " folder)
 
 -- | A model from the names of its pieces, with the numbers of their rows, and its table.
 from-rows: List (String, I64) -> (rows: Bytes) -> (width: I64) -> Result String Model
