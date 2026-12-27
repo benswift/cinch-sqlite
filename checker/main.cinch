@@ -19,6 +19,7 @@ import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
 import checker/source (Place, Problem, Source, error-line, read, shown)
+import checker/uses (broken-in)
 import sqlite (Conn, Error, Migrations, ReadWrite)
 import sqlite as sqlite
 
@@ -181,7 +182,7 @@ with-functions db source misread schemas act = do
           (Ok _, []) -> do
             outcome <- make db schemas
             case outcome of
-              Ok _ -> Ok ()
+              Ok _ -> working db schemas
               Err problem -> Err [problem]
           (Ok _, _) -> Err (map shown unfit)
           (Err failed, _) -> Err [sqlite/message failed])
@@ -196,6 +197,15 @@ usable schemas read-all = case read-all of
     [] -> Ok all
     problems -> Err problems
   Err problems -> Err problems
+
+-- | Whether the schema has nothing that only fails once something uses it.
+working: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result (List String) Unit
+working db schemas = do
+  found <- broken-in db schemas
+  case found of
+    Ok [] -> Ok ()
+    Ok problems -> Err (in-order schemas problems)
+    Err failed -> Err [sqlite/explain failed]
 
 make: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result String Unit
 make db schemas = case schemas of
@@ -228,9 +238,7 @@ compared: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> Resu
 compared db functions schemas past source with-others = do
   known <- schema/read db functions
   case known of
-    Err failed -> Err (case unknown-in schemas failed of
-      [] -> [sqlite/explain failed]
-      problems -> map shown problems)
+    Err failed -> Err [sqlite/explain failed]
     Ok found -> do
       (bound, wrong) <- bindings db found source
       version <- sqlite/version

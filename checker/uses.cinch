@@ -1,0 +1,120 @@
+-- What SQLite takes in a schema and can't run.
+--
+-- It keeps a view or a trigger as it is, and only looks for the tables, columns and functions
+-- in it when something uses it. The same goes for the table that a foreign key names. So this
+-- compiles a query of each view, and an INSERT, an UPDATE and a DELETE for each table.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+import checker/declared (unknown-in, with-hint)
+import checker/source (Place, Problem, shown)
+import checker/tokens (Token, any-word, is-word, line-in, named, tokens)
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+
+export broken-in
+
+-- | A statement that uses a part of the schema. The files make that with `CREATE`, the word
+-- `sort` and the name.
+data Use = { sql: String, sort: String, name: String, fails: String }
+
+data Named = { name: String, is-view: Bool, quoted: String }
+
+data Trigger = { name: String, table: String, event: String }
+
+broken-in: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result Error (List Problem)
+broken-in db schemas = do
+  tables <-? sqlite/query db (sqlite/dynamic """
+    SELECT name, type = 'view', format('"%w"', name) FROM pragma_table_list
+    WHERE schema = 'main' AND type IN ('table', 'view') AND name NOT LIKE 'sqlite~_%' ESCAPE '~' ORDER BY name
+    """ (\row -> do
+    name <-? sqlite/text row 0
+    is-view <-? sqlite/integer row 1
+    quoted <-? sqlite/text row 2
+    Ok (Named { name, is-view = is-view == 1, quoted }))) []
+  failing <- tried db (list/filter-map reading tables)
+  let unreadable = list/concat-map (problems-of schemas) failing
+  -- SQLite doesn't give the columns of a view that it can't read
+  if not (list/is-empty unreadable) then Ok (once unreadable) else do
+    triggers <-? sqlite/query db (sqlite/dynamic "SELECT name, lower(tbl_name), sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY rowid" (\row -> do
+      name <-? sqlite/text row 0
+      table <-? sqlite/text row 1
+      sql <-? sqlite/text row 2
+      Ok (Trigger { name, table, event = event-of (tokens sql) }))) []
+    found <-? changed db schemas triggers tables
+    Ok (once found)
+
+-- | Two uses can fail for the same reason.
+once: List Problem -> List Problem
+once all = list/reverse (list/foldl (\so-far one -> if list/any (\other -> shown other == shown one) so-far then so-far else one : so-far) [] all)
+
+reading: Named -> Option Use
+reading one = if one.is-view then Some (Use
+    { sql = "SELECT * FROM " <> one.quoted, sort = "VIEW", name = one.name, fails = one.name <> " can't be read" })
+  else None
+
+-- | What a trigger is for, which is the first of these words that isn't a name.
+event-of: List Token -> String
+event-of words = option/maybe "" (\one -> scan/string-upcase-ascii (option/from "" (named one))) (list/find (any-word ["INSERT", "UPDATE", "DELETE"]) words)
+
+changed: Ref (Conn ReadWrite) -> List (String, String) -> List Trigger -> List Named -> [IO] Result Error (List Problem)
+changed db schemas triggers tables = case tables of
+  [] -> Ok []
+  one : rest -> do
+    sets <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(format('\"%w\" = \"%w\"', name, name), ', ') FROM pragma_table_xinfo(?) WHERE hidden = 0" (\row -> sqlite/text row 0)) [sqlite/Text one.name]
+    failing <- tried db (changes triggers one sets)
+    others <-? changed db schemas triggers rest
+    Ok (list/append (list/concat-map (problems-of schemas) (first-of-each failing)) others)
+
+-- | The first failure for each reason. A foreign key that doesn't fit fails all three changes.
+first-of-each: List (Use, Error) -> List (Use, Error)
+first-of-each all = list/reverse (list/foldl (\so-far (use, failed) ->
+  if list/any (\(_, other) -> sqlite/message other == sqlite/message failed) so-far then so-far else (use, failed) : so-far) [] all)
+
+-- | The changes that a table takes. A view only takes those that it has a trigger for.
+changes: List Trigger -> Named -> (sets: String) -> List Use
+changes triggers one sets =
+  let
+    first event = list/find (\trigger -> trigger.event == event && trigger.table == scan/string-downcase-ascii one.name) triggers
+    change event sql = case first event of
+      Some trigger -> Some (Use { sql, sort = "TRIGGER", name = trigger.name, fails = string/concat-all [event, " can't run for ", one.name] })
+      None -> if one.is-view then None
+        else Some (Use { sql, sort = "TABLE", name = one.name, fails = string/concat-all [event, " can't run for ", one.name] })
+  in option/cat-options
+    [change "INSERT" (string/concat-all ["INSERT INTO ", one.quoted, " DEFAULT VALUES"])
+    , change "UPDATE" (string/concat-all ["UPDATE ", one.quoted, " SET ", sets])
+    , change "DELETE" ("DELETE FROM " <> one.quoted)]
+
+-- | Compile some statements without running them, and give those that fail.
+tried: Ref (Conn ReadWrite) -> List Use -> [IO] List (Use, Error)
+tried db uses = case uses of
+  [] -> []
+  one : rest -> do
+    compiled <- sqlite/query db (sqlite/dynamic ("EXPLAIN " <> one.sql) (\_ -> Ok ())) []
+    others <- tried db rest
+    case compiled of
+      Ok _ -> others
+      Err failed -> (one, failed) : others
+
+problems-of: List (String, String) -> (Use, Error) -> List Problem
+problems-of schemas (one, failed) = case unknown-in schemas failed of
+  [] -> [Problem { place = made-in schemas one, why = string/concat-all [one.fails, ": ", with-hint failed] }]
+  known -> known
+
+-- | Where the files make what a statement uses.
+made-in: List (String, String) -> Use -> Place
+made-in schemas one =
+  let places = list/filter-map (\(file, sql) -> option/map (\token -> Place { file, line = line-in sql token }) (made-by one (tokens sql))) schemas
+  in option/from (Place { file = option/maybe "schema" (\(file, _) -> file) (list/head schemas), line = 1 }) (list/head places)
+
+-- | `IF NOT EXISTS`, `main` and a dot can come between the word and the name.
+made-by: Use -> List Token -> Option Token
+made-by one words = case words of
+  sign : rest -> case (if is-word one.sort sign then list/find (\token -> named token == Some (scan/string-downcase-ascii one.name)) (list/take 6 rest) else None) of
+    None -> made-by one rest
+    found -> found
+  [] -> None

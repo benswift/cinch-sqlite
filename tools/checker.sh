@@ -49,7 +49,8 @@ says effects.txt "$folder/none.json" --schema $tests/effects-schema.sql --statem
 says groups.txt "$folder/none.json" --schema $tests/groups-schema.sql --statements $tests/groups.sql
 says orders.txt "$folder/none.json" --schema $tests/orders-schema.sql --statements $tests/orders.sql
 says no-order.txt "$folder/none.json" --schema $tests/orders-schema.sql
-says view.txt "$folder/none.json" --schema $tests/view-schema.sql --statements $tests/view.sql
+says views.txt "$folder/none.json" --schema $tests/views-schema.sql
+says uses.txt "$folder/none.json" --schema $tests/uses-schema.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
 for kind in names numbers words sql references keyless different; do

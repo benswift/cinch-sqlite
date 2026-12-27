@@ -1,0 +1,9 @@
+tests/checker/uses-schema.sql:2: UPDATE can't run for person: foreign key mismatch - "toy" referencing "person"
+tests/checker/uses-schema.sql:3: INSERT can't run for pet: no such table: main.people
+tests/checker/uses-schema.sql:4: INSERT can't run for toy: foreign key mismatch - "toy" referencing "person"
+tests/checker/uses-schema.sql:8: INSERT can't run for plain: no such table: main.log
+tests/checker/uses-schema.sql:12: UPDATE can't run for plain: no such column: nmae
+tests/checker/uses-schema.sql:16: INSERT can't run for named: table plain has no column named nme
+tests/checker/uses-schema.sql:21: no such function: slug. If the program has it, say so, as in "-- function: slug(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
+tests/checker/uses-schema.sql:25: no such collation sequence: strange. If the program has it, say so, as in "-- collation: strange"
+exit 1

@@ -1,2 +1,0 @@
-tests/checker/view-schema.sql:4: no such function: Slug. If the program has it, say so, as in "-- function: Slug(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
-exit 1
