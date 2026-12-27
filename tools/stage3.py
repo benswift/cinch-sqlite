@@ -97,7 +97,8 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
             notes = [p.read_text() for p in folder.glob("*.diagnostics")]
             return "\n".join([built.stdout, built.stderr, *notes]).strip()
         (folder / "files").mkdir()
-        (folder / "files/model").symlink_to(ROOT / "examples/vectors/model")
+        for link in [*ROOT.glob("examples/*"), *program.parent.glob("model")]:
+            (folder / "files" / link.name).symlink_to(link)
         if program == TOOL:
             return tool_trouble(folder / "program.exe")
         ran = subprocess.run(

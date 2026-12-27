@@ -35,22 +35,20 @@ Functions for SQL that are written in Cinch. A program can add them to its own
 connections, and any program that uses SQLite can load them from a shared
 library.
 
-**Functions of one row, aggregates and collations** are done. A line in a `.sql`
-file such as `-- function: slug(TEXT) TEXT` says what one takes and gives.
-Statements, the schema and migrations can then call it, and the compiler checks
-the Cinch function against the line. [examples/search](examples/search) ranks
-documents by BM25 with one, and gives the scores of SQLite's own `bm25()`.
-[examples/vectors](examples/vectors) finds texts that are about the same thing,
-which SQLite can't do by itself. Its vectors are those of the model's own
-library. [examples/habits](examples/habits) finds the most days in a row with an
-aggregate, and [examples/helpers](examples/helpers) sorts `1.9` before `1.10`.
+**Functions for a program's own connections** are done. They can give a value or
+rows, work on the rows of a group, or be the order of a column. A line in a
+`.sql` file such as `-- function: slug(TEXT) TEXT` says what one takes and
+gives. Statements, the schema and migrations can then call it, and the compiler
+checks the Cinch function against the line. [examples/search](examples/search)
+ranks documents by BM25 with one, and gives the scores of SQLite's own `bm25()`.
+[examples/vectors](examples/vectors) and [examples/related](examples/related)
+find texts that are about the same thing, which SQLite can't do by itself. Their
+numbers are those of the models' own library. [examples/habits](examples/habits)
+finds the most days in a row, and [examples/helpers](examples/helpers) has a
+sort of versions, a median and a split.
 
-1. **Table-valued functions.** Done when a function that gives a list of rows
-   can be used in a `FROM`, with checked columns. The example is
-   [shimmer](https://huggingface.co/minishlab/shimmer), a model of 1 MB that
-   gives the words of a text their weights, which an ordinary table can hold.
-2. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
-   example with one of each, on Linux and macOS.
+**Loadable extensions** are next. Done when the `sqlite3` shell and Python load
+an example with one of each, on Linux and macOS.
 
 These need the compiler that's written in Rust for now. The other one can't keep
 a Cinch value in C's memory yet.

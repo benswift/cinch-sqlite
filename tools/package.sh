@@ -16,11 +16,13 @@ for example in examples/*/; do
     name=$(basename "$example")
     project=$root/$name
     mkdir "$project"
+    # This one shares some modules, as the comment in its main.cinch says
+    [ "$name" != related ] || cp examples/vectors/files.cinch examples/vectors/letters.cinch examples/vectors/pieces.cinch "$project"
     cp "$example"*.cinch "$example"*.json "$project"
     [ ! -d "${example}model" ] || cp -R "${example}model" "$project"
     {
         printf 'schema = 2\nname = "example/%s"\nversion = "0.1.0"\n' "$name"
-        (cd "$example" && printf 'modules = [%s]\n\n' "$(printf '{ path = "%s" }, ' ./*.cinch | sed 's|\./||g; s/, $//')")
+        (cd "$project" && printf 'modules = [%s]\n\n' "$(printf '{ path = "%s" }, ' ./*.cinch | sed 's|\./||g; s/, $//')")
         # shellcheck disable=SC2016
         sed -n '/^```toml$/,/^```$/ { /^```/! p; }' README.md | sed "s|\.\./cinch-sqlite|$PWD|"
     } >"$project/package.toml"

@@ -10,7 +10,8 @@
 # and to the snapshots. That folder is outside the project, because in here the compiler would
 # follow package.toml, which has no tests and links the system's SQLite.
 #
-# A program that's run gets a folder to work in, which only has the `model` of examples/vectors.
+# A program that's run gets a folder to work in. It has links to the folders of the examples, and
+# `model` is the one beside the program, if there is one.
 # LEVEL=3 builds an optimised program, and SQLITE names another object file of SQLite's.
 set -eu
 cd "$(dirname "$0")/.."
@@ -49,9 +50,11 @@ case "$action" in
         ;;
     run)
         build "$1"
+        beside=$(dirname "$1")
         shift
         mkdir "$root/files"
-        ln -s "$PWD/examples/vectors/model" "$root/files/"
+        ln -s "$PWD"/examples/* "$root/files/"
+        [ ! -d "$beside/model" ] || ln -s "$PWD/$beside/model" "$root/files/"
         (cd "$root/files" && ../program "$@")
         ;;
     build)

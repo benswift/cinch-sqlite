@@ -241,6 +241,22 @@ a row of numbers for each piece of a word, so it doesn't need a GPU. In an
 optimised build that takes 0.4 ms for a text of 1,700 characters, and a search
 through 100,000 vectors takes 0.15 s.
 
+[examples/related](examples/related) does the same with words in place of
+vectors. Its function `related` gives the words that a text is about, its own
+and others that go with them, and a trigger keeps those in an ordinary table:
+
+```sql
+CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
+  INSERT INTO about (word, note, weight)
+  SELECT word, new.id, weight FROM related(new.text) WHERE weight > 0.4;
+END;
+```
+
+"My teeth hurt" then finds "The dentist moved to the building next to the bank."
+The words come from [shimmer](https://huggingface.co/minishlab/shimmer), a model
+of 1 MB. A search looks them up by the table's key, so with 100,000 texts it
+takes a few milliseconds.
+
 ## Migrations
 
 A program whose databases should outlive a version of it keeps every change to

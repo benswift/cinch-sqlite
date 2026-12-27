@@ -1,0 +1,80 @@
+-- A search that also finds texts with related words. A function in Cinch gives the words that a
+-- text is about, and SQL does the rest: a trigger keeps them in a table with an index, and a
+-- search looks up those of the question there.
+--
+-- The folder `model` only knows the words in this file. For others, download model.safetensors
+-- and tokenizer.json from https://huggingface.co/minishlab/shimmer into a folder, and give its
+-- name as an argument. The modules `files`, `letters` and `pieces` are those of
+-- examples/vectors.
+
+import algebra/semigroup
+import data/string as string
+import effect/process as process
+
+import shimmer (Shimmer, asked, read, related)
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot related = "related.json"
+
+main: [IO] Int
+main = do
+  given <- process/args
+  found <- read (case given of
+    Ok (folder : _) -> folder
+    _ -> "model")
+  case found of
+    Err why -> say 1 [why]
+    Ok model -> do
+      outcome <- fill-and-search model
+      case outcome of
+        Ok lines -> say 0 lines
+        Err failed -> say 1 [sqlite/explain failed]
+
+fill-and-search: Shimmer -> [IO] Result Error (List String)
+fill-and-search model = do
+  db <-? sqlite/open-in-memory
+  found <- answers (borrow db) model
+  sqlite/close db
+  found
+
+answers: Ref (Conn ReadWrite) -> Shimmer -> [IO] Result Error (List String)
+answers db model = do
+  _ <-? add-functions db (functions (Functions
+    { related = \text -> map (\(word, weight) -> RelatedRow { word, weight }) (related model text)
+    , asked = \question -> map (\(word, weight) -> AskedRow { word, weight }) (asked model question)
+    }))
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/exec-each db add-note notes
+  each-asked db questions
+
+each-asked: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List String)
+each-asked db all = case all of
+  [] -> Ok []
+  question : rest -> do
+    found <-? sqlite/query db closest (ClosestParams { question, most = 2 })
+    others <-? each-asked db rest
+    Ok (string/concat question ":" : map shown found <> others)
+
+shown: ClosestRow -> String
+shown row = string/concat-all ["  ", row.text, " (", row.words, ")"]
+
+notes: List String
+notes =
+  ["Prune the plum trees in summer, when it's dry."
+  , "The boiler gets its yearly service in March."
+  , "The password of the router is on the back of it."
+  , "The cat is due for her vaccinations on Monday."
+  , "Renew the insurance of the car before June."
+  , "Frost kills young tomatoes. Cover them on clear nights."
+  , "The dentist moved to the building next to the bank."]
+
+questions: List String
+questions = ["my teeth hurt", "shots for the kitten", "annual checks", "tomato plants", "vehicle papers"]
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code

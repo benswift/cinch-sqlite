@@ -1,0 +1,90 @@
+-- What a text is about, as words with weights: its own, and others that go with them. A model
+-- such as minishlab/shimmer has up to 15 of those for each piece of a word, and no vectors.
+
+import data/bytes as bytes
+import data/float (max-of-f64, pow-f64)
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
+import data/list as list
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+
+import files (Files, Numbers, numbers, read-files)
+import pieces (Vocabulary, pieces, vocabulary)
+
+export Shimmer, read, from-files, related, asked
+
+-- | A row for each piece, with the pieces that go with it and how much each of them does. Most
+-- rows begin with the piece itself. The row of the piece 7 begins at the 7th of `starts`,
+-- counted from 0, and ends before the next.
+data Shimmer = { known: Vocabulary, names: HashMap Nat String, starts: Bytes, others: Bytes, weights: Bytes }
+
+-- | Read a model from a folder, or say what's wrong.
+read: String -> [IO] Result String Shimmer
+read folder = do
+  files <-? read-files folder
+  from-files files
+
+from-files: Files -> Result String Shimmer
+from-files files = case (numbers files "embeddings.indptr", numbers files "embeddings.indices", numbers files "embeddings.data") of
+  (Some (Numbers { holds = "I64", raw = starts, .. }), Some (Numbers { holds = "I32", raw = others, .. }), Some (Numbers { holds = "F32", raw = weights, .. })) ->
+    Ok (Shimmer { known = vocabulary files.names, names = list/foldl with-name hash-map/empty files.names, starts, others, weights })
+  _ -> Err "the model isn't a table of related pieces"
+
+with-name: HashMap Nat String -> (String, I64) -> HashMap Nat String
+with-name names (name, piece) = option/maybe names (\number -> hash-map/insert-nat number name names) (nat/checked-from-i64 piece)
+
+-- | The numbers of a text's pieces. Like the model's own library, this only looks at the first
+-- 12,288 characters, and at the first 2,048 pieces of those.
+in-text: Shimmer -> String -> List Nat
+in-text model text = list/filter-map nat/checked-from-i64 (list/take 2048 (pieces model.known (string/slice text 0 12288)))
+
+-- | The words that a text is about. The weights are above 0 and below 1.2.
+related: Shimmer -> String -> List (String, F64)
+related model text =
+  let
+    found = in-text model text
+    sums = list/foldl (\sums piece -> list/foldl plus sums (row model piece)) hash-map/empty found
+    length = list/foldl (\total piece -> add-f64 total (weight-of model piece)) 0.0 found
+    shorter = pow-f64 (max-of-f64 1.0 length) (-0.4)
+  in list/filter-map (\(piece, sum) -> named model piece (levelled (mul-f64 (pow-f64 sum 0.7) shorter))) (hash-map/to-list sums)
+
+-- | However often a word is there, it counts for less than 1.2, as in BM25.
+levelled: F64 -> F64
+levelled weight = div-f64 (mul-f64 1.2 weight) (add-f64 weight 0.2)
+
+-- | The words of a question, by how much each of them says.
+asked: Shimmer -> String -> List (String, F64)
+asked model question =
+  let counts = list/foldl (\counts piece -> plus counts (piece, 1.0)) hash-map/empty (in-text model question)
+  in list/filter-map (\(piece, count) ->
+    let says = weight-of model piece
+    in named model piece (mul-f64 (sqrt-f64 count) (mul-f64 says says))) (hash-map/to-list counts)
+
+plus: HashMap Nat F64 -> (Nat, F64) -> HashMap Nat F64
+plus sums (piece, weight) = hash-map/insert-nat piece (add-f64 weight (option/from 0.0 (hash-map/lookup-nat piece sums))) sums
+
+named: Shimmer -> Nat -> F64 -> Option (String, F64)
+named model piece weight =
+  if flt-f64 0.0 weight then option/map (\name -> (name, weight)) (hash-map/lookup-nat piece model.names) else None
+
+-- | How much a piece says by itself. It's little for one that's in most texts, such as `the`.
+weight-of: Shimmer -> Nat -> F64
+weight-of model piece = option/from 0.0 (list/lookup piece (row model piece))
+
+row: Shimmer -> Nat -> List (Nat, F64)
+row model piece = row-from model (start-of model piece) (start-of model (piece + 1))
+
+row-from: Shimmer -> (at: Nat) -> (end: Nat) -> List (Nat, F64)
+row-from model at end =
+  if at < end then (u32-to-nat (four-bytes model.others at), f32-to-f64 (f32-from-bits (four-bytes model.weights at))) : row-from model (at + 1) end
+  else []
+
+-- | The numbers in `starts` have eight bytes. The first four are enough.
+start-of: Shimmer -> Nat -> Nat
+start-of model piece = u32-to-nat (four-bytes model.starts (2 * piece))
+
+four-bytes: Bytes -> (number: Nat) -> U32
+four-bytes b number = if 4 * number + 4 <= bytes/len b then bytes/load-le32 b (4 * number) else 0

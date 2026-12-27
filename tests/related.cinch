@@ -1,0 +1,55 @@
+-- The words and weights of examples/related, compared with those of the model's own library.
+
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+
+import shimmer (Shimmer, asked, read, related)
+import support/check (run-cases)
+
+main: [IO] Int
+main = do
+  found <- read "related/model"
+  other <- read "vectors/model"
+  nothing <- read "nowhere"
+  run-cases
+    [Case "the words that a text is about" (\_ -> unless-wrong found about)
+    , Case "the words of a question" (\_ -> unless-wrong found of-questions)
+    , Case "another model, or none" (\_ ->
+        [assert-eq "vectors" "the model isn't a table of related pieces" (reason other)
+        , assert-eq "no folder" "there's no model to read in the folder nowhere" (reason nothing)])]
+
+unless-wrong: Result String Shimmer -> (Shimmer -> List Check) -> List Check
+unless-wrong found check = case found of
+  Ok model -> check model
+  Err why -> [assert why False]
+
+reason: Result String Shimmer -> String
+reason found = case found of
+  Ok _ -> "a model"
+  Err why -> why
+
+-- | What version 0.13.0 of model2vec gives for the same model and texts, in ten thousandths.
+about: Shimmer -> List Check
+about model = map (\(text, expected) -> assert-eq text expected (shown (related model text)))
+  [("my teeth hurt", "teeth 9296, hurt 9199, tooth 8168, my 8097, hurting 7906, hurts 7847, dental 6831, pain 6727, dentist 6143, dentistry 5934, painful 5577, injured 5215, your 4929, mouth 4852, injury 4607, dent 4236, injuries 4099, inj 4093, periodontal 1606")
+  , ("the car, the CAR, the car", "car 10233, cars 9039, automotive 8390, vehicle 8336, automobile 8149, the 7999, , 5656, vehicles 5160, veh 4413")
+  , ("xyzzy", "")
+  , ("", "")]
+
+of-questions: Shimmer -> List Check
+of-questions model = map (\(text, expected) -> assert-eq text expected (shown (asked model text)))
+  [("The cat is due for her vaccinations on Monday.", "vaccination 13001, cat 8526, monday 6485, due 2421, ##s 1281, is 1262, her 1198, on 844, for 745, the 278, . 216")
+  , ("the car, the CAR, the car", "car 10059, the 482, , 88")
+  , ("xyzzy", "")]
+
+-- | The words, from the one with the largest weight on.
+shown: List (String, F64) -> String
+shown words = string/join (map with-weight (list/sort-by by-weight words)) ", "
+
+by-weight: (String, F64) -> (String, F64) -> Ordering
+by-weight (_, one) (_, other) = if flt-f64 other one then LT else if flt-f64 one other then GT else EQ
+
+with-weight: (String, F64) -> String
+with-weight (word, weight) = string/concat-all [word, " ", string/from-i64 (saturating-f64-to-i64 (round-f64 (mul-f64 weight 10000.0)))]

@@ -15,7 +15,7 @@ import support/check (run-cases)
 
 main: [IO] Int
 main = do
-  found <- read "model"
+  found <- read "vectors/model"
   nothing <- read "nowhere"
   run-cases
     [Case "the words of a text" (\_ -> split-words)

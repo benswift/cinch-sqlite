@@ -1,0 +1,58 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL\n) STRICT;\n\n-- What each note is about: its own words, and others that go with them\nCREATE TABLE about (\n  word TEXT NOT NULL,\n  note INTEGER NOT NULL REFERENCES note,\n  weight REAL NOT NULL,\n  PRIMARY KEY (word, note)\n) STRICT, WITHOUT ROWID;\n\n-- A long text has hundreds of words that hardly count. The table is a quarter of the size without\n-- them, and a search finds almost the same.\nCREATE TRIGGER note_about AFTER INSERT ON note BEGIN\n  INSERT INTO about (word, note, weight)\n  SELECT word, new.id, weight FROM related(new.text) WHERE weight > 0.4;\nEND;\n"}
+  ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
+  "SqliteTableFact": [
+    {"table_name":"about","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"about","sql":"CREATE TABLE about (\n  word TEXT NOT NULL,\n  note INTEGER NOT NULL REFERENCES note,\n  weight REAL NOT NULL,\n  PRIMARY KEY (word, note)\n) STRICT, WITHOUT ROWID"},
+    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL\n) STRICT"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"about","ordinal":0,"column_name":"word","field_name":"word","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"about","ordinal":1,"column_name":"note","field_name":"note","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":2,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"about","ordinal":2,"column_name":"weight","field_name":"weight","declared_type":"REAL","holds":"REAL","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":1,"column_name":"text","field_name":"text","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [
+    {"index_name":"sqlite_autoindex_about_1","table_name":"about","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+  ],
+  "SqliteIndexColumnFact": [
+    {"index_name":"sqlite_autoindex_about_1","ordinal":0,"column_name":"word","is_descending":false,"collation":"BINARY"},
+    {"index_name":"sqlite_autoindex_about_1","ordinal":1,"column_name":"note","is_descending":false,"collation":"BINARY"}
+  ],
+  "SqliteForeignKeyFact": [
+    {"table_name":"about","key_number":0,"ordinal":0,"column_name":"note","parent_table":"note","parent_column":"","on_update":"NO ACTION","on_delete":"NO ACTION"}
+  ],
+  "SqliteTypeFact": [],
+  "SqliteFunctionFact": [
+    {"function_name":"related","field_name":"related","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_type":"RelatedRow","holds":"","type_name":"","is_nullable":false},
+    {"function_name":"asked","field_name":"asked","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_type":"AskedRow","holds":"","type_name":"","is_nullable":false}
+  ],
+  "SqliteArgumentFact": [
+    {"function_name":"related","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"asked","ordinal":0,"argument_name":"question","holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteFunctionColumnFact": [
+    {"function_name":"related","ordinal":0,"sql_name":"word","field_name":"word","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"related","ordinal":1,"sql_name":"weight","field_name":"weight","holds":"REAL","type_name":"","is_nullable":false},
+    {"function_name":"asked","ordinal":0,"sql_name":"word","field_name":"word","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"asked","ordinal":1,"sql_name":"weight","field_name":"weight","holds":"REAL","type_name":"","is_nullable":false}
+  ],
+  "SqliteEnumFact": [],
+  "SqliteEnumValueFact": [],
+  "SqliteStatementFact": [
+    {"statement_name":"add-note","reads_only":false,"rows":"none","params_type":"","row_type":"","makes_row":false,"sql":"INSERT INTO note (text) VALUES (:text)"},
+    {"statement_name":"closest","reads_only":true,"rows":"many","params_type":"ClosestParams","row_type":"ClosestRow","makes_row":true,"sql":"SELECT note.text, group_concat(about.word, ', ' ORDER BY about.word) AS words\nFROM asked(:question) AS asked\nJOIN about ON about.word = asked.word\nJOIN note ON note.id = about.note\nWHERE asked.weight > 0.1\nGROUP BY note.id\nORDER BY sum(asked.weight * about.weight) DESC\nLIMIT :most"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"add-note","ordinal":0,"sql_name":":text","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":0,"sql_name":":question","field_name":"question","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":1,"sql_name":":most","field_name":"most","holds":"INTEGER","type_name":"","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"closest","ordinal":0,"sql_name":"text","field_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":1,"sql_name":"words","field_name":"words","holds":"TEXT","type_name":"","is_nullable":false}
+  ]
+}
