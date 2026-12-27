@@ -132,6 +132,8 @@ data Statement
   | Changes Change
   | View (List String) Select
   -- ^ a CREATE VIEW, with the names of its columns if it gives them
+  | Creates (List Expr)
+  -- ^ a CREATE TABLE, with the conditions of its CHECK constraints and nothing else
 
 data Change =
   { withs: List (With, Select)
@@ -432,6 +434,15 @@ clause rule parts = case (rule, parts) of
   ("setlist ::= LP idlist RP EQ expr", [_, Names columns, _, _, Exprs [value]]) -> Settings [(columns, value)]
   ("setlist ::= setlist COMMA nm EQ expr", [Settings front, _, Names columns, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
   ("setlist ::= setlist COMMA LP idlist RP EQ expr", [Settings front, _, _, Names columns, _, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
+  -- Of a new table, these pass on the conditions of its CHECKs
+  ("create_table_args ::= LP columnlist conslist_opt RP table_option_set", [_, columns, constraints, _, _]) -> Exprs (conditions columns <> conditions constraints)
+  ("columnlist ::= columnname carglist", [_, all]) -> all
+  ("columnlist ::= columnlist COMMA columnname carglist", [front, _, _, back]) -> Exprs (conditions front <> conditions back)
+  ("carglist ::= carglist ccons", [front, one]) -> Exprs (conditions front <> conditions one)
+  ("ccons ::= CHECK LP expr RP", [_, _, one, _]) -> one
+  ("conslist_opt ::= COMMA conslist", [_, all]) -> all
+  ("conslist ::= conslist tconscomma tcons", [front, _, one]) -> Exprs (conditions front <> conditions one)
+  ("tcons ::= CHECK LP expr RP onconf", _ : _ : one : _) -> one
   ("returning ::=", _) -> Items []
   ("returning ::= RETURNING selcollist", [_, all]) -> all
   ("where_opt_ret ::=", _) -> Filtered [] []
@@ -450,6 +461,12 @@ clause rule parts = case (rule, parts) of
   ("upsert ::= ON CONFLICT DO UPDATE SET setlist where_opt returning", [_, _, _, _, _, Settings settings, Exprs filter, Items returning]) ->
     Upserts [Upsert { target = [], target-filter = [], settings, filter }] returning
   _ -> Other
+
+-- | The conditions in a part of a CREATE TABLE, which has none unless there's a CHECK in it.
+conditions: Part -> List Expr
+conditions part = case part of
+  Exprs all -> all
+  _ -> []
 
 aimed: Part -> List String -> Part
 aimed name alias = case name of
@@ -476,6 +493,7 @@ statement rule parts = case (rule, parts) of
   ("cmd ::= with insert_cmd INTO xfullname idlist_opt DEFAULT VALUES returning", [Withs withs, Names conflict, _, Aimed table alias, Names columns, _, _, Items returning]) ->
     Stated (Changes (Change { withs, table, alias, conflict, what = Insert columns [] [], returning }))
   ("cmd ::= createkw temp VIEW ifnotexists nm dbnm eidlist_opt AS select", [_, _, _, _, _, _, Names columns, _, Selected rows]) -> Stated (View columns rows)
+  ("cmd ::= create_table create_table_args", [_, all]) -> Stated (Creates (conditions all))
   ("cmdx ::= cmd", [whole]) -> whole
   ("ecmd ::= cmdx SEMI", [whole, _]) -> whole
   ("input ::= cmdlist", [whole]) -> whole

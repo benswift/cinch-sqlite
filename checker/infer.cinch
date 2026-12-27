@@ -868,7 +868,7 @@ given-by scope statement = case statement of
       items = list/map (\one -> item (returning inside change (is-gone || is-column one)) one) change.returning
     in (if list/all option/is-some items then Some (values-of (list/concat-map (\one -> list/map (\(_, its) -> its) (option/from [] one)) items)) else None
       , if list/is-empty change.returning then NoRows else given-back inside change)
-  View _ _ -> (None, AnyNumber)
+  _ -> (None, AnyNumber)
 
 is-single: Shown -> Bool
 is-single found = list/any list/is-empty found.keys

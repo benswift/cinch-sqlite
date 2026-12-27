@@ -11,8 +11,8 @@ import text/scan as scan
 import checker/parse (grammar)
 import checker/syntax (
   All, AllOf, Arm, Between, Binary, Call, Calls, Cast, Change, Changes, Choice, Collate, Combining,
-  Delete, Except, Exists, Expr, Function, Group, In, InRows, Insert, Intersect, Is, Item, Join,
-  Like, Literal, Named, Now, Null, Placeholder, Reads, Rows, Scalar, Select, Single, Source,
+  Creates, Delete, Except, Exists, Expr, Function, Group, In, InRows, Insert, Intersect, Is, Item,
+  Join, Like, Literal, Named, Now, Null, Placeholder, Reads, Rows, Scalar, Select, Single, Source,
   Statement, Strange, Table, Unary, Union, UnionAll, Update, Upsert, Vector, View, Window, With,
   read
 )
@@ -82,12 +82,18 @@ changed =
   , ("WITH RECURSIVE a AS (SELECT 1) UPDATE t INDEXED BY i SET a = 1, b = 2, (c, d) = (3, 4)", "WITH a AS (SELECT 1) UPDATE t SET a = 1, b = 2, (c, d) = (3, 4)")
   , ("CREATE VIEW v AS SELECT 1", "CREATE VIEW AS SELECT 1")
   , ("CREATE TEMP VIEW IF NOT EXISTS main.v (a COLLATE NOCASE DESC, b) AS SELECT 1, 2", "CREATE VIEW (a, b) AS SELECT 1, 2")
+  -- Of a table, this only has what its CHECKs ask for
+  , ("CREATE TABLE t (a INT, b TEXT NOT NULL DEFAULT (1) CHECK (b <> '') COLLATE NOCASE CHECK (b), c AS (a + 1) STORED, CONSTRAINT one CHECK (a > b), UNIQUE (a), CHECK (c) ON CONFLICT IGNORE) STRICT, WITHOUT ROWID"
+    , "CREATE TABLE CHECK (b <> ''), b, (a > b), c")
+  , ("CREATE TEMP TABLE IF NOT EXISTS main.t (a CONSTRAINT x CHECK (1), CHECK (2))", "CREATE TABLE CHECK 1, 2")
+  , ("CREATE TABLE t (a, CONSTRAINT x UNIQUE (a) FOREIGN KEY (a) REFERENCES b)", "CREATE TABLE"), ("CREATE TABLE t AS SELECT 1", "CREATE TABLE")
   , ("SELECT RAISE(IGNORE)", "SELECT strange"), ("SELECT RAISE(ABORT, 'a')", "SELECT strange")
   , ("SELECT 1; SELECT 2", "none"), ("EXPLAIN SELECT 1", "none"), ("DROP TABLE t", "none"), ("SELECT", "none"), ("", "none")]
 
 statement: Statement -> String
 statement one = case one of
   Reads rows -> select rows
+  Creates conditions -> "CREATE TABLE" <> clause " CHECK " (map expr conditions)
   View columns rows -> string/concat-all ["CREATE VIEW ", if list/is-empty columns then "" else string/concat-all ["(", commas columns, ") "], "AS ", select rows]
   Changes change ->
     let
