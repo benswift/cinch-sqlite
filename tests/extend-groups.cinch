@@ -1,0 +1,229 @@
+-- Aggregates and window functions that are written in Cinch, on a connection.
+
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+
+import sqlite (
+  Aggregate, Conn, Error, Function, Integer, Null, ReadWrite, Real, Row, Text, Value, Window
+)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import support/check (assert-list, because, in-memory, run-cases)
+
+main: [IO] Int
+main = do
+  groups <- in-memory "each kind of state" states
+  nulls <- in-memory "rows with NULL, and none at all" nulls
+  many <- in-memory "many groups, compared with SQLite's own" many
+  windows <- in-memory "windows, compared with SQLite's own" windows
+  wrong <- in-memory "errors, and what comes after them" errors
+  halfway <- in-memory "statements that stop halfway" halfway
+  run-cases [groups, nulls, many, windows, wrong, halfway]
+
+total: Function
+total = sqlite/from-window "total_of" 1 (\row -> sqlite/integer row 0) (sqlite/window 0 wrapping-add-i64 wrapping-sub-i64 (\sum -> sum)) (\sum -> Ok (Integer sum))
+
+-- | The state is a pair, and NULL is the mean of nothing.
+mean: Function
+mean = sqlite/from-window "mean" 1 (\row -> sqlite/real row 0) mean-of (\value -> Ok (sqlite/or-null Real value))
+
+mean-of: Window F64 (Option F64)
+mean-of = sqlite/window (0.0, 0)
+  (\(sum, count) one -> (add-f64 sum one, wrapping-add-i64 count 1))
+  (\(sum, count) one -> (sub-f64 sum one, wrapping-sub-i64 count 1))
+  (\(sum, count) -> if count == 0 then None else Some (div-f64 sum (i64-to-f64 count)))
+
+-- | The state is a list, and the order of the rows shows in the result.
+listed: Function
+listed = sqlite/from-aggregate "listed" 2 (\row -> do
+  word <-? sqlite/text row 0
+  sign <-? sqlite/text row 1
+  Ok (word, sign)) listed-of (\words -> Ok (Text words))
+
+listed-of: Aggregate (String, String) String
+listed-of = sqlite/aggregate [] (\all (word, sign) -> sign : word : all) (\all -> string/concat-all (list/reverse all))
+
+-- | The state is a map of how often there was each word.
+most: Function
+most = sqlite/from-aggregate "most" 1 (\row -> sqlite/text row 0) (sqlite/aggregate hash-map/empty
+  (\counts word -> hash-map/insert-str word (wrapping-add-i64 (count-in counts word) 1) counts)
+  (\counts -> list/foldl (\(best, count) (word, times) -> if times > count then (word, times) else (best, count)) ("", 0) (hash-map/to-list counts))) (\(word, _) -> Ok (Text word))
+
+count-in: HashMap String I64 -> String -> I64
+count-in counts word = case hash-map/lookup-str word counts of
+  Some count -> count
+  None -> 0
+
+-- | How many rows, and how many of those are NULL.
+nothings: Function
+nothings = sqlite/from-aggregate "nothings" 1 (\row -> sqlite/value row 0) (sqlite/aggregate (0, 0)
+  (\(rows, missing) value -> (wrapping-add-i64 rows 1, if value == Null then wrapping-add-i64 missing 1 else missing))
+  (\pair -> pair)) (\(rows, missing) -> Ok (Text (string/concat-all [string/from-i64 missing, " of ", string/from-i64 rows])))
+
+rows: Function
+rows = sqlite/from-aggregate "rows" 0 (\_ -> Ok ()) (sqlite/aggregate 0 (\count _ -> wrapping-add-i64 count 1) (\count -> count)) (\count -> Ok (Integer count))
+
+-- | One that can fail in the end.
+only: Function
+only = sqlite/from-aggregate "only" 1 (\row -> sqlite/text row 0) (sqlite/aggregate [] (\all word -> word : all) (\all -> all)) (\all -> case all of
+  [word] -> Ok (Text word)
+  _ -> Err (string/concat-all ["there are ", string/from-nat (list/length-nat all), " of them"]))
+
+-- | The state is a number with a fraction.
+product: Function
+product = sqlite/from-window "product_of" 1 (\row -> sqlite/real row 0) (sqlite/window 1.0 mul-f64 div-f64 (\all -> all)) (\all -> Ok (Real all))
+
+-- | The state is a Bool.
+any-negative: Function
+any-negative = sqlite/from-aggregate "any_negative" 1 (\row -> sqlite/integer row 0) (sqlite/aggregate False (\found n -> found || n < 0) (\found -> found)) (\found -> Ok (Integer (if found then 1 else 0)))
+
+data Trend
+  | Unknown: Trend
+  | From: I64 -> Trend
+  | Rising: I64 -> Trend
+  | Mixed: Trend
+
+-- | The state is one of several constructors, and some of those hold nothing.
+rising: Function
+rising = sqlite/from-aggregate "rising" 1 (\row -> sqlite/integer row 0) (sqlite/aggregate Unknown onwards (\trend -> case trend of
+  Rising _ -> 1
+  _ -> 0)) (\n -> Ok (Integer n))
+
+onwards: Trend -> I64 -> Trend
+onwards trend n = case trend of
+  Unknown -> From n
+  From before -> if n > before then Rising n else Mixed
+  Rising before -> if n > before then Rising n else Mixed
+  Mixed -> Mixed
+
+every: List Function
+every = [total, mean, listed, most, nothings, rows, only, product, any-negative, rising]
+
+ask: Ref (Conn ReadWrite) -> String -> [IO] Result Error Value
+ask db sql = sqlite/query-one db (sqlite/dynamic sql (\row -> sqlite/value row 0)) []
+
+all-of: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Value)
+all-of db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/value row 0)) []
+
+states: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+states db = do
+  _ <-? add-functions db every
+  _ <-? sqlite/exec-script db "CREATE TABLE word (id INTEGER PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL) STRICT; INSERT INTO word (name, size) VALUES ('b', 1), ('a', 2), ('c', 3), ('a', 4)"
+  sum <-? ask db "SELECT total_of(size) FROM word"
+  middle <-? ask db "SELECT mean(size) FROM word"
+  in-order <-? ask db "SELECT listed(name, ',') FROM (SELECT name FROM word ORDER BY id)"
+  sorted <-? ask db "SELECT listed(name, ' ' ORDER BY name DESC, id) FROM word"
+  often <-? ask db "SELECT most(name) FROM word"
+  count <-? ask db "SELECT rows() FROM word"
+  distinct <-? ask db "SELECT total_of(DISTINCT size % 2) FROM word"
+  some <-? ask db "SELECT total_of(size) FILTER (WHERE name = 'a') FROM word"
+  two <-? all-of db "SELECT total_of(size) || '/' || rows() || '/' || total_of(-size) || '/' || sum(size) FROM word GROUP BY name HAVING rows() > 0 ORDER BY total_of(size)"
+  inside <-? ask db "SELECT listed(name || (SELECT total_of(size) FROM word AS other WHERE other.name = word.name), ';') FROM word"
+  times <-? ask db "SELECT product_of(size) FROM word"
+  negative <-? all-of db "SELECT any_negative(size - 2) FROM word GROUP BY name ORDER BY name"
+  upwards <-? all-of db "SELECT rising(size ORDER BY id) FROM (SELECT 'all' AS kind, id, size FROM word UNION ALL SELECT name, id, size FROM word UNION ALL SELECT 'down', -id, size FROM word) GROUP BY kind ORDER BY kind"
+  unsorted <-? ask db "SELECT most(value) FROM (SELECT 'w' || (value * value % 7) AS value FROM json_each('[1,2,3,4,5,6,7,8,9]'))"
+  Ok [assert-eq "a number" (Integer 10) sum
+     , assert-eq "a pair" (Real 2.5) middle
+     , assert-eq "a list" (Text "b,a,c,a,") in-order
+     , assert-eq "in an order of its own" (Text "c b a a ") sorted
+     , assert-eq "a map" (Text "a") often
+     , assert-eq "without arguments" (Integer 4) count
+     , assert-eq "DISTINCT" (Integer 1) distinct
+     , assert-eq "FILTER" (Integer 6) some
+     , assert-list "several for each group" [Text "1/1/-1/1", Text "3/1/-3/3", Text "6/2/-6/6"] two
+     , assert-eq "one inside of another" (Text "b1;a6;c3;a6;") inside
+     , assert-eq "a fraction" (Real 24.0) times
+     , assert-list "a Bool" [Integer 0, Integer 1, Integer 0] negative
+     , assert-list "one of several constructors" [Integer 1, Integer 1, Integer 0, Integer 0, Integer 0] upwards
+     , assert "of a calculation" (unsorted == Text "w1" || unsorted == Text "w4" || unsorted == Text "w2")]
+
+nulls: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+nulls db = do
+  _ <-? add-functions db every
+  left-out <-? ask db "SELECT mean(value) FROM json_each('[1, null, 2, null]')"
+  one-of-two <-? ask db "SELECT listed(column1, column2) FROM (VALUES ('a', '-'), (NULL, '-'), ('b', NULL), ('c', '.'))"
+  wanted <-? ask db "SELECT nothings(value) FROM json_each('[1, null, 2, null]')"
+  only-nulls <-? ask db "SELECT mean(value) FROM json_each('[null, null]')"
+  empty <-? ask db "SELECT mean(value) FROM json_each('[]')"
+  zero <-? ask db "SELECT total_of(value) FROM json_each('[]')"
+  no-groups <-? all-of db "SELECT total_of(value) FROM json_each('[]') GROUP BY value"
+  Ok [assert-eq "left out" (Real 1.5) left-out
+     , assert-eq "in one of two arguments" (Text "a-c.") one-of-two
+     , assert-eq "if the function wants them" (Text "2 of 4") wanted
+     , assert-eq "nothing else" Null only-nulls
+     , assert-eq "no row" Null empty
+     , assert-eq "no row for a number" (Integer 0) zero
+     , assert-list "no group" [] no-groups]
+
+numbers: String
+numbers = "CREATE TABLE number (id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, size INTEGER) STRICT; WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) INSERT INTO number SELECT i, i * 7919 % 4001, iif(i % 11 = 0, NULL, i * 104729 % 1000 - 500) FROM n"
+
+many: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+many db = do
+  _ <-? add-functions db every
+  _ <-? sqlite/exec-script db numbers
+  other <-? ask db "SELECT count(*) FROM (SELECT total_of(size) AS mine, total(size) AS theirs, mean(size) AS middle, avg(size) AS average, listed(CAST(size AS TEXT), ',' ORDER BY id) AS list, group_concat(size, ',' ORDER BY id) || ',' AS texts FROM number GROUP BY kind) WHERE mine IS NOT theirs OR abs(middle - average) > 1e-9 OR (middle IS NULL) <> (average IS NULL) OR list IS NOT ifnull(texts, '')"
+  groups <-? ask db "SELECT count(*) FROM (SELECT total_of(size) FROM number GROUP BY kind)"
+  Ok [assert-eq "groups that differ" (Integer 0) other, assert-eq "all groups" (Integer 4001) groups]
+
+windows: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+windows db = do
+  _ <-? add-functions db every
+  _ <-? sqlite/exec-script db numbers
+  found <-? each-frame db
+    ["ORDER BY id"
+    , "PARTITION BY kind ORDER BY id"
+    , "PARTITION BY kind"
+    , "ORDER BY id ROWS 6 PRECEDING"
+    , "ORDER BY id ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING"
+    , "ORDER BY id ROWS BETWEEN 5 FOLLOWING AND 9 FOLLOWING"
+    , "ORDER BY id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING"
+    , "PARTITION BY kind % 50 ORDER BY id RANGE BETWEEN 100 PRECEDING AND CURRENT ROW"
+    , "ORDER BY kind GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING"
+    , "ORDER BY id ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING EXCLUDE CURRENT ROW"]
+  Ok found
+
+-- | How many rows differ from what SQLite's own functions give for the same window.
+each-frame: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Check)
+each-frame db all = case all of
+  [] -> Ok []
+  one : rest -> do
+    different <-? ask db (string/concat-all ["SELECT count(*) FROM (SELECT total_of(size) OVER w AS mine, total(size) OVER w AS theirs, mean(size) OVER w AS middle, avg(size) OVER w AS average FROM number WHERE id <= 3000 WINDOW w AS (", one, ")) WHERE mine IS NOT theirs OR abs(middle - average) > 1e-9 OR (middle IS NULL) <> (average IS NULL)"])
+    others <-? each-frame db rest
+    Ok (assert-eq one (Integer 0) different : others)
+
+errors: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+errors db = do
+  _ <-? add-functions db every
+  wrong <- ask db "SELECT total_of(value) FROM json_each('[1, 2, \"3\", 4]')"
+  several <- ask db "SELECT only(value) FROM json_each('[\"a\", \"b\"]')"
+  single <-? ask db "SELECT only(value) FROM json_each('[\"a\"]')"
+  moving <- all-of db "SELECT listed(value, ',') OVER (ORDER BY key ROWS 1 PRECEDING) FROM json_each('[\"a\", \"b\", \"c\"]')"
+  growing <-? all-of db "SELECT listed(value, ',') OVER (ORDER BY key) FROM json_each('[\"a\", \"b\", \"c\"]')"
+  no-window <- all-of db "SELECT total_of(1, 2)"
+  after <-? ask db "SELECT total_of(value) FROM json_each('[1, 2]')"
+  Ok [because "a text for a number" "total_of() takes INTEGER as its argument 1, and got TEXT" wrong
+     , because "an error of its own" "there are 2 of them" several
+     , assert-eq "no error" (Text "a") single
+     , because "a window that moves" "listed() can't be used in a window whose start moves" moving
+     , assert-list "a window that grows" [Text "a,", Text "a,b,", Text "a,b,c,"] growing
+     , because "too many arguments" "wrong number of arguments to function total_of()" no-window
+     , assert-eq "after an error" (Integer 3) after]
+
+-- | SQLite finishes the groups that it has begun. `test:memory` finds what's left behind.
+halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+halfway db = do
+  let picky = sqlite/function "picky" 1 (\row -> sqlite/integer row 0) (\n -> if n == 50 then Err "fifty" else Ok (Integer n))
+  _ <-? add-functions db (picky : every)
+  _ <-? sqlite/exec-script db numbers
+  failed <- ask db "SELECT listed(name, ',') FROM (SELECT 'n' || picky(id) AS name FROM number)"
+  first <-? sqlite/query-opt db (sqlite/dynamic "SELECT listed('n' || id, ',') OVER (ORDER BY id) FROM number LIMIT 1" (\row -> sqlite/value row 0)) []
+  counted <-? sqlite/query-fold db (sqlite/dynamic "SELECT listed('n' || id, ',') OVER (PARTITION BY kind ORDER BY id) FROM number LIMIT 100" (\row -> sqlite/value row 0)) [] 0 (\count _ -> wrapping-add-i64 count 1)
+  Ok [because "an error while a group is open" "fifty" failed
+     , assert "one row of a window" (first == Some (Text "n1,"))
+     , assert-eq "some rows of a window" 100 counted]

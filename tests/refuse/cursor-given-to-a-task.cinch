@@ -1,0 +1,28 @@
+-- A task that goes on with a cursor, while this one still has the connection.
+-- refuse: cursor holds a callback or suspended computation
+
+import sqlite (Conn, Cursor, ReadWrite)
+import sqlite as sqlite
+
+finish: forall (q: Region). Cursor q I64 %1 -> [IO r] Result LoadError I64
+finish cursor = do
+  closed <- sqlite/close-cursor cursor
+  Ok (case closed of
+    Ok _ -> 0
+    Err _ -> 1)
+
+work: Ref (Conn ReadWrite) -> [Async r, IO r, Cancel r] I64
+work db = do
+  opened <- sqlite/open-cursor db (sqlite/dynamic "SELECT 1" (\row -> sqlite/integer row 0)) []
+  case opened of
+    Err _ -> 1
+    Ok cursor -> do
+      done <- withScope (\s -> do
+        one <- spawn s (finish cursor)
+        joinAllOrCancel s one)
+      case done of
+        Ok code -> code
+        Err _ -> 1
+
+main: [IO] Int
+main = 0

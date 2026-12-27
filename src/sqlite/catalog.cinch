@@ -91,12 +91,14 @@ meta table SqliteEnumFact = { snapshot_module: ModulePath, type_name: String, ta
 meta table SqliteEnumValueFact =
   { snapshot_module: ModulePath, type_name: String, ordinal: Int, constructor_name: String, label: String }
 
--- | A function that the program has for SQL. If it `repeats`, the last of its arguments can be
--- there any number of times. The last three are about what it gives.
+-- | A function that the program has for SQL. Its `kind` is `group` for an aggregate, `window`
+-- for one that can also take a row back, and `row` for any other. Older snapshots only have
+-- the last, without saying so. If it `repeats`, the last of its arguments can be there any
+-- number of times. The last three fields are about what it gives.
 #[key(snapshot_module, function_name)]
 meta table SqliteFunctionFact =
-  { snapshot_module: ModulePath, function_name: String, field_name: String, is_pure: Bool, can_fail: Bool, repeats: Bool, holds: String, type_name: String
-  , is_nullable: Bool }
+  { snapshot_module: ModulePath, function_name: String, field_name: String, kind: String, is_pure: Bool, can_fail: Bool, repeats: Bool, holds: String
+  , type_name: String, is_nullable: Bool }
 
 -- | `argument_name` is empty if the file has none.
 #[key(snapshot_module, function_name, ordinal)]

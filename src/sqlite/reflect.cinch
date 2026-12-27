@@ -48,7 +48,7 @@ import sqlite/catalog (
 )
 import sqlite/conn (ReadWrite)
 import sqlite/error (Error)
-import sqlite/function (Function, refused)
+import sqlite/function (Aggregate, EachRow, Function, Window, from-aggregate, from-window, refused)
 import sqlite/migration (Migration, Migrations)
 import sqlite/row (Row)
 import sqlite/row as row
@@ -442,17 +442,44 @@ meta rule emit-functions = do
 meta arguments-of: SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteArgumentFact
 meta arguments-of f all = list/filter (\a -> a.function_name == f.function_name) all
 
--- | One without arguments takes a `Unit`, so that it can run more than once.
 meta function-type: SqliteFunctionFact -> List SqliteArgumentFact -> reflect/TypeExpr
-meta function-type f takes = case takes of
-  Nil -> arrow (quote-type { Unit }) f
-  _ -> arrows f takes
+meta function-type f takes = case f.kind of
+  "group" -> quote-type { Aggregate $(together (argument-types f takes)) $(returned f) }
+  "window" -> quote-type { Window $(together (argument-types f takes)) $(returned f) }
+  _ -> arrows f (argument-types f takes)
 
-meta arrows: SqliteFunctionFact -> List SqliteArgumentFact -> reflect/TypeExpr
+meta argument-types: SqliteFunctionFact -> List SqliteArgumentFact -> List reflect/TypeExpr
+meta argument-types f takes = case takes of
+  Nil -> Nil
+  Cons a Nil -> [if f.repeats then quote-type { List $(argument-type a) } else argument-type a]
+  Cons a rest -> Cons (argument-type a) (argument-types f rest)
+
+-- | A function without arguments takes a `Unit`, so that it can run more than once.
+meta arrows: SqliteFunctionFact -> List reflect/TypeExpr -> reflect/TypeExpr
 meta arrows f takes = case takes of
-  Nil -> returned f
-  Cons a Nil -> arrow (if f.repeats then quote-type { List $(argument-type a) } else argument-type a) f
-  Cons a rest -> quote-type { $(argument-type a) -> $(arrows f rest) }
+  Nil -> arrow (quote-type { Unit }) f
+  Cons a Nil -> arrow a f
+  Cons a rest -> quote-type { $(a) -> $(arrows f rest) }
+
+-- | What an aggregate gets of a row, which is a tuple if there are several arguments. The tool
+-- allows five.
+meta together: List reflect/TypeExpr -> reflect/TypeExpr
+meta together all = case all of
+  Nil -> quote-type { Unit }
+  Cons a Nil -> a
+  Cons a (Cons b Nil) -> quote-type { ($(a), $(b)) }
+  Cons a (Cons b (Cons c Nil)) -> quote-type { ($(a), $(b), $(c)) }
+  Cons a (Cons b (Cons c (Cons d Nil))) -> quote-type { ($(a), $(b), $(c), $(d)) }
+  Cons a (Cons b (Cons c (Cons d (Cons e _)))) -> quote-type { ($(a), $(b), $(c), $(d), $(e)) }
+
+meta tuple-of: List ExprAst -> ExprAst
+meta tuple-of all = case all of
+  Nil -> quote-value { () }
+  Cons a Nil -> a
+  Cons a (Cons b Nil) -> quote-value { ($(a), $(b)) }
+  Cons a (Cons b (Cons c Nil)) -> quote-value { ($(a), $(b), $(c)) }
+  Cons a (Cons b (Cons c (Cons d Nil))) -> quote-value { ($(a), $(b), $(c), $(d)) }
+  Cons a (Cons b (Cons c (Cons d (Cons e _)))) -> quote-value { ($(a), $(b), $(c), $(d), $(e)) }
 
 -- | The last arrow of a function, which has its effects.
 meta arrow: reflect/TypeExpr -> SqliteFunctionFact -> reflect/TypeExpr
@@ -476,24 +503,36 @@ meta described: SqliteFunctionFact -> List SqliteArgumentFact -> ExprAst -> Expr
 meta described f takes call =
   let
     count = length-nat takes
+    arguments = if f.repeats then quote-value { (-1) } else index count
+    reads = argument-reads f takes 0
     called = case takes of
       Nil -> quote-value { $(call) () }
       _ -> ast/apply call (ast/vars "v" count)
-  in quote-value
-    Function
-      { name = $(quoteString f.function_name)
-      , arguments = $(if f.repeats then quote-value { (-1) } else index count)
-      , is-pure = $(if f.is_pure then quote-value { True } else quote-value { False })
-      , run = $(ast/lam (ast/var "row") (reading-from (argument-reads f takes 0) 0 (outcome f called)))
-      }
+    is-pure = if f.is_pure then quote-value { True } else quote-value { False }
+    from-groups maker = ast/apply maker
+      [ast/string-lit f.function_name
+      , arguments
+      , ast/lam (ast/var "row") (reading-from reads 0 (quote-value { Ok $(tuple-of (ast/vars "v" count)) }))
+      , call
+      , ast/lam (ast/var "result") (outcome f (\why -> why) (ast/var "result"))]
+  in case f.kind of
+    "group" -> from-groups (quote-value { from-aggregate })
+    "window" -> from-groups (quote-value { from-window })
+    _ -> quote-value
+      Function
+        { name = $(quoteString f.function_name)
+        , arguments = $(arguments)
+        , is-pure = $(is-pure)
+        , run = EachRow $(ast/lam (ast/var "row") (reading-from reads 0 (outcome f (\why -> quote-value { refused $(why) }) called)))
+        }
 
--- | What a function gives, as SQLite gets it.
-meta outcome: SqliteFunctionFact -> ExprAst -> ExprAst
-meta outcome f called =
+-- | What a function gives, as SQLite gets it. The second part makes an error of a message.
+meta outcome: SqliteFunctionFact -> (ExprAst -> ExprAst) -> ExprAst -> ExprAst
+meta outcome f failing called =
   let give one = quote-value { Ok $(made f.type_name f.holds f.is_nullable one) }
   in if f.can_fail then case-of called
       [ast/alt (quote-value { Ok $(ast/var "found") }) (give (ast/var "found"))
-      , ast/alt (quote-value { Err $(ast/var "why") }) (quote-value { Err (refused $(ast/var "why")) })]
+      , ast/alt (quote-value { Err $(ast/var "why") }) (quote-value { Err $(failing (ast/var "why")) })]
     else case-of called [ast/alt (ast/var "found") (give (ast/var "found"))]
 
 meta argument-reads: SqliteFunctionFact -> List SqliteArgumentFact -> Nat -> List ExprAst

@@ -11,13 +11,17 @@
 -- build it yet. `sqlite/keep` says why.
 
 import data/machine
+import data/string as string
 
 import sqlite/conn (Conn)
 import sqlite/conn as conn
 import sqlite/error (Error, coded, failure)
 import sqlite/ffi as ffi
-import sqlite/function (Function, call, flags)
-import sqlite/keep (keep, kept, let-go)
+import sqlite/function (
+  Callbacks, Change, EachGroup, EachRow, Function, Group, answer, call, flags, refused
+)
+import sqlite/keep (keep, kept, let-go, put, taken)
+import sqlite/row (MkArguments)
 import sqlite/value (Null)
 
 export add-functions, add-to
@@ -41,16 +45,73 @@ add connection one = if ffi/has-zero one.name then do
     failed <- coded 21
     Err failed
   else do
-    word <- keep one
-    calls <- call-address 0
     drops <- drop-address 0
-    code <- ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+    code <- case one.run of
+      EachRow _ -> do
+        word <- keep one
+        calls <- call-address 0
+        ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word calls 0 0 drops)
+      EachGroup with-group -> do
+        word <- keep (with-group (callbacks one.name))
+        steps <- step-address 0
+        finals <- final-address 0
+        values <- value-address 0
+        inverses <- inverse-address 0
+        ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) word steps finals values inverses drops)
     if code == 0 then Ok () else do
       failed <- failure connection ""
       Err failed
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
+foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
+foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
+
+-- Aggregates. SQLite has eight bytes for each group, which begin as zero. The address of a cell
+-- with the state goes there between the rows. `on-final` always comes last, also when a
+-- statement stops halfway, so no cell is left behind.
+
+callbacks: forall s. (name: String) -> Group s -> Callbacks
+callbacks name group = Callbacks
+  { on-step = \(context, count, values) -> change name group group.add-row context count values
+  , on-inverse = \(context, count, values) -> case group.remove-row of
+      Some remove -> change name group remove context count values
+      None -> answer context name (Err (refused (string/concat name "() can't be used in a window whose start moves")))
+  , on-value = \context -> do
+      slot <- aggregate-context context 0
+      state <- state-in group.first slot
+      answer context name (group.finish state)
+  , on-final = \context -> do
+      slot <- aggregate-context context 0
+      state <- state-from group.first slot
+      answer context name (group.finish state)
+  }
+
+change: forall s. (name: String) -> Group s -> Change s -> (context: I64) -> I32 -> I64 -> [IO] Unit
+change name group (Change by-row) context count values = do
+  slot <- aggregate-context context 8
+  if slot == 0 then ffi/result-error-code context 7 else do
+    before <- state-from group.first slot
+    after <- by-row (borrow (MkArguments values count)) before
+    case after of
+      Ok state -> do
+        cell <- put state
+        _ <- ffi/store slot cell
+        ()
+      Err failed -> answer context name (Err failed)
+
+-- | The state of a group, or the first one if there has been no row.
+state-in: forall s. (first: s) -> (slot: I64) -> [IO] s
+state-in first slot = if slot == 0 then first else do
+  cell <- ffi/load slot
+  if cell == 0 then first else kept first cell
+
+-- | The same, which leaves the slot empty.
+state-from: forall s. (first: s) -> (slot: I64) -> [IO] s
+state-from first slot = if slot == 0 then first else do
+  cell <- ffi/load slot
+  _ <- ffi/store slot 0
+  if cell == 0 then first else taken first cell
 
 -- What SQLite calls
 
@@ -61,12 +122,43 @@ run-function context count values = do
   call one context count values
 
 no-function: Function
-no-function = Function { name = "", arguments = 0, is-pure = True, run = \_ -> Ok Null }
+no-function = Function { name = "", arguments = 0, is-pure = True, run = EachRow (\_ -> Ok Null) }
+
+run-step: I64 -> I32 -> I64 -> [IO] Unit
+run-step context count values = do
+  word <- user-data context
+  all <- kept no-callbacks word
+  all.on-step (context, count, values)
+
+run-inverse: I64 -> I32 -> I64 -> [IO] Unit
+run-inverse context count values = do
+  word <- user-data context
+  all <- kept no-callbacks word
+  all.on-inverse (context, count, values)
+
+run-value: I64 -> [IO] Unit
+run-value context = do
+  word <- user-data context
+  all <- kept no-callbacks word
+  all.on-value context
+
+run-final: I64 -> [IO] Unit
+run-final context = do
+  word <- user-data context
+  all <- kept no-callbacks word
+  all.on-final context
+
+no-callbacks: Callbacks
+no-callbacks = Callbacks { on-step = \_ -> (), on-inverse = \_ -> (), on-value = \_ -> (), on-final = \_ -> () }
 
 drop-function: I64 -> [IO] Unit
 drop-function word = let-go word
 
 foreign export ccall "cinch_export_sqlite_call" run-function: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_step" run-step: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_inverse" run-inverse: I64 -> I32 -> I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_value" run-value: I64 -> [IO] Unit
+foreign export ccall "cinch_export_sqlite_final" run-final: I64 -> [IO] Unit
 foreign export ccall "cinch_export_sqlite_drop" drop-function: I64 -> [IO] Unit
 
 -- Their addresses, from the table that the linker makes. `\40` is an @, which the compiler
@@ -83,6 +175,62 @@ prim call-address: I64 -> [IO] I64
   } when os linux when arch aarch64
   unsafe llvm {
     %a = call i64 asm "adrp $0, _cinch_export_sqlite_call\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_call\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim step-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_step\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_step\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_step]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_step\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_step\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim inverse-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_inverse\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_inverse\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_inverse]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_inverse\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_inverse\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim value-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_value\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_value\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_value]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_value\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_value\40GOTPAGEOFF]", "=r"()
+    ret i64 %a
+  } when os darwin when arch aarch64
+
+prim final-address: I64 -> [IO] I64
+  unsafe llvm {
+    %a = call i64 asm "movq cinch_export_sqlite_final\40GOTPCREL(%rip), $0", "=r"()
+    ret i64 %a
+  } when arch x86_64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, :got:cinch_export_sqlite_final\0Aldr $0, [$0, :got_lo12:cinch_export_sqlite_final]", "=r"()
+    ret i64 %a
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %a = call i64 asm "adrp $0, _cinch_export_sqlite_final\40GOTPAGE\0Aldr $0, [$0, _cinch_export_sqlite_final\40GOTPAGEOFF]", "=r"()
     ret i64 %a
   } when os darwin when arch aarch64
 

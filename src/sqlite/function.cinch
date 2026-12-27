@@ -4,7 +4,8 @@
 -- `sqlite/extension` to any program that loads them from a shared library.
 --
 -- Where the SQL files declare a function, as in `-- function: slug(TEXT) TEXT`, the compiler
--- makes its `Function`. `function` and `action` make one of any Cinch function.
+-- makes its `Function`. `function`, `action`, `from-aggregate` and `from-window` make one
+-- without that.
 
 import data/bytes as bytes
 import data/machine
@@ -16,7 +17,9 @@ import sqlite/ffi as ffi
 import sqlite/row (MkArguments, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
-export Function (..), function, action, refused, flags, call, answer
+export Function (..), function, action, from-aggregate, from-window
+export Aggregate, Window, aggregate, window
+export Run (..), Group (..), Change (..), Callbacks (..), refused, flags, call, answer
 
 data Function =
   { name: String
@@ -24,7 +27,40 @@ data Function =
   -- ^ how many it takes, or -1 for any number
   , is-pure: Bool
   -- ^ whether it always gives the same for the same arguments, and does nothing else
-  , run: forall (s: Region). Ref s Row -> [IO] Result Error Value
+  , run: Run
+  }
+
+-- | What SQLite calls a function for.
+data Run
+  | EachRow: (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> Run
+  | EachGroup: ((forall s. Group s -> Callbacks) -> Callbacks) -> Run
+
+-- | A function over the rows of a group, such as a sum or a median. It gives a `b` for the
+-- `a` of each row. The type of its state is only known to the function that it's made of.
+data Aggregate a b
+  | Aggregate: ((forall s. Steps s a b -> Callbacks) -> Callbacks) -> Aggregate a b
+
+-- | One that can also take a row back. SQLite needs that for a window whose start moves, as in
+-- `OVER (ORDER BY day ROWS 6 PRECEDING)`.
+data Window a b
+  | Window: Aggregate a b -> Window a b
+
+data Steps s a b = { start: s, add: s -> a -> s, remove: Option (s -> a -> s), result: s -> b }
+
+-- | The same with what SQLite has for an `a` and a `b`.
+data Group s = { first: s, add-row: Change s, remove-row: Option (Change s), finish: s -> Result Error Value }
+
+-- | What a row does to a state.
+data Change s
+  | Change: (forall (r: Region). Ref r Row -> s -> [IO] Result Error s) -> Change s
+
+-- | What SQLite calls for an aggregate, each with the word for the call that it's in. The first
+-- two also get the number of arguments and where they are.
+data Callbacks =
+  { on-step: (I64, I32, I64) -> [IO] Unit
+  , on-inverse: (I64, I32, I64) -> [IO] Unit
+  , on-value: I64 -> [IO] Unit
+  , on-final: I64 -> [IO] Unit
   }
 
 -- | A function that always gives the same for the same arguments, so that SQL can use it
@@ -37,11 +73,11 @@ data Function =
 function: forall a. String -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> Result String Value) -> Function
 function name arguments read give = Function
   { name, arguments, is-pure = True
-  , run = \row -> do
+  , run = EachRow (\row -> do
       given <-? read row
       case give given of
         Ok value -> Ok value
-        Err why -> Err (refused why)
+        Err why -> Err (refused why))
   }
 
 -- | The same for a function that does something else as well, or gives something else each
@@ -50,13 +86,69 @@ function name arguments read give = Function
 action: forall a. String -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> [IO] Result String Value) -> Function
 action name arguments read act = Function
   { name, arguments, is-pure = False
-  , run = \row -> do
+  , run = EachRow (\row -> do
       given <-? read row
       outcome <- act given
       case outcome of
         Ok value -> Ok value
-        Err why -> Err (refused why)
+        Err why -> Err (refused why))
   }
+
+-- | An aggregate, by the state that it starts with, what an `a` does to that, and what it
+-- gives in the end:
+--
+--   total = aggregate 0 wrapping-add-i64 (\sum -> sum)
+aggregate: forall s a b. (start: s) -> (add: s -> a -> s) -> (result: s -> b) -> Aggregate a b
+aggregate start add result = Aggregate (hand-on (Steps { start, add, remove = None, result }))
+
+-- | The same with a function that takes back what was added first.
+window: forall s a b. (start: s) -> (add: s -> a -> s) -> (remove: s -> a -> s) -> (result: s -> b) -> Window a b
+window start add remove result = Window (Aggregate (hand-on (Steps { start, add, remove = Some remove, result })))
+
+-- | An aggregate for SQL, with functions that read its arguments and give a value for its
+-- result:
+--
+--   from-aggregate "total" 1 (\row -> sqlite/integer row 0) total (\sum -> Ok (Integer sum))
+--
+-- It leaves out a row with a NULL in an argument that isn't read with `nullable`.
+from-aggregate: forall a b. String -> I32 -> (forall (r: Region). Ref r Row -> [IO] Result Error a) -> Aggregate a b -> (b -> Result String Value) -> Function
+from-aggregate name arguments read (Aggregate hand) give = Function { name, arguments, is-pure = True, run = EachGroup (grouped read give hand) }
+
+from-window: forall a b. String -> I32 -> (forall (r: Region). Ref r Row -> [IO] Result Error a) -> Window a b -> (b -> Result String Value) -> Function
+from-window name arguments read (Window one) give = from-aggregate name arguments read one give
+
+-- | This hides the type of the state. A lambda would do, but the compiler that's written in
+-- Cinch says that it captures a value from a structured scope.
+hand-on: forall s a b. Steps s a b -> (forall t. Steps t a b -> Callbacks) -> Callbacks
+hand-on steps use = use steps
+
+grouped: forall a b. (forall (r: Region). Ref r Row -> [IO] Result Error a) -> (b -> Result String Value) -> ((forall s. Steps s a b -> Callbacks) -> Callbacks) -> (forall t. Group t -> Callbacks) -> Callbacks
+grouped read give hand use = hand (as-group read give use)
+
+as-group: forall s a b. (forall (r: Region). Ref r Row -> [IO] Result Error a) -> (b -> Result String Value) -> (forall t. Group t -> Callbacks) -> Steps s a b -> Callbacks
+as-group read give use steps = use (Group
+  { first = steps.start
+  , add-row = Change (\row state -> changed read steps.add row state)
+  , remove-row = case steps.remove of
+      Some remove -> Some (Change (\row state -> changed read remove row state))
+      None -> None
+  , finish = \state -> case give (steps.result state) of
+      Ok value -> Ok value
+      Err why -> Err (refused why)
+  })
+
+changed: forall s a (q: Region). (forall (r: Region). Ref r Row -> [IO] Result Error a) -> (s -> a -> s) -> Ref q Row -> s -> [IO] Result Error s
+changed read change row state = do
+  given <- read row
+  case given of
+    Ok one -> Ok (change state one)
+    Err failed -> if is-null failed then Ok state else Err failed
+
+-- | Whether an argument was NULL and shouldn't be.
+is-null: Error -> Bool
+is-null failed = case failed of
+  Mismatched known -> known.found == "NULL"
+  _ -> False
 
 -- | An error with the message of a function.
 refused: String -> Error
@@ -69,19 +161,20 @@ refused message = Failed (Failure { code = 1, extended = 1, message, sql = "", o
 flags: (is-pure: Bool) -> I32
 flags is-pure = if is-pure then 2099201 else 524289
 
--- | Run a function for SQLite.
+-- | Run a function of a row for SQLite.
 call: Function -> (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit
-call one context count values = do
-  outcome <- one.run (borrow (MkArguments values count))
-  answer context one.name outcome
+call one context count values = case one.run of
+  EachRow run -> do
+    outcome <- run (borrow (MkArguments values count))
+    answer context one.name outcome
+  EachGroup _ -> ()
 
 -- | Give SQLite the outcome of a function.
 answer: (context: I64) -> (name: String) -> Result Error Value -> [IO] Unit
 answer context name outcome = case outcome of
   Ok value -> give context name value
-  Err (Mismatched known) ->
-    if known.found == "NULL" then ffi/result-null context
-      else fail context 1 (string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
+  Err failed | is-null failed -> ffi/result-null context
+  Err (Mismatched known) -> fail context 1 (string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
   Err (Failed known) -> fail context known.extended known.message
   Err failed -> fail context 1 (message failed)
 

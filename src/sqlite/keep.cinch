@@ -2,7 +2,8 @@
 --
 -- C can only hold a machine word. This puts a value in a cell and gives C the cell's address,
 -- which counts as a use of the value until `let-go`. The cells are those behind the library's
--- `TVar`. The compiler that's written in Cinch doesn't have them yet, so it can't build this
+-- `TVar`: a lock, the value, and a word that's 0 if the value is a number, whose uses nobody
+-- counts. The compiler that's written in Cinch doesn't have them yet, so it can't build this
 -- module or those that use it.
 -- workaround: no-cells-for-values
 
@@ -11,7 +12,7 @@ import foreign/managed (with-alive)
 
 import sqlite/ffi as ffi
 
-export keep, kept, let-go
+export keep, kept, let-go, put, taken
 
 foreign import ccall "cinch.runtime.stmCellNew" cell-new: forall a. a -> TVar a
 foreign import ccall "cinch.runtime.stmCellAddr" cell-address: forall a. TVar a -> I64
@@ -39,23 +40,35 @@ prim share: I64 -> [IO] I64
     ret i64 %0
   } uses (cinch_mark_mt: I64 -> Unit)
 
--- | Keep a value for C, which gets the address of its cell.
+-- | Keep a value for C, which gets the address of its cell. Any task can use it.
 keep: forall a. a -> [IO] I64
 keep one = do
-  let cell = cell-new one
-  with-alive cell (keep-cell (cell-address cell))
-
-keep-cell: I64 -> [IO] I64
-keep-cell address = do
-  _ <- retain address
+  address <- put one
   share address
+
+-- | The same for a value that only one task uses at a time.
+put: forall a. a -> [IO] I64
+put one = do
+  let cell = cell-new one
+  with-alive cell (retain (cell-address cell))
 
 -- | The value in a cell. It has to be of the same type as the first argument, which is only
 -- there to say so.
 kept: forall a. a -> I64 -> [IO] a
 kept like address = do
   value <- ffi/load (wrapping-add-i64 address 8)
-  _ <- retain value
+  format <- ffi/load (wrapping-add-i64 address 16)
+  _ <- if format == 0 then 0 else retain value
+  cell-open (cell-new like) value
+
+-- | The value in a cell that isn't used again. Without the cell's use of the value, a program
+-- can change it in place.
+taken: forall a. a -> I64 -> [IO] a
+taken like address = do
+  let place = wrapping-add-i64 address 8
+  value <- ffi/load place
+  _ <- ffi/store place 0
+  _ <- release address
   cell-open (cell-new like) value
 
 -- | What C calls when it's through with a value.
