@@ -215,8 +215,16 @@ These rules decide what has a type of the program:
 to other columns that hold no other texts.
 
 A value that the type doesn't have, such as another text in `state`, is an error
-when it's read. [A program's own types](decisions/own-types.md) has the
-reasoning.
+when it's read.
+
+The compiler that's written in Rust reads every `data` declaration before it
+makes `State`, so `data Shelf = { state: State }` is an "unknown type" there.
+Signatures can name `State`, and so can an argument of a type: with
+`data Shelf state = { state: state }`, a `Shelf State` works. Or write the type
+by hand, with an instance of `Stored`, and use `-- type:`. The types of rows,
+such as `BooksRow`, have the same limit.
+
+[A program's own types](decisions/own-types.md) has the reasoning.
 
 ## Functions of the program
 
