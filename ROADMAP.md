@@ -30,11 +30,10 @@ done.
 
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
-- **The compiler that's written in Cinch.** The test programs and the example
-  pass with it too, at the same revision, with `mise run test:stage3`.
-  `cinch-sqlite` doesn't build with it yet, because it can't tell the type of a
-  record in some of the tool's lambdas. Done when it does, and CI runs both
-  compilers.
+- **The compiler that's written in Cinch, on CI.** The library, the tool and the
+  examples pass their tests with it too, at the same revision, with
+  `mise run test:stage3`. CI only has the other compiler, because upstream's
+  nightly builds of this one come without the compiled library.
 - **M6, a typed query builder** for SQL that depends on the input.
 - **M7, codecs** for a program's own types, and types from CHECK constraints.
 - **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in

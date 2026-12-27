@@ -1,10 +1,10 @@
 #!/bin/sh
 # Test cinch-sqlite itself: what it says of files with mistakes, and what its options do. With
-# --write, take what it says now to be right.
+# --write, take what it says now to be right. TOOL names another build of it.
 set -eu
 cd "$(dirname "$0")/.."
 
-tool=$PWD/.work/cinch-sqlite
+tool=${TOOL:-$PWD/.work/cinch-sqlite}
 tests=tests/checker
 folder=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
 trap 'rm -rf "$folder"' EXIT

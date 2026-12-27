@@ -156,14 +156,17 @@ is-ended backwards = case backwards of
 
 -- | What a migration can't have, because of how migrations run.
 misplaced: File -> List Problem
-misplaced file = list/filter-map (\one -> case one.tokens of
+misplaced file = list/filter-map (misplaced-in file) file.pieces
+
+misplaced-in: File -> Piece -> Option Problem
+misplaced-in file one = case one.tokens of
   first : rest ->
     if any-word ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "VACUUM"] first then
         Some (at file one.line (string/concat-all ["a migration can't have ", scan/string-upcase-ascii first.text, ", because they all run in one transaction"]))
       else if any-word ["ATTACH", "DETACH"] first then Some (at file one.line "a migration can only use its own database")
       else if is-word "PRAGMA" first then setting file one.line rest
       else None
-  [] -> None) file.pieces
+  [] -> None
 
 setting: File -> Nat -> List Token -> Option Problem
 setting file line words = case list/filter-map named words of
@@ -173,7 +176,9 @@ setting file line words = case list/filter-map named words of
 
 -- | A number that stays the same if only comments, spaces or the case of keywords change.
 checksum: File -> String
-checksum file = migration/fingerprint (string/join (list/concat-map (\one -> map spelt one.tokens) file.pieces) "\n")
+checksum file =
+  let pieces = file.pieces
+  in migration/fingerprint (string/join (list/concat-map (\one -> map spelt one.tokens) pieces) "\n")
 
 -- | A token with its kind. A text has quotes around it that a number doesn't have.
 spelt: Token -> String
@@ -334,11 +339,15 @@ rehearse-on db copy known = do
   sqlite/close new
   _ <-? migrated
   goal <-? made
-  let unlike = list/filter-map (\one -> do
-        other <-? list/find (is-one one) reached
-        (theirs, ours) <-? apart other one
-        Some (string/concat-all [one.name, " has \"", theirs, "\" where the migrations make \"", ours, "\""])) goal
-  Ok (Rehearsal { all = map (\one -> one.name) known.steps, lacking, unlike })
+  let steps = known.steps
+  Ok (Rehearsal { all = map (\one -> one.name) steps, lacking, unlike = list/filter-map (unlike-in reached) goal })
+
+-- | Where something isn't as the migrations make it.
+unlike-in: List Made -> Made -> Option String
+unlike-in reached one = do
+  other <-? list/find (is-one one) reached
+  (theirs, ours) <-? apart other one
+  Some (string/concat-all [one.name, " has \"", theirs, "\" where the migrations make \"", ours, "\""])
 
 -- What they make
 
@@ -360,12 +369,17 @@ is-one one other = one.kind == other.kind && is-same one.name other.name
 
 -- | Where some files make something, as far as that shows, or else where the first begins.
 place-of: Made -> List (String, String) -> Place
-place-of one files = case list/find-map (\(file, sql) -> list/find-map (\each ->
-    if makes one.name each.tokens then Some (Place { file, line = each.line }) else None) (pieces-of sql)) files of
+place-of one files = case list/find-map (place-within one) files of
   Some place -> place
   None -> Place { file = (case files of
     (file, _) : _ -> file
     [] -> "migrations"), line = 1 }
+
+place-within: Made -> (String, String) -> Option Place
+place-within one (file, sql) = do
+  let pieces = pieces-of sql
+  found <-? list/find (\each -> makes one.name each.tokens) pieces
+  Some (Place { file, line = found.line })
 
 makes: String -> List Token -> Bool
 makes name words = case words of

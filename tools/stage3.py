@@ -6,9 +6,10 @@
 
     tools/stage3.py [FILE...]
 
-Without a FILE it runs every program in tests and examples. A folder that projects share has
-this compiler, and `mise run setup` links that as .work/cinch. Elsewhere, build it with
-`tooling/bootstrap.sh --stage 3 build` in .work/cinch.
+Without a FILE it runs every program in tests and examples, and tests cinch-sqlite, which is
+checker/main.cinch. A folder that projects share has this compiler, and `mise run setup`
+links that as .work/cinch. Elsewhere, build it with `tooling/bootstrap.sh --stage 3 build` in
+.work/cinch.
 
 Stage 3 has a command that finds the modules of a program by itself, but that one doesn't
 find the rules behind `deriving`. The other takes one file. So this writes the modules of a
@@ -31,6 +32,7 @@ OWN = [ROOT / "src", ROOT, ROOT / "tests"]
 LIBRARY = ROOT / ".work/cinch/packages/stdlib"
 STAGE3 = ROOT / ".work/cinch/build/bootstrap/stage3"
 SQLITE = ROOT / ".work/sqlite3.o"
+TOOL = ROOT / "checker/main.cinch"
 
 
 def packed(package: Path) -> set[str]:
@@ -88,6 +90,8 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
             notes = [p.read_text() for p in folder.glob("*.diagnostics")]
             return "\n".join([built.stdout, built.stderr, *notes]).strip()
         (folder / "files").mkdir()
+        if program == TOOL:
+            return tool_trouble(folder / "program.exe")
         ran = subprocess.run(
             [folder / "program.exe"],
             cwd=folder / "files",
@@ -103,6 +107,22 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
     return None
 
 
+def tool_trouble(tool: Path) -> str | None:
+    """Test a build of cinch-sqlite, like `mise run test` does."""
+    for script in [["tools/snapshots.sh", "--check"], ["tools/checker.sh"]]:
+        ran = subprocess.run(
+            ["sh", *script],
+            cwd=ROOT,
+            env=os.environ | {"TOOL": str(tool)},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if ran.returncode != 0:
+            return f"{ran.stdout}{ran.stderr}\nstatus {ran.returncode} of {script[0]}"
+    return None
+
+
 def main() -> int:
     if not (STAGE3 / "cinch").exists():
         print(f"there is no {STAGE3}: see tools/stage3.py", file=sys.stderr)
@@ -110,6 +130,7 @@ def main() -> int:
     programs = [Path(name).resolve() for name in sys.argv[1:]] or [
         *sorted(ROOT.glob("tests/*.cinch")),
         *sorted(ROOT.glob("examples/*/main.cinch")),
+        TOOL,
     ]
     base = packed(STAGE3 / "base.cpk")
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:

@@ -54,7 +54,7 @@ description = "Check what cinch-sqlite claims of random statements: test:random 
 run = "sh tools/random.sh"
 
 [tasks."test:stage3"]
-description = "Run the test programs with the compiler that's written in Cinch, if .work/cinch has it"
+description = "Run the test programs, and test cinch-sqlite, with the compiler that's written in Cinch, if .work/cinch has it"
 run = "uv run tools/stage3.py"
 
 [tasks.lint]

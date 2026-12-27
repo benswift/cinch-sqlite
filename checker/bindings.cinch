@@ -111,9 +111,11 @@ table-problem schema all wanted =
 
 table-binding: List Wanted -> Table -> Table-binding
 table-binding wanted table =
-  let is-wanted = list/any (\one -> schema/is-same one.table table.name) wanted
+  let
+    is-wanted = list/any (\one -> schema/is-same one.table table.name) wanted
+    columns = table.columns
   in Table-binding
-    { table, fields = apart (map (\column -> field-name column.name) table.columns)
+    { table, fields = apart (map (\column -> field-name column.name) columns)
     , base = if is-wanted then Some (type-name table.name) else None
     , value = field-name table.name
     }
@@ -122,9 +124,12 @@ table-binding wanted table =
 table-row: Table-binding -> Option (String, List Field)
 table-row binding = case binding.base of
   None -> None
-  Some base -> Some (base <> "Row", list/filter-map (\(column, field) -> case column.holds of
-    Some holds | not column.hidden -> Some (Field { sql = column.name, field, holds, nullable = column.nullable })
-    _ -> None) (list/zip binding.table.columns binding.fields))
+  Some base -> Some (base <> "Row", list/filter-map row-field (list/zip binding.table.columns binding.fields))
+
+row-field: (Column, String) -> Option Field
+row-field (column, field) = case column.holds of
+  Some holds | not column.hidden -> Some (Field { sql = column.name, field, holds, nullable = column.nullable })
+  _ -> None
 
 -- Statements
 

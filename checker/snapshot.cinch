@@ -80,8 +80,11 @@ table-fact one =
   , ("sql", JStr one.table.sql)]
 
 column-facts: Table-binding -> List (List (String, Json))
-column-facts one = map (\(at, (column, field)) ->
-  [("table_name", JStr one.table.name)
+column-facts one = map (column-fact one.table) (list/indexed (list/zip one.table.columns one.fields))
+
+column-fact: Table -> (Nat, (Column, String)) -> List (String, Json)
+column-fact table (at, (column, field)) =
+  [("table_name", JStr table.name)
   , ("ordinal", number at)
   , ("column_name", JStr column.name)
   , ("field_name", JStr field)
@@ -93,7 +96,7 @@ column-facts one = map (\(at, (column, field)) ->
   , ("has_default", JBool (option/is-some column.default))
   , ("default_sql", optional column.default)
   , ("is_generated", JBool column.generated)
-  , ("is_hidden", JBool column.hidden)]) (list/indexed (list/zip one.table.columns one.fields))
+  , ("is_hidden", JBool column.hidden)]
 
 index-fact: Table -> Index -> List (String, Json)
 index-fact table one =
@@ -107,17 +110,23 @@ index-fact table one =
       _ -> "index"))
   , ("sql", optional one.sql)]
 
--- | An expression has no column name.
 part-facts: Index -> List (List (String, Json))
-part-facts one = map (\(at, part) ->
-  [("index_name", JStr one.name)
+part-facts index = map (part-fact index) (list/indexed index.parts)
+
+-- | An expression has no column name.
+part-fact: Index -> (Nat, Part) -> List (String, Json)
+part-fact index (at, part) =
+  [("index_name", JStr index.name)
   , ("ordinal", number at)
   , ("column_name", optional part.column)
   , ("is_descending", JBool part.descending)
-  , ("collation", JStr part.collation)]) (list/indexed one.parts)
+  , ("collation", JStr part.collation)]
 
 reference-facts: Table -> (Nat, Reference) -> List (List (String, Json))
-reference-facts table (key, one) = map (\(at, link) ->
+reference-facts table (key, one) = map (link-fact table key one) (list/indexed one.links)
+
+link-fact: Table -> Nat -> Reference -> (Nat, Link) -> List (String, Json)
+link-fact table key one (at, link) =
   [("table_name", JStr table.name)
   , ("key_number", number key)
   , ("ordinal", number at)
@@ -125,7 +134,7 @@ reference-facts table (key, one) = map (\(at, link) ->
   , ("parent_table", JStr one.parent)
   , ("parent_column", optional link.parent-column)
   , ("on_update", JStr one.on-update)
-  , ("on_delete", JStr one.on-delete)]) (list/indexed one.links)
+  , ("on_delete", JStr one.on-delete)]
 
 statement-fact: Statement-binding -> List (String, Json)
 statement-fact one =

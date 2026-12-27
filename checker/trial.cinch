@@ -14,7 +14,7 @@ import data/string as string
 import meta/derive/eq
 import text/scan as scan
 
-import checker/schema (Column, Index, Ordinary, Part, Table)
+import checker/schema (Column, Index, Ordinary, Part, Reference, Table)
 import checker/schema as schema
 import checker/source (error-line)
 import checker/tokens (Token, is-literal, tokens)
@@ -56,11 +56,14 @@ trial db sql =
   let (skips, wrong) = skipped sql
   in if not (list/is-empty wrong) then Ok wrong else if list/elem "rows" skips then Ok [] else do
     before <-? schema/read db
-    let tables = list/filter (\one -> one.shape == Ordinary && not (string/has-prefix "sqlite_" one.name)) before.tables
+    let tables = list/filter takes-rows before.tables
     if list/is-empty tables then Ok [] else do
       plain <-? on-copy db tables sql skips Plain
       -- The other kinds have the same trouble as well
       if list/is-empty plain then with-each db tables sql skips [Nulls, Alike, Others] else Ok plain
+
+takes-rows: Table -> Bool
+takes-rows table = table.shape == Ordinary && not (string/has-prefix "sqlite_" table.name)
 
 -- | The words after `-- skip`, and what's wrong with those comments.
 skipped: String -> (List String, List (Nat, String))
@@ -147,7 +150,9 @@ remember db tables = do
 
 -- | The columns of a table: each as a text, with the table's name and its own as SQL.
 places: Table -> List (String, String, String)
-places table = map (\column -> (text-of (string/concat-all [table.name, ".", column.name]), quoted table.name, quoted column.name)) (given table)
+places table =
+  let columns = given table
+  in map (\column -> (text-of (string/concat-all [table.name, ".", column.name]), quoted table.name, quoted column.name)) columns
 
 -- | The columns that are still there, but without a value that they had.
 losses: Ref (Conn ReadWrite) -> (after: List Table) -> (before: List Table) -> [IO] Result Error (List String)
@@ -155,12 +160,22 @@ losses db after before = case before of
   [] -> Ok []
   table : rest -> do
     here <-? (case list/find (\one -> schema/is-same one.name table.name) after of
-      Some now -> do
-        lost <-? without-values db (list/filter-map (\(column, place) -> if list/any (\one -> schema/is-same one.name column.name) now.columns then Some place else None) (list/zip (given table) (places table)))
-        Ok (if list/length-nat lost > 1 && list/length-nat lost == list/length-nat (given table) then [string/concat "every column of " table.name] else lost)
+      Some now -> losses-of db now table
       None -> Ok [])
     others <-? losses db after rest
     Ok (list/append here others)
+
+losses-of: Ref (Conn ReadWrite) -> (after: Table) -> (before: Table) -> [IO] Result Error (List String)
+losses-of db after before = do
+  let columns = given before
+  lost <-? without-values db (list/filter-map (place-in after) (list/zip columns (places before)))
+  Ok (if list/length-nat lost > 1 && list/length-nat lost == list/length-nat columns then [string/concat "every column of " before.name] else lost)
+
+-- | The place of a column, if a table still has that column.
+place-in: Table -> (Column, (String, String, String)) -> Option (String, String, String)
+place-in table (column, place) =
+  let columns = table.columns
+  in if list/any (\one -> schema/is-same one.name column.name) columns then Some place else None
 
 -- | Those that lack a value. The plus sign lets a number equal its text.
 without-values: Ref (Conn ReadWrite) -> List (String, String, String) -> [IO] Result Error (List String)
@@ -201,6 +216,7 @@ fill db tables rows = case tables of
         restored <- run-each db triggers
         ignore dropped
         ignore restored
+        ()
       _ -> ()
     fill db rest rows
 
@@ -232,7 +248,8 @@ add db table values = do
 improve: Ref (Conn ReadWrite) -> Table -> List String -> (before: List String) -> (why: String) -> List String -> (left: Nat) -> [IO] Unit
 improve db table choices before why values left = if left == 0 then () else do
   let
-    named = map (\one -> scan/string-contains one.name why) (given table)
+    columns = given table
+    named = map (\one -> scan/string-contains one.name why) columns
     -- A constraint with a name of its own may not mention a column
     each = if list/any (\one -> one) named then list/zip named values else map (\one -> (True, one)) values
     seen = why : before
@@ -274,8 +291,12 @@ like one =
 
 -- | The columns of each key that a table has.
 keys: Table -> List (List String)
-keys table = list/filter (\one -> not (list/is-empty one)) (list/filter-map (\one -> if one.key > 0 then Some one.name else None) table.columns
-  : list/filter-map (\one -> if one.unique && one.origin /= "pk" then Some (indexed-by one) else None) table.indexes)
+keys table =
+  let
+    columns = table.columns
+    indexes = table.indexes
+  in list/filter (\one -> not (list/is-empty one)) (list/filter-map (\one -> if one.key > 0 then Some one.name else None) columns
+    : list/filter-map (\one -> if one.unique && one.origin /= "pk" then Some (indexed-by one) else None) indexes)
 
 indexed-by: Index -> List String
 indexed-by index = list/filter-map column-of index.parts
@@ -305,7 +326,9 @@ given: Table -> List Column
 given table = list/filter (\one -> not (one.generated || one.hidden)) table.columns
 
 names: Table -> String
-names table = string/join (map (\one -> quoted one.name) (given table)) ", "
+names table =
+  let columns = given table
+  in string/join (map (\one -> quoted one.name) columns) ", "
 
 row-of: Table -> (Nat -> Column -> String) -> List String
 row-of table choose = map (\(at, column) -> choose at column) (list/indexed (given table))
@@ -316,7 +339,7 @@ row-of table choose = map (\(at, column) -> choose at column) (list/indexed (giv
 value: Table -> Nat -> Column -> Nat -> String
 value table at column row =
   let
-    is-key = list/any (\one -> list/elem column.name one) (keys table) || list/any (\one -> list/any (\link -> link.column == column.name) one.links) table.references
+    is-key = list/any (\one -> list/elem column.name one) (keys table) || list/any (refers column) table.references
     number = string/from-nat (if is-key then row else 100 * (at + 1) + row)
     words = text-of (string/concat-all [if is-key then "text" else scan/string-downcase-ascii column.name, " ", string/from-nat row])
   in case class-of table column of
@@ -324,6 +347,11 @@ value table at column row =
     Fraction -> if is-key then number else string/concat number ".5"
     Raw -> string/concat-all ["CAST(", words, " AS BLOB)"]
     _ -> words
+
+refers: Column -> Reference -> Bool
+refers column reference =
+  let links = reference.links
+  in list/any (\link -> link.column == column.name) links
 
 -- | A value of another type than a column's.
 another: Table -> Column -> String
