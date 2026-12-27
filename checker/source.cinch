@@ -21,11 +21,13 @@
 --   -- function: joined(TEXT, ANY...) TEXT
 --   -- aggregate: median(REAL) REAL?
 --   -- window: mean(REAL) REAL?
+--   -- collation: by_number
 --
 -- These say what functions the program has for SQL, in the schema too. One with effects has an
 -- `[IO]`, as in Cinch, and one that can fail ends with `or error`. The last argument can have
 -- three dots, and be there any number of times. An aggregate works on the rows of a group, and
--- a window function is one that can also take a row back.
+-- a window function is one that can also take a row back. A collation says which of two texts
+-- comes first, so it only has a name.
 
 import data/bytes as bytes
 import data/char as char
@@ -34,7 +36,7 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/functions (Kind, OfGroup, OfRow, OfWindow)
+import checker/functions (Kind, OfGroup, OfPair, OfRow, OfWindow)
 import checker/names (is-type-name)
 import checker/tokens (Token, is-sign, named, tokens)
 import checker/values (
@@ -152,6 +154,7 @@ with-line number line reading = case directive line of
   Some ("function", rest) -> with-function number OfRow rest (finished reading)
   Some ("aggregate", rest) -> with-function number OfGroup rest (finished reading)
   Some ("window", rest) -> with-function number OfWindow rest (finished reading)
+  Some ("collation", rest) -> with-function number OfPair rest (finished reading)
   Some (word, rest) -> about number word rest reading
   None -> case reading.draft of
     Some draft ->
@@ -191,9 +194,21 @@ typing place is-made text =
       _ -> Err wrong
 
 with-function: Nat -> Kind -> String -> Reading -> Reading
-with-function number kind rest reading = case promised (Place { file = reading.file, line = number }) kind rest of
-  Ok one -> { ..reading, functions = one : reading.functions }
-  Err all -> list/foldl (\so-far why -> problem number why so-far) reading all
+with-function number kind rest reading =
+  let place = Place { file = reading.file, line = number }
+  in case if kind == OfPair then order place rest else promised place kind rest of
+    Ok one -> { ..reading, functions = one : reading.functions }
+    Err all -> list/foldl (\so-far why -> problem number why so-far) reading all
+
+-- | A comment such as `-- collation: by_number`. To SQLite that's a function of two texts,
+-- which gives a number below or above 0.
+order: Place -> String -> Result (List String) Promised
+order place name =
+  let one-text = Given { name = None, holds = Some Words, typed = None, nullable = False }
+  in if is-name name then Ok (Promised
+      { name = scan/string-downcase-ascii name, kind = OfPair, takes = [one-text, one-text], repeats = False
+      , gives = Given { ..one-text, holds = Some Whole }, is-pure = True, can-fail = False, place })
+    else Err [string/concat-all ["\"", name, "\" should only be the name of a collation, as in \"by_number\""]]
 
 -- | A comment such as `-- function: slug(title TEXT) TEXT`.
 promised: Place -> Kind -> String -> Result (List String) Promised
@@ -269,7 +284,7 @@ directive line =
         start = string/concat word ":"
         said = scan/string-strip (scan/string-drop 2 text)
       in if string/has-prefix start said then Some (word, scan/string-strip (string/slice said (string/length start) (string/length said))) else None)
-      ["name", "table", "type", "enum", "function", "aggregate", "window", "row", "takes", "gives"]
+      ["name", "table", "type", "enum", "function", "aggregate", "window", "collation", "row", "takes", "gives"]
 
 -- | Whether a line has no SQL.
 is-silent: String -> Bool

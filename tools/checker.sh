@@ -47,6 +47,8 @@ says declared.txt "$folder/none.json" --schema $tests/functions-schema.sql --sta
 says undeclared.txt "$folder/none.json" --schema $tests/functions-schema.sql --statements $tests/undeclared.sql
 says effects.txt "$folder/none.json" --schema $tests/effects-schema.sql --statements $tests/functions.sql
 says groups.txt "$folder/none.json" --schema $tests/groups-schema.sql --statements $tests/groups.sql
+says orders.txt "$folder/none.json" --schema $tests/orders-schema.sql --statements $tests/orders.sql
+says no-order.txt "$folder/none.json" --schema $tests/orders-schema.sql
 says view.txt "$folder/none.json" --schema $tests/view-schema.sql --statements $tests/view.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
@@ -71,6 +73,9 @@ cp $tests/migrations/schema.sql "$folder/migrated/schema.sql"
 cp -R $tests/migrations/called "$folder/called"
 cp $tests/migrations/called-schema.sql "$folder/called/schema.sql"
 cp $tests/migrations/called.sql "$folder/called/statements.sql"
+cp -R $tests/migrations/sorted "$folder/sorted"
+cp $tests/migrations/sorted-schema.sql "$folder/sorted/schema.sql"
+cp $tests/migrations/sorted.sql "$folder/sorted/statements.sql"
 echo '-- name: names
 SELECT name FROM person;' >"$folder/statements.sql"
 cd "$folder"
@@ -155,6 +160,32 @@ is "a snapshot with functions" "" \
 is "a migration that calls them" "0001-first has run
 0002-usual would run
 exit 0" "$(try_on visits.json visits.sqlite)"
+
+# The program has sorted this one by its collation, and the copy's stand-in compares bytes
+cd ../sorted
+"$python3" - releases.sqlite 0001-first.sql <<'END'
+import sqlite3
+import sys
+
+
+def by_number(one, other):
+    parts = [[int(part) for part in text.split(".")] for text in (one, other)]
+    return (parts[0] > parts[1]) - (parts[0] < parts[1])
+
+
+db = sqlite3.connect(sys.argv[1])
+db.create_collation("by_number", by_number)
+db.executescript(open(sys.argv[2]).read())
+versions = [(f"1.{number}",) for number in range(120)]
+db.executemany("INSERT INTO release VALUES (?)", versions)
+db.executemany("INSERT INTO note (version) VALUES (?)", versions)
+db.commit()
+END
+is "a snapshot with a collation" "" \
+    "$("$tool" releases.json --schema schema.sql --migrations 000*.sql --statements statements.sql 2>&1)"
+is "references that the program's collation finds" "0001-first has run
+0002-words would run
+exit 0" "$(try_on releases.json releases.sqlite)"
 cd ../migrated
 
 printf -- '-- The names\nCREATE TABLE person (\n  id integer primary key,\n  name TEXT NOT NULL\n) STRICT;\n' >0001-first.sql

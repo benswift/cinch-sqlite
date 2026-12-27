@@ -1,0 +1,94 @@
+-- Collations that the SQL files declare.
+
+import data/char as char
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert-eq)
+import text/scan as scan
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+import support/check (assert-list, because, in-memory, run-cases)
+
+snapshot sorted = "sorted.json"
+
+main: [IO] Int
+main = do
+  used <- in-memory "each sorts and compares" used
+  stored <- in-memory "in the schema" in-schema
+  missing <- in-memory "a connection without them" without
+  run-cases [used, stored, missing]
+
+mine: Functions
+mine = Functions { by-number, loosely = \one other -> by-bytes (scan/string-downcase-ascii one) (scan/string-downcase-ascii other) }
+
+by-bytes: String -> String -> Ordering
+by-bytes one other = if one < other then LT else if other < one then GT else EQ
+
+-- | Numbers between dots.
+by-number: String -> String -> Ordering
+by-number one other = each-part (parts one) (parts other)
+
+parts: String -> List Nat
+parts text = map (\part -> list/foldl (\sum c -> case char/digit-value c of
+  Some digit -> sum * 10 + digit
+  None -> sum) 0 (string/unpack part)) (scan/string-split-on "." text)
+
+each-part: List Nat -> List Nat -> Ordering
+each-part one other = case (one, other) of
+  ([], []) -> EQ
+  ([], _) -> LT
+  (_, []) -> GT
+  (a : rest, b : others) -> if a < b then LT else if b < a then GT else each-part rest others
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = do
+  _ <-? add-functions db (functions mine)
+  _ <-? sqlite/exec-script db schema
+  each (sqlite/insert db release-table) (map (\(version, name) -> ReleaseNew { version, name })
+    [("1.10", "Heron"), ("1.9", "Egret"), ("1.2.1", "heron"), ("1.2", "Emu"), ("2", "egret"), ("1.100", "Ibis")])
+
+each: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error Unit
+each act all = case all of
+  [] -> Ok ()
+  one : rest -> do
+    _ <-? act one
+    each act rest
+
+used: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+used db = do
+  _ <-? ready db
+  all <-? sqlite/query db in-order ()
+  newer <-? sqlite/query db since "1.10"
+  found <-? sqlite/query-opt db release-of "1.010"
+  newest-one <-? sqlite/query-opt db last ()
+  most <-? sqlite/query-one db greatest ()
+  same-name <-? sqlite/query db called "HERON"
+  groups <-? sqlite/query db names ()
+  Ok [assert-list "in order" ["1.2", "1.2.1", "1.9", "1.10", "1.100", "2"] all
+     , assert-list "from one on" ["2", "1.100", "1.10"] newer
+     , assert-eq "equal without being the same" (Some ("1.10", "Heron")) (case found of
+         Some row -> Some (row.version, row.name)
+         None -> None)
+     , assert-eq "through a view" (Some "2") newest-one
+     , assert-eq "the greatest, and by its bytes" (Some "2", Some "2") (most.version, most.by-bytes)
+     , assert-list "by another" ["1.2.1", "1.10"] same-name
+     , assert-list "grouped by it" [(2, "Egret"), (1, "Emu"), (2, "Heron"), (1, "Ibis")] (map (\row -> (row.releases, row.name)) groups)]
+
+in-schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+in-schema db = do
+  _ <-? ready db
+  again <- sqlite/insert db release-table (ReleaseNew { version = "1.09", name = "Crow" })
+  about <-? sqlite/insert db note-table (NoteNew { id = sqlite/Unset, version = "1.0100", words = "The hundredth" })
+  unknown <- sqlite/insert db note-table (NoteNew { id = sqlite/Unset, version = "3", words = "None" })
+  Ok [because "a key" "UNIQUE constraint failed: release.version" again
+     , assert-eq "a reference" "1.0100" about.version
+     , because "a reference to none" "FOREIGN KEY constraint failed" unknown]
+
+without: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+without db = do
+  made <- sqlite/exec-script db schema
+  Ok [because "a schema" "no such collation sequence: by_number" made]

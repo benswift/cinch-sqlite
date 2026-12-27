@@ -1,0 +1,9 @@
+CREATE TABLE release (
+  version TEXT NOT NULL COLLATE by_number PRIMARY KEY
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE note (
+  id INTEGER PRIMARY KEY,
+  version TEXT NOT NULL REFERENCES release (version),
+  words TEXT
+) STRICT;

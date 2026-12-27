@@ -211,6 +211,7 @@ statements =
     -- What one value can be equal to several of
     , "SELECT * FROM label WHERE alias = 'x'"
     , "SELECT * FROM label WHERE code = 'x' COLLATE NOCASE"
+    , "SELECT * FROM label WHERE code = 'x' COLLATE loosely"
     , "SELECT * FROM label WHERE 'x' COLLATE NOCASE = code"
     , "SELECT * FROM label WHERE code COLLATE NOCASE = 'x'"
     , "SELECT * FROM label WHERE code = CAST('5' AS INTEGER)"

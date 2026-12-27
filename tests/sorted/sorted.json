@@ -1,0 +1,71 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE release (\n  version TEXT NOT NULL COLLATE by_number PRIMARY KEY,\n  name TEXT NOT NULL\n) STRICT, WITHOUT ROWID;\n\nCREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL REFERENCES release (version),\n  words TEXT NOT NULL\n) STRICT;\n\nCREATE INDEX release_name ON release (name COLLATE loosely);\n\nCREATE VIEW newest AS SELECT version, name FROM release ORDER BY version DESC LIMIT 1;\n"}
+  ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
+  "SqliteTableFact": [
+    {"table_name":"newest","kind":"view","is_strict":false,"has_rowid":false,"types_name":"","value_name":"newest","sql":"CREATE VIEW newest AS SELECT version, name FROM release ORDER BY version DESC LIMIT 1"},
+    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Note","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL REFERENCES release (version),\n  words TEXT NOT NULL\n) STRICT"},
+    {"table_name":"release","kind":"table","is_strict":true,"has_rowid":false,"types_name":"Release","value_name":"release","sql":"CREATE TABLE release (\n  version TEXT NOT NULL COLLATE by_number PRIMARY KEY,\n  name TEXT NOT NULL\n) STRICT, WITHOUT ROWID"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"newest","ordinal":0,"column_name":"version","field_name":"version","declared_type":"TEXT","holds":"","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"newest","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":1,"column_name":"version","field_name":"version","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":2,"column_name":"words","field_name":"words","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"release","ordinal":0,"column_name":"version","field_name":"version","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"release","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [
+    {"index_name":"release_name","table_name":"release","is_unique":false,"is_partial":false,"origin":"index","sql":"CREATE INDEX release_name ON release (name COLLATE loosely)"},
+    {"index_name":"sqlite_autoindex_release_1","table_name":"release","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+  ],
+  "SqliteIndexColumnFact": [
+    {"index_name":"release_name","ordinal":0,"column_name":"name","is_descending":false,"collation":"loosely"},
+    {"index_name":"sqlite_autoindex_release_1","ordinal":0,"column_name":"version","is_descending":false,"collation":"by_number"}
+  ],
+  "SqliteForeignKeyFact": [
+    {"table_name":"note","key_number":0,"ordinal":0,"column_name":"version","parent_table":"release","parent_column":"version","on_update":"NO ACTION","on_delete":"NO ACTION"}
+  ],
+  "SqliteTypeFact": [],
+  "SqliteFunctionFact": [
+    {"function_name":"by_number","field_name":"by-number","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"loosely","field_name":"loosely","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false}
+  ],
+  "SqliteArgumentFact": [
+    {"function_name":"by_number","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"by_number","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"loosely","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"loosely","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteEnumFact": [],
+  "SqliteEnumValueFact": [],
+  "SqliteStatementFact": [
+    {"statement_name":"in-order","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT version FROM release ORDER BY version"},
+    {"statement_name":"since","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT version FROM release WHERE version >= :version ORDER BY version DESC"},
+    {"statement_name":"release-of","reads_only":true,"rows":"at most one","params_type":"","row_type":"ReleaseOfRow","makes_row":true,"sql":"SELECT version, name FROM release WHERE version = :version"},
+    {"statement_name":"last","reads_only":true,"rows":"at most one","params_type":"","row_type":"","makes_row":false,"sql":"SELECT version FROM newest"},
+    {"statement_name":"greatest","reads_only":true,"rows":"one","params_type":"","row_type":"GreatestRow","makes_row":true,"sql":"SELECT max(version) AS version, max(version COLLATE BINARY) AS by_bytes FROM release"},
+    {"statement_name":"called","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT version FROM release WHERE name = :name COLLATE loosely"},
+    {"statement_name":"names","reads_only":true,"rows":"many","params_type":"","row_type":"NamesRow","makes_row":true,"sql":"SELECT count(*) AS releases, min(name COLLATE BINARY) AS name FROM release GROUP BY name COLLATE loosely ORDER BY name COLLATE loosely"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"since","ordinal":0,"sql_name":":version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"release-of","ordinal":0,"sql_name":":version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"called","ordinal":0,"sql_name":":name","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"in-order","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"since","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"release-of","ordinal":0,"sql_name":"version","field_name":"version","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"release-of","ordinal":1,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"last","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"greatest","ordinal":0,"sql_name":"version","field_name":"version","holds":"TEXT","type_name":"","is_nullable":true},
+    {"statement_name":"greatest","ordinal":1,"sql_name":"by_bytes","field_name":"by-bytes","holds":"TEXT","type_name":"","is_nullable":true},
+    {"statement_name":"called","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"names","ordinal":0,"sql_name":"releases","field_name":"releases","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"statement_name":"names","ordinal":1,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false}
+  ]
+}

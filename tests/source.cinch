@@ -5,7 +5,7 @@ import data/option as option
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/functions (OfGroup, OfRow, OfWindow)
+import checker/functions (OfGroup, OfPair, OfRow, OfWindow)
 import checker/source (Asked, Given, Place, Promised, Source, Typing, Wanted, read, shown)
 import checker/values (Class, class-name)
 import support/check (run-cases)
@@ -81,6 +81,18 @@ main = run-cases
              , "later(day Date?, by INTEGER AS Days...) Date? or error 7", "now_ms() [IO] INTEGER 8"]
              (map promised source.functions)
          , assert-eq "the statement" ["one 4 5 [] [] SELECT 1"] (map asked source.statements)])
+  , Case "collations of the program" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- collation: By_Number"
+            , "--collation:loosely "
+            , "-- collation:"
+            , "-- collation: by number"
+            , "-- collation: by_number() TEXT"
+            ] "\n")
+      in [assert-eq "found" ["collation by_number(TEXT, TEXT) INTEGER 1", "collation loosely(TEXT, TEXT) INTEGER 2"] (map promised source.functions)
+         , assert-eq "problems"
+             ["people.sql:3: \"\" should only be the name of a collation, as in \"by_number\"", "people.sql:4: \"by number\" should only be the name of a collation, as in \"by_number\"", "people.sql:5: \"by_number() TEXT\" should only be the name of a collation, as in \"by_number\""]
+             (map shown problems)])
   , Case "aggregates of the program" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- aggregate: median(REAL) REAL?"
@@ -189,6 +201,7 @@ promised one = string/concat-all
       OfRow -> ""
       OfGroup -> "group "
       OfWindow -> "window "
+      OfPair -> "collation "
   , one.name, "(", string/join (map given one.takes) ", ", if one.repeats then "...) " else ") ", if one.is-pure then "" else "[IO] ", given one.gives
   , if one.can-fail then " or error " else " ", string/from-nat one.place.line]
 

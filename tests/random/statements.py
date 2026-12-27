@@ -601,8 +601,8 @@ def fixed(scope: list[Source], of: str) -> str:
         *[here, here, known],
         *[column(scope)] * 4,
         f"+{column(scope)}",
-        f"{here} COLLATE {one('NOCASE', 'BINARY', 'RTRIM')}",
-        f"{column(scope)} COLLATE {one('NOCASE', 'BINARY')}",
+        f"{here} COLLATE {one('NOCASE', 'BINARY', 'RTRIM', 'loosely')}",
+        f"{column(scope)} COLLATE {one('NOCASE', 'BINARY', 'loosely')}",
         f"CAST({one(here, column(scope))} AS {R.choice(CASTS)})",
         f"(SELECT max({column(scope)}))",
         f"(SELECT {one('id', 'name', 'code', 'kind')} FROM label ORDER BY 1 LIMIT 1)",
@@ -625,7 +625,7 @@ def same(scope: list[Source], source: Source) -> str:
         here = one(
             *[plain] * 12,
             f"+{plain}",
-            f"{plain} COLLATE {one('NOCASE', 'BINARY')}",
+            f"{plain} COLLATE {one('NOCASE', 'BINARY', 'loosely')}",
             f"CAST({plain} AS TEXT)",
         )
         pairs.append((here, fixed(scope, plain)))

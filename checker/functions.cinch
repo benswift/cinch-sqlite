@@ -42,14 +42,16 @@ data Kind
   | OfGroup: Kind
   | OfWindow: Kind
   -- ^ on a group that can lose its first row again, so that a window can move
+  | OfPair: Kind
+  -- ^ on two texts, to sort them. SQL uses it with COLLATE and can't call it
   deriving (Eq)
 
--- | The one that a name stands for.
+-- | The one that a call is of.
 declared-as: List Declared -> String -> Option Declared
 declared-as all name = list/find (is-called name) all
 
 is-called: String -> Declared -> Bool
-is-called name one = one.name == name
+is-called name one = one.name == name && one.kind /= OfPair
 
 -- | What each of so many arguments is declared to be.
 expected-by: forall a. Declared -> List a -> List (a, Held)

@@ -19,6 +19,8 @@ main = do
 statements: List (String, String)
 statements =
   [("SELECT * FROM person", "id INTEGER, name TEXT, age INTEGER?, height REAL, photo BLOB?, extra ANY, initial TEXT?, size REAL")
+  , ("SELECT name COLLATE loosely AS a, max(name COLLATE loosely) AS b, name < :other COLLATE loosely AS c FROM person"
+    , ":other TEXT, a TEXT?, b TEXT?, c Bool?")
   , ("SELECT id, rowid, oid, person.name, (name), +name, name COLLATE NOCASE, extra FROM person"
     , "id INTEGER, id INTEGER, id INTEGER, name TEXT, name TEXT, +name TEXT, name COLLATE NOCASE TEXT, extra ANY")
   , ("SELECT DISTINCT count(*), person.name FROM person GROUP BY name", "count(*) INTEGER, name TEXT")

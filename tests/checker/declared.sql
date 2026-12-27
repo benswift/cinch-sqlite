@@ -15,6 +15,10 @@
 -- window: total(REAL) REAL
 -- aggregate: half_day(TEXT) TEXT
 -- function: half_day(TEXT) TEXT
+-- collation: NoCase
+-- collation: slug
+-- collation: by_number(TEXT, TEXT)
+-- collation:
 
 -- name: one
 SELECT nothing FROM post;

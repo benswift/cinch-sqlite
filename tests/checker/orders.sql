@@ -1,0 +1,5 @@
+-- Words that SQL doesn't take as the name of a collation or a function
+-- collation: natural
+-- collation: by_number
+-- function: left(TEXT, INTEGER) TEXT
+-- function: order(TEXT) TEXT

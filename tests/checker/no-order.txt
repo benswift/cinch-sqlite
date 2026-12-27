@@ -1,0 +1,2 @@
+tests/checker/orders-schema.sql:3: no such collation sequence: natural_order. If the program has it, say so, as in "-- collation: natural_order"
+exit 1

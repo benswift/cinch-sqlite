@@ -1,0 +1,3 @@
+tests/checker/orders.sql:2: SQL has another meaning for the word natural. Give this collation another name
+tests/checker/orders.sql:5: SQL has another meaning for the word order. Give this function another name
+exit 1

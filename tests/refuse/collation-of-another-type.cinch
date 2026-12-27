@@ -1,0 +1,14 @@
+-- A collation that says whether two texts are equal, and not which comes first.
+-- refuse: type mismatch: expected Bool, got Ordering
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot sorted = "sorted.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { by-number = \one other -> one == other, loosely = \_ _ -> EQ }))
+
+main: [IO] Int
+main = 0

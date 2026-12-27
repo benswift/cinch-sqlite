@@ -11,7 +11,7 @@ import data/string as string
 import text/json as json
 
 import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
-import checker/functions (Argument, Declared, Kind, OfGroup, OfRow, OfWindow)
+import checker/functions (Argument, Declared, Kind, OfGroup, OfPair, OfRow, OfWindow)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
@@ -165,6 +165,7 @@ kind-name kind = case kind of
   OfRow -> "row"
   OfGroup -> "group"
   OfWindow -> "window"
+  OfPair -> "collation"
 
 argument-facts: (Declared, String) -> List (List (String, Json))
 argument-facts (one, _) = map (argument-fact one.name) (list/indexed one.arguments)

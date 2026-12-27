@@ -13,7 +13,7 @@ import foreign/managed (with-alive)
 import text/scan (string-contains)
 
 import checker/bindings (bindings)
-import checker/declared (declared, stand-in-for, unknown-in, unsafe, with-hint)
+import checker/declared (declared, own-names, stand-in-for, unknown-in, unsafe, unusable, with-hint)
 import checker/functions (Declared)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
@@ -169,19 +169,25 @@ on-schema source misread schemas act = do
 
 with-functions: Ref (Conn ReadWrite) -> Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
 with-functions db source misread schemas act = do
-  names <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT lower(name) FROM pragma_function_list" (\row -> sqlite/text row 0)) []
+  names <- own-names db
   case names of
     Err failed -> Err [sqlite/message failed]
     Ok known -> case usable schemas (declared known source) of
       Err problems -> Err (list/append misread (map shown problems))
       Ok functions -> do
         added <- stand-in-for db functions
-        made <- (case added of
-          Ok _ -> make db schemas
-          Err failed -> Err (sqlite/message failed))
+        unfit <- unusable db source.functions
+        made <- (case (added, unfit) of
+          (Ok _, []) -> do
+            outcome <- make db schemas
+            case outcome of
+              Ok _ -> Ok ()
+              Err problem -> Err [problem]
+          (Ok _, _) -> Err (map shown unfit)
+          (Err failed, _) -> Err [sqlite/message failed])
         case made of
           Ok _ -> act db functions
-          Err problem -> Err (list/append misread [problem])
+          Err problems -> Err (list/append misread problems)
 
 -- | The functions, if a schema calls none that it can't.
 usable: List (String, String) -> Result (List Problem) (List Declared) -> Result (List Problem) (List Declared)
@@ -198,7 +204,10 @@ make db schemas = case schemas of
     made <- sqlite/exec-script db text
     case made of
       Ok _ -> make db rest
-      Err failed -> Err (shown (Problem { place = Place { file, line = error-line text failed }, why = with-hint failed }))
+      -- SQLite doesn't say where a collation is that it doesn't know
+      Err failed -> Err (shown (case unknown-in [(file, text)] failed of
+        first : _ -> first
+        [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint failed }))
 
 checked-history: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
 checked-history db functions schemas files known = do

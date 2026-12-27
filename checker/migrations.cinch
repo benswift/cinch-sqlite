@@ -10,7 +10,7 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/declared (declared-in, stand-in-for, stood-in, with-hint)
+import checker/declared (declared-in, sort-again, stand-in-for, stood-in, with-hint)
 import checker/functions (Declared)
 import checker/schema (Made, is-same, made-by)
 import checker/source (Place, Problem, error-line)
@@ -304,6 +304,7 @@ rehearse-on: forall access. Ref (Conn access) -> List Declared -> Ref (Conn Read
 rehearse-on db functions copy known = do
   _ <-? stand-in-for copy functions
   _ <-? sqlite/backup db copy
+  _ <-? sort-again copy functions
   lacking <-? sqlite/migrate copy known
   reached <-? made-by copy
   new <-? sqlite/open-in-memory
