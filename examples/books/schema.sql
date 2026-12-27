@@ -9,5 +9,5 @@ CREATE TABLE book (
   author INT NOT NULL REFERENCES author,
   title TEXT NOT NULL,
   year INT NOT NULL,
-  is_read INT NOT NULL DEFAULT 0
+  state TEXT NOT NULL DEFAULT 'unread' CHECK (state IN ('unread', 'started', 'read'))
 ) STRICT;

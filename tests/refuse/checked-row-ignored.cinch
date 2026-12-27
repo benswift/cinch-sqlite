@@ -1,5 +1,5 @@
 -- One that gives a row is not for exec, which would drop it.
--- refuse: type mismatch: expected I64, got Unit
+-- refuse: type mismatch: expected Bool, got Unit
 
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite

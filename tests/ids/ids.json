@@ -1,0 +1,46 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"-- For the programs in tests/refuse\nCREATE TABLE author (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INTEGER NOT NULL REFERENCES author,\n  state TEXT NOT NULL CHECK (state IN ('on shelf', 'lent'))\n) STRICT;\n"}
+  ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
+  "SqliteTableFact": [
+    {"table_name":"author","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"author","sql":"CREATE TABLE author (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT"},
+    {"table_name":"book","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"book","sql":"CREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INTEGER NOT NULL REFERENCES author,\n  state TEXT NOT NULL CHECK (state IN ('on shelf', 'lent'))\n) STRICT"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"author","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"AuthorId","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"author","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"BookId","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":1,"column_name":"author","field_name":"author","declared_type":"INTEGER","holds":"INTEGER","type_name":"AuthorId","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":2,"column_name":"state","field_name":"state","declared_type":"TEXT","holds":"TEXT","type_name":"State","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [],
+  "SqliteIndexColumnFact": [],
+  "SqliteForeignKeyFact": [
+    {"table_name":"book","key_number":0,"ordinal":0,"column_name":"author","parent_table":"author","parent_column":"","on_update":"NO ACTION","on_delete":"NO ACTION"}
+  ],
+  "SqliteTypeFact": [
+    {"type_name":"AuthorId","named_for":"author.id"},
+    {"type_name":"BookId","named_for":"book.id"}
+  ],
+  "SqliteEnumFact": [
+    {"type_name":"State","table_name":"book","column_name":"state"}
+  ],
+  "SqliteEnumValueFact": [
+    {"type_name":"State","ordinal":0,"constructor_name":"OnShelf","label":"on shelf"},
+    {"type_name":"State","ordinal":1,"constructor_name":"Lent","label":"lent"}
+  ],
+  "SqliteStatementFact": [
+    {"statement_name":"books-by","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT id FROM book WHERE author = :author ORDER BY id"},
+    {"statement_name":"state-of","reads_only":true,"rows":"at most one","params_type":"","row_type":"","makes_row":false,"sql":"SELECT state FROM book WHERE id = :id"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"books-by","ordinal":0,"sql_name":":author","field_name":"","holds":"INTEGER","type_name":"AuthorId","is_nullable":false},
+    {"statement_name":"state-of","ordinal":0,"sql_name":":id","field_name":"","holds":"INTEGER","type_name":"BookId","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"books-by","ordinal":0,"sql_name":"id","field_name":"","holds":"INTEGER","type_name":"BookId","is_nullable":false},
+    {"statement_name":"state-of","ordinal":0,"sql_name":"state","field_name":"","holds":"TEXT","type_name":"State","is_nullable":false}
+  ]
+}

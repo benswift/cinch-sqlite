@@ -1,0 +1,267 @@
+-- Columns and parameters that have types of the program.
+
+import algebra/semigroup
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import data/time/date-time (DateTime)
+import data/time/date-time as date-time
+import data/uuid (Uuid)
+import data/uuid as uuid
+import effect/test (Case, Check, assert, assert-eq)
+import meta/derive/eq
+
+import sqlite (Conn, Error, Integer, ReadWrite, Row, Set, Stored, Text, Unset, Value)
+import sqlite as sqlite
+import sqlite/reflect
+import support/check (assert-list, because, in-memory, run-cases)
+import support/genres (Genres)
+
+snapshot types = "types.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Eq, Stored)
+
+data Title
+  | Title String
+  deriving (Eq, Stored)
+
+data Stars
+  | Stars F64
+  deriving (Stored)
+
+data Extra
+  | Extra Value
+  deriving (Stored)
+
+-- | One that can't be derived
+data BookId
+  | BookId Uuid
+
+instance Stored BookId Bytes
+  to-stored (BookId one) = uuid/to-bytes one
+  from-stored raw = case uuid/from-bytes raw of
+    Ok one -> Some (BookId one)
+    Err _ -> None
+
+main: [IO] Int
+main = do
+  tables <- in-memory "tables" tables
+  statements <- in-memory "statements" statements
+  others <- in-memory "values that aren't of a type" others
+  dates <- in-memory "dates that SQLite writes" dates
+  times <- in-memory "times that SQLite writes" times
+  run-cases [tables, statements, others, dates, times, Case "texts that aren't dates" (\_ -> not-dates)]
+
+first-id: BookId
+first-id = BookId (uuid/from-words (wrapping-i64-to-u64 1) (wrapping-i64-to-u64 2))
+
+second-id: BookId
+second-id = BookId (uuid/from-words (wrapping-i64-to-u64 3) (wrapping-i64-to-u64 4))
+
+id-text: BookId -> String
+id-text (BookId one) = uuid/format one
+
+christmas: Date
+christmas = date/constrain 2026 12 25
+
+none-of-them: Genres
+none-of-them = Genres { crime = False, science-fiction = False }
+
+-- | Two authors, and a book of the first
+filled: Ref (Conn ReadWrite) -> [IO] Result Error (AuthorRow, AuthorRow, BookRow)
+filled db = do
+  _ <-? sqlite/exec-script db schema
+  ursula <-? sqlite/insert db author-table (AuthorNew { id = Unset, name = "Ursula", born = Some (date/constrain 1929 10 21), joined = Set (date-time/from-date christmas) })
+  octavia <-? sqlite/insert db author-table (AuthorNew { id = Set (AuthorId 7), name = "Octavia", born = None, joined = Unset })
+  book <-? sqlite/insert db book-table (BookNew
+    { id = first-id, title = Title "The Dispossessed", author = Some ursula.id, state = Unset, was = None, is-read = Set True
+    , genres = Set (Genres { ..none-of-them, science-fiction = True }), rating = Some (Stars 4.5), extra = Some (Extra (Text "signed")) })
+  Ok (ursula, octavia, book)
+
+tables: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+tables db = do
+  (ursula, octavia, book) <-? filled db
+  other <-? sqlite/insert db book-table (BookNew
+    { id = second-id, title = Title "Kindred", author = Some octavia.id, state = Set StateLost, was = Some False, is-read = Unset, genres = Unset, rating = None, extra = None })
+  all <-? sqlite/query db books ()
+  found <-? sqlite/find db book-table second-id
+  _ <-? sqlite/insert db loan-table (LoanNew { book = book.id, reader = octavia.id, since = christmas })
+  let key = LoanKey { reader = octavia.id, book = book.id }
+  _ <-? sqlite/update db loan-table key (LoanChange { ..loan-unchanged, since = Set (date/constrain 2026 12 27) })
+  loan <-? sqlite/find db loan-table key
+  _ <-? sqlite/insert db reminder-table (ReminderNew { id = Unset, who = octavia.id, about = book.id })
+  reminded <-? sqlite/query db reminders ()
+  visit <-? sqlite/insert db visit-table (VisitNew { id = Unset, reader = Some ursula.id, day = christmas, was-late = Some True, mood = Some Mood1st, note = Some "came by" })
+  feelings <-? sqlite/query db how-they-feel ursula.id
+  held <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(typeof(id) || ' ' || hex(id) || ' ' || state || ' ' || is_read || ' ' || genres || ' ' || coalesce(rating, '-') || ' ' || coalesce(extra, '-'), '; ' ORDER BY title DESC) FROM book" (\row -> sqlite/text row 0)) []
+  days <-? sqlite/query-one db (sqlite/dynamic "SELECT born || ' ' || joined || ' ' || (SELECT since FROM loan) || ' ' || (SELECT day || ' ' || mood || ' ' || was_late FROM visit) FROM author WHERE id = 1" (\row -> sqlite/text row 0)) []
+  Ok [assert "a key that SQLite chose" (ursula.id == AuthorId 1)
+     , assert-list "whole rows" ["Kindred, StateLost, unread, , no stars", "The Dispossessed, OnShelf, read, science fiction, 4.5e0"] (map book-text all)
+     , assert-eq "a row by its key" (Some "Kindred, StateLost, unread, , no stars") (option/map book-text found)
+     , assert-eq "a key of two columns" (Some 27) (option/map (\one -> date/day one.since) loan)
+     , assert-list "types by way of foreign keys" [True] (map (\one -> one.who == octavia.id && id-text one.about == id-text first-id) reminded)
+     , assert-eq "a table that isn't STRICT" "1 2026-12-25 late 1st came by" (visit-text visit)
+     , assert-list "its columns in a statement" ["Mood1st late"] (map (\one -> string/concat-all [mood-text one.surely, if one.was-late == Some True then " late" else ""]) feelings)
+     , assert-eq "what SQLite has of the books" "blob 00000000000000010000000000000002 on shelf 1 2 4.5 signed; blob 00000000000000030000000000000004 lost 0 0 - -" held
+     , assert-eq "what SQLite has of the days" "1929-10-21 2026-12-25 00:00:00 2026-12-27 2026-12-25 1st 1" days
+     , assert "a default that SQLite writes" (date-time/year octavia.joined > 2025)]
+
+book-text: BookRow -> String
+book-text one = string/join
+  [title-text one.title, state-text one.state, if one.is-read then "read" else "unread"
+  , string/join (list/concat [if one.genres.crime then ["crime"] else [], if one.genres.science-fiction then ["science fiction"] else []]) " and "
+  , case one.rating of
+      Some (Stars number) -> sqlite-number number
+      None -> "no stars"] ", "
+
+title-text: Title -> String
+title-text (Title text) = text
+
+sqlite-number: F64 -> String
+sqlite-number number = if feq-f64 number 4.5 then "4.5e0" else "?"
+
+state-text: State -> String
+state-text state = case state of
+  OnShelf -> "OnShelf"
+  LentOut -> "LentOut"
+  StateLost -> "StateLost"
+
+mood-text: Mood -> String
+mood-text mood = case mood of
+  Good -> "Good"
+  Bad -> "Bad"
+  Mood1st -> "Mood1st"
+  MoodNone -> "MoodNone"
+  MoodLost -> "MoodLost"
+
+visit-text: VisitRow -> String
+visit-text one = string/join
+  [string/from-i64 one.id, sqlite/to-stored one.day, if one.was-late == Some True then "late" else "in time"
+  , option/maybe "-" (\mood -> sqlite/to-stored mood) one.mood, option/from "-" one.note] " "
+
+statements: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+statements db = do
+  (ursula, octavia, book) <-? filled db
+  before <-? sqlite/query-one db is-lent book.id
+  _ <-? sqlite/insert db loan-table (LoanNew { book = book.id, reader = octavia.id, since = christmas })
+  after <-? sqlite/query-one db is-lent book.id
+  hers <-? sqlite/query db books-by (BooksByParams { author = ursula.id, state = OnShelf, unread = False })
+  _ <-? sqlite/exec db lend (LendParams { id = book.id, genres = Genres { crime = True, science-fiction = True }, extra = Some (Extra (Integer 5)) })
+  kinds <-? sqlite/query db states ()
+  lent <-? sqlite/find db book-table book.id
+  best <-? sqlite/query-one db summary ()
+  young <-? sqlite/query db born-after (Some (date/constrain 1929 10 20))
+  unknown <-? sqlite/query db born-after None
+  day-after <-? sqlite/query-one db later (date-time/from-date christmas)
+  _ <-? sqlite/exec-script db "INSERT INTO note VALUES (1, 1); INSERT INTO hold VALUES (3, 1)"
+  notes <-? sqlite/query db note-authors ()
+  holds <-? sqlite/query db first-holds 1
+  Ok [assert-list "EXISTS" [False, True] [before, after]
+     , assert-list "an ID, an enumeration and a Bool as parameters" ["The Dispossessed by Ursula, read"] (map (\one -> string/concat-all [title-text one.title, " by ", one.author, if one.is-read then ", read" else "", if option/is-none one.was then "" else ", was"]) hers)
+     , assert "one column that's an enumeration" (kinds == [LentOut])
+     , assert "enumerations that are equal, and others" (OnShelf == OnShelf && OnShelf /= LentOut && not (OnShelf == LentOut) && not (OnShelf /= OnShelf))
+     , assert "flags, and a value of any class" (case lent of
+         Some one -> one.genres.crime && one.genres.science-fiction && (case one.extra of
+           Some (Extra value) -> value == Integer 5
+           None -> False)
+         None -> False)
+     , assert-eq "what SQLite calculates" "4.5e0 3 2026-12-25 Ursula" (string/join
+         [option/maybe "-" (\(Stars number) -> sqlite-number number) best.best, option/maybe "-" string/from-i64 best.bits, option/maybe "-" (\day -> sqlite/to-stored day) best.first-day, best.name] " ")
+     , assert "an ID that can be NULL" (best.author == Some ursula.id)
+     , assert-list "a date that can be NULL" ["Ursula"] young
+     , assert-list "and one that is" ["Octavia"] unknown
+     , assert-eq "a calculated time" "2026-12-26 12:00:00" (sqlite/to-stored day-after)
+     , assert-list "a foreign key of another class" ["1"] notes
+     , assert-list "a number that needn't be 0 or 1" [3] holds]
+
+others: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+others db = do
+  _ <-? filled db
+  _ <-? sqlite/exec-script db "PRAGMA ignore_check_constraints = ON"
+  date-one <- after db "UPDATE author SET born = '21 October 1929'" (\r -> sqlite/find r author-table (AuthorId 1))
+  time-one <- after db "UPDATE author SET joined = '2026-12-25T10:00:00Z'" (\r -> sqlite/find r author-table (AuthorId 1))
+  state <- after db "UPDATE book SET state = 'burnt'" (\r -> sqlite/query r states ())
+  read <- after db "UPDATE book SET is_read = 2" (\r -> sqlite/query r books ())
+  flags <- after db "UPDATE book SET genres = 4" (\r -> sqlite/query r books ())
+  id <- after db "UPDATE book SET id = x'0102'" (\r -> sqlite/query r books ())
+  loose <- after db "INSERT INTO visit VALUES (1, NULL, '2026-12-25', 'x', NULL, NULL)" (\r -> sqlite/find r visit-table 1)
+  Ok [because "a date" "column born should hold Date, and holds TEXT that isn't one" date-one
+     , because "a time" "column joined should hold DateTime, and holds TEXT that isn't one" time-one
+     , because "an enumeration" "column state should hold State, and holds TEXT that isn't one" state
+     , because "a Bool" "column is_read should hold Bool, and holds INTEGER that isn't one" read
+     , because "an instance of the program" "column genres should hold Genres, and holds INTEGER that isn't one" flags
+     , because "an ID" "column id should hold BookId, and holds BLOB that isn't one" id
+     , because "another class" "column was_late should hold INTEGER, and holds TEXT" loose]
+
+-- | What a call gives after a change, which is undone.
+after: forall a. Ref (Conn ReadWrite) -> String -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Result Error a
+after db change act = do
+  begun <- sqlite/exec-script db "SAVEPOINT here"
+  made <- sqlite/exec-script db change
+  outcome <- act db
+  ended <- sqlite/exec-script db "ROLLBACK TO here; RELEASE here"
+  _ <-? begun
+  _ <-? made
+  _ <-? ended
+  outcome
+
+-- | Days from the year -4713 to 9999, with what SQLite says of each
+dates: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+dates db = do
+  let sql = "WITH RECURSIVE day (n) AS (VALUES (0.5) UNION ALL SELECT n + 1777 FROM day WHERE n < 5373484 - 1777) SELECT date(n), date(n), CAST(n - 2440587.5 AS INTEGER) FROM day UNION ALL SELECT date('9999-12-31'), '9999-12-31', 2932896 UNION ALL SELECT date('0000-01-01'), '0000-01-01', -719528"
+  found <-? sqlite/query db (sqlite/dynamic sql (\row -> do
+    day <-? sqlite/typed "Date" sqlite/text row 0
+    text <-? sqlite/text row 1
+    number <-? sqlite/integer row 2
+    Ok (day, text, number))) []
+  Ok [assert-eq "how many" 3026 (list/length found)
+     , assert-list "the same day" [] (list/filter-map (\(day, text, number) -> if date/to-epoch-days day == number then None else Some text) found)
+     , assert-list "the same text" [] (list/filter-map (\(day, text, _) -> let written = sqlite/to-stored day in if written == text then None else Some (string/concat-all [text, " ", written])) found)]
+
+times: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+times db = do
+  let sql = "WITH RECURSIVE moment (n) AS (VALUES (0) UNION ALL SELECT n + 1 FROM moment WHERE n < 999), given (n, text) AS (SELECT n, datetime(n * 315569519.0 - 62167219200, 'unixepoch') FROM moment UNION ALL SELECT n, datetime(n * 0.001 + 1, 'unixepoch', 'subsec') FROM moment WHERE n > 0) SELECT text, text, CAST(strftime('%Y%m%d', text) AS INTEGER), CAST(strftime('%H%M%S', text) AS INTEGER), CAST(substr(text, 21) AS INTEGER) FROM given UNION ALL SELECT CURRENT_TIMESTAMP, '', 0, 0, 0"
+  found <-? sqlite/query db (sqlite/dynamic sql (\row -> do
+    moment <-? sqlite/typed "DateTime" sqlite/text row 0
+    text <-? sqlite/text row 1
+    day <-? sqlite/integer row 2
+    time <-? sqlite/integer row 3
+    millis <-? sqlite/integer row 4
+    Ok (moment, text, (day, time, millis)))) []
+  let some = list/filter (\(_, text, _) -> text /= "") found
+  Ok [assert-eq "how many" 2000 (list/length found)
+     , assert-list "before the year 0" [Some (-44)] (map (\text -> option/map (\one -> if sqlite/to-stored one == text then date-time/year one else 0) (as-time text)) ["-0044-03-15 12:00:00"])
+     , assert-list "fractions" ["", ".500", ".001", ".000001", ".123456", ".000000001", ".123456780"] (map (\text -> fraction-of text) ["", ".5", ".001", ".000001", ".123456", ".000000001", ".12345678"])
+     , assert-list "the same moment" [] (list/filter-map (\(moment, text, parts) -> if numbers moment == parts then None else Some text) some)
+     , assert-list "the same text" [] (list/filter-map (\(moment, text, _) -> let written = sqlite/to-stored moment in if written == text then None else Some (string/concat-all [text, " ", written])) some)]
+
+-- | What the library writes for the fraction of a second that it has read.
+fraction-of: String -> String
+fraction-of text =
+  let second = "2026-12-27 10:30:59"
+  in case as-time (string/concat second text) of
+    Some one -> let written = sqlite/to-stored one in string/slice written 19 (string/length written)
+    None -> "?"
+
+numbers: DateTime -> (I64, I64, I64)
+numbers moment =
+  let join = \a b c -> wrapping-add-i64 (wrapping-mul-i64 (wrapping-add-i64 (wrapping-mul-i64 a 100) b) 100) c
+  in (join (date-time/year moment) (date-time/month moment) (date-time/day moment)
+    , join (date-time/hour moment) (date-time/minute moment) (date-time/second moment), date-time/millisecond moment)
+
+not-dates: List Check
+not-dates = map (\text -> assert (string/concat "a date: " text) (option/is-none (as-date text)))
+      ["", "2026", "2026-12", "2026-12-2", "2026-12-271", "2026-12-27 ", " 2026-12-27", "2026-13-01", "2026-02-29", "2026-00-10", "2026-01-00", "2026/12/27", "2026-12/27", "20261227", "+2026-12-27", "-2026-12-2", "-0000-01-01", "--026-12-27", "2026-1a-27", "２026-12-27", "2026-12-27 10:00:00"]
+    <> map (\text -> assert (string/concat "a time: " text) (option/is-none (as-time text)))
+      ["", "2026-12-27", "2026-12-27 10:00", "2026-12-27 10:00:0", "2026-12-27T10:00:00", "2026-12-27 10:00:00Z", "2026-12-27 24:00:00", "2026-12-27 10:60:00", "2026-12-27 10:00:60", "2026-12-27 10:00:00.", "2026-12-27 10:00:00.1234567891", "2026-12-27 10:00:00.0123456789", "2026-12-27 10:00:00.5x", "2026-12-27 10.00.00", "2026-02-30 10:00:00", "2026-12-27 -1:00:00", "2026-12-27  10:00:00"]
+
+as-date: String -> Option Date
+as-date text = sqlite/from-stored text
+
+as-time: String -> Option DateTime
+as-time text = sqlite/from-stored text

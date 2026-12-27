@@ -187,7 +187,9 @@ compared db schemas past sources = do
     Ok found -> do
       let
         all = map (\(file, text) -> read file text) sources
-        source = Source { tables = list/concat-map (\(one, _) -> one.tables) all, statements = list/concat-map (\(one, _) -> one.statements) all }
+        source = Source
+          { tables = list/concat-map (\(one, _) -> one.tables) all, types = list/concat-map (\(one, _) -> one.types) all
+          , statements = list/concat-map (\(one, _) -> one.statements) all }
         misread = list/concat-map (\(_, problems) -> problems) all
       (bound, wrong) <- bindings db found source
       version <- sqlite/version

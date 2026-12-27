@@ -19,6 +19,9 @@ done.
 - **M5, how many rows.** The tool works out from keys, aggregates and limits
   which statements give one row at most, and `query-one` and `query-opt` only
   take those.
+- **M7, a program's own types.** Columns and parameters can have types such as
+  `AuthorId`, `Bool` and `Date`, and the tool makes a type from the texts that a
+  CHECK constraint lists.
 - **postie on the library.** Its fixed statements are checked. It passes its
   tests on Linux and macOS, and makes a full index and searches as fast as
   before.
@@ -35,7 +38,10 @@ done.
   `mise run test:stage3`. CI only has the other compiler, because upstream's
   nightly builds of this one come without the compiled library.
 - **M6, a typed query builder** for SQL that depends on the input.
-- **M7, codecs** for a program's own types, and types from CHECK constraints.
+- **M7, effects and protocols.** Whether Cinch's effects can say which functions
+  use a database, and its protocols the order of the calls in a transaction.
+- **Comparisons that are never true.** The tool knows the texts of a CHECK, so
+  it could report `state = 'raed'`.
 - **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in
   parts, backup in steps, interrupting from another task, SQL functions written
   in Cinch, and the package itself.

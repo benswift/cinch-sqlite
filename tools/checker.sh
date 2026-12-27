@@ -41,6 +41,7 @@ is() {
 [ "${1:-}" != --write ] || write=yes
 
 says mistakes.txt "$folder/none.json" --schema $tests/schema.sql --statements $tests/mistakes.sql
+says types.txt "$folder/none.json" --schema $tests/types-schema.sql --statements $tests/types.sql
 says broken-schema.txt "$folder/none.json" --schema $tests/schema.sql $tests/broken-schema.sql
 says missing-files.txt "$folder/none.json" --schema $tests/none.sql --statements $tests
 for kind in names numbers words sql references keyless different; do

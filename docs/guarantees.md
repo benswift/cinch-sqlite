@@ -29,6 +29,11 @@ And for the statements and tables of a snapshot:
 - A call gives every parameter of a statement, with its type. A program can only
   use the columns that the statement gives, and has to deal with those that can
   be NULL.
+- The number of an author doesn't go where that of a book is needed, if the
+  files give the columns
+  [types of the program](sql-support.md#types-of-the-program). There has to be
+  an instance of `Stored` that fits what SQLite holds. A `case` on a type from a
+  `CHECK` has to cover all its texts.
 - `query-one` only takes a statement that always gives one row, and `query-opt`
   and `query-each` one that never gives more.
 - A new row of a table has every column for which SQLite has no value of its
@@ -55,6 +60,10 @@ How many rows a statement gives rests on the same, and on the keys of the
 tables. If those don't show that there's never a second row, the type says that
 there can be any number.
 
+A type from `-- type:` has to agree with what SQLite makes sure of, and doesn't
+change what the tool says of NULL or of the number of rows. If SQLite makes sure
+of nothing there, you have to write down what it holds.
+
 The type of a parameter is a guess at what you mean, because SQLite takes any
 value almost everywhere. If you write down another one, it has to suit the
 columns that the parameter is stored in or compared with.
@@ -72,6 +81,9 @@ something, in a database that has others.
   isn't read as text or the other way round, a NULL needs `nullable`, and a text
   has to be valid UTF-8. `real` takes an INTEGER if it's a number that an `F64`
   holds exactly. SQLite would convert each of these without a word.
+- **That a value is one of its type's.** A text that isn't in the list of the
+  `CHECK`, or something that `from-stored` gives `None` for, is an error with
+  the name of the column.
 - **The number of values and the names of parameters.** SQLite takes a missing
   one to be NULL.
 - **NaN.** SQLite takes that to be NULL too, so a call that passes one fails.
@@ -121,6 +133,10 @@ something, in a database that has others.
   STRICT table.
 - What `-- gives:` says of a column, until a row is read that has something
   else.
+- That the functions of an instance of `Stored` fit together. If `to-stored`
+  gives something else for a value than what it was read from, SQL doesn't find
+  the row by it. The times that SQLite writes with `subsec` are such a case,
+  because `10:30:00.000` and `10:30:00` are the same `DateTime`.
 - What the SQL of a `dynamic` statement does. A wrong column or table fails when
   it runs.
 - Whether the bytes of a `Utf8`, or of a parameter with the type `UTF8`, are

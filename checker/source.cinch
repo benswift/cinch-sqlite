@@ -7,9 +7,14 @@
 --   -- gives: size INTEGER, note TEXT?
 --   SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file
 --
--- A type is one of a STRICT table's, and a question mark allows NULL. `-- row: person` gives
--- the record of a row another name than the statement's, so that several can share it, and
--- `-- table: person` asks for the types of a table.
+-- A type is one of a STRICT table's, and a question mark allows NULL. It can also be one of the
+-- program's, such as `Flags`, or `INTEGER AS Flags` where SQLite could hold something else.
+-- `-- row: person` gives the record of a row another name than the statement's, so that several
+-- can share it.
+--
+-- Some comments stand by themselves. `-- table: person` asks for the types of a table,
+-- `-- type: message.flags Flags` gives a column its type for every statement, and
+-- `-- enum: event.kind Kind` makes a type of the texts that a CHECK allows.
 
 import data/bytes as bytes
 import data/list as list
@@ -17,17 +22,26 @@ import data/option as option
 import data/string as string
 import text/scan as scan
 
-import checker/tokens (Token, is-sign, tokens)
-import checker/values (Class, RawWords, class-named)
+import checker/names (is-type-name)
+import checker/tokens (Token, is-sign, named, tokens)
+import checker/values (
+  Anything, Class, Fraction, Raw, RawWords, Whole, Words, class-name, class-named, library-class
+)
 import sqlite (Error, Failed, Failure)
 import sqlite/error (line-at)
 
-export Given (..), Asked (..), Wanted (..), Source (..), Place (..), Problem (..), read, shown
-export error-line
+export Given (..), Asked (..), Wanted (..), Typing (..), Source (..), Place (..), Problem (..)
+export read, shown, error-line
 
 -- | What a comment says of a parameter or a column. A statement with one column needn't
 -- name it.
-data Given = { name: Option String, holds: Class, nullable: Bool }
+data Given =
+  { name: Option String
+  , holds: Option Class
+  -- ^ nothing if the comment only has a type of the program
+  , typed: Option String
+  , nullable: Bool
+  }
 
 data Place = { file: String, line: Nat }
 
@@ -45,7 +59,18 @@ data Asked =
 -- | A table whose types a program wants.
 data Wanted = { table: String, place: Place }
 
-data Source = { tables: List Wanted, statements: List Asked }
+-- | The type of a column in every statement.
+data Typing =
+  { table: String
+  , column: String
+  , holds: Option Class
+  , typed: Option String
+  , is-made: Bool
+  -- ^ whether that type is to be made of the texts that the column can hold
+  , place: Place
+  }
+
+data Source = { tables: List Wanted, types: List Typing, statements: List Asked }
 
 data Problem = { place: Place, why: String }
 
@@ -67,17 +92,18 @@ data Reading =
   { file: String
   , draft: Option Draft
   , tables: List Wanted
+  , types: List Typing
   , statements: List Asked
   , problems: List Problem
-  -- ^ all three backwards
+  -- ^ all four backwards
   }
 
 read: (file: String) -> String -> (Source, List Problem)
 read file text =
   let
-    begun = Reading { file, draft = None, tables = [], statements = [], problems = [] }
+    begun = Reading { file, draft = None, tables = [], types = [], statements = [], problems = [] }
     ended = finished (from-line 1 (scan/string-split-on "\n" text) begun)
-  in (Source { tables = list/reverse ended.tables, statements = list/reverse ended.statements }, list/reverse ended.problems)
+  in (Source { tables = list/reverse ended.tables, types = list/reverse ended.types, statements = list/reverse ended.statements }, list/reverse ended.problems)
 
 from-line: Nat -> List String -> Reading -> Reading
 from-line number lines reading = case lines of
@@ -92,6 +118,8 @@ with-line number line reading = case directive line of
   Some ("table", names) ->
     let before = finished reading
     in { ..before, tables = list/append (list/reverse (map (\table -> Wanted { table, place = Place { file = before.file, line = number } }) (listed names))) before.tables }
+  Some ("type", rest) -> typed-columns number False rest (finished reading)
+  Some ("enum", rest) -> typed-columns number True rest (finished reading)
   Some (word, rest) -> about number word rest reading
   None -> case reading.draft of
     Some draft ->
@@ -107,10 +135,28 @@ about number word rest reading = case reading.draft of
     let (all, wrong) = given-in word rest
     in case (word, wrong) of
       ("row", _) -> { ..reading, draft = Some ({ ..draft, row = Some rest }) }
-      (_, why : _) -> problem number why reading
+      (_, _ : _) -> list/foldl (\so-far why -> problem number why so-far) reading wrong
       ("takes", []) -> { ..reading, draft = Some ({ ..draft, takes = list/append draft.takes all }) }
       (_, []) -> { ..reading, draft = Some ({ ..draft, gives = list/append draft.gives all }) }
   _ -> problem number (string/concat-all ["\"", word, ":\" has to come between the name of a statement and its SQL"]) reading
+
+-- | A comment that gives columns their types.
+typed-columns: Nat -> Bool -> String -> Reading -> Reading
+typed-columns number is-made rest reading = list/foldl (\so-far one -> case typing (Place { file = reading.file, line = number }) is-made one of
+  Ok found -> { ..so-far, types = found : so-far.types }
+  Err why -> problem number why so-far) reading (listed rest)
+
+typing: Place -> Bool -> String -> Result String Typing
+typing place is-made text =
+  let wrong = string/concat-all ["\"", text, "\" should be a column and ", if is-made then "the name of its type, as in \"event.kind Kind\"" else "its type, as in \"message.flags Flags\" or \"message.size INTEGER\""]
+  in case type-in wrong text of
+    Err why -> Err why
+    Ok its | its.nullable -> Err (string/concat-all ["\"", text, "\" can't have a ?, because the table says whether a column can be NULL"])
+    Ok its -> case (map (\one -> (named one, is-sign "." one)) (tokens (scan/string-unwords its.before)), its.holds) of
+      ([(Some table, _), (_, True), (Some column, _)], holds) | not is-made || (holds == None && option/is-some its.typed) ->
+        if holds == Some RawWords then Err "UTF8 is only for parameters: a column of text is TEXT"
+          else Ok (Typing { table, column, holds, typed = its.typed, is-made, place })
+      _ -> Err wrong
 
 problem: Nat -> String -> Reading -> Reading
 problem line why reading = { ..reading, problems = Problem { place = Place { file = reading.file, line }, why } : reading.problems }
@@ -125,7 +171,7 @@ directive line =
         start = string/concat word ":"
         said = scan/string-strip (scan/string-drop 2 text)
       in if string/has-prefix start said then Some (word, scan/string-strip (string/slice said (string/length start) (string/length said))) else None)
-      ["name", "table", "row", "takes", "gives"]
+      ["name", "table", "type", "enum", "row", "takes", "gives"]
 
 -- | Whether a line has no SQL.
 is-silent: String -> Bool
@@ -144,19 +190,48 @@ given-in word text =
     Err why -> Some why) read-all)
 
 given: String -> String -> Result String Given
-given word text =
+given word text = case type-in (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"]) text of
+  Ok its | its.holds == Some RawWords && word == "gives" -> Err "UTF8 is only for parameters: a column of text is TEXT"
+  Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
+  Err why -> Err why
+
+-- | A type at the end of some words.
+data Ending = { before: List String, holds: Option Class, typed: Option String, nullable: Bool }
+
+-- | Read a type: one of SQLite's, one of the program's, or both as in `TEXT AS Kind`.
+type-in: (complaint: String) -> String -> Result String Ending
+type-in complaint text =
   let
-    parts = scan/string-words text
-    last = option/from "" (list/last parts)
+    words = scan/string-words text
+    last = option/from "" (list/last words)
     nullable = string/has-suffix "?" last
-    plain = if nullable then string/slice last 0 (nat-before (string/length last)) else last
-    name = case list/init parts of
-      Some (one : more) -> Some (scan/string-unwords (one : more))
-      _ -> None
-  in case class-named (scan/string-upcase-ascii plain) of
-    Some RawWords | word == "gives" -> Err "UTF8 is only for parameters: a column of text is TEXT"
-    Some holds -> Ok (Given { name, holds, nullable })
-    None -> Err (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL"])
+    name = if nullable then string/slice last 0 (nat-before (string/length last)) else last
+    before = option/from [] (list/init words)
+    class-of = \word -> class-named (scan/string-upcase-ascii word)
+    is-as = \word -> scan/string-upcase-ascii word == "AS"
+  in case (list/reverse before, class-of name) of
+    (sign : held : _, _) | is-as sign && is-other (library-class name) (class-of held) -> Err (string/concat-all
+      ["SQLite holds a ", name, " as ", option/maybe "" class-name (library-class name), ". Give another name to a type that it holds as ", scan/string-upcase-ascii held])
+    (sign : held : more, None) | is-as sign && option/is-some (class-of held) && is-type-name name ->
+      Ok (Ending { before = list/reverse more, holds = class-of held, typed = Some name, nullable })
+    (sign : _ : _, _) | is-as sign -> Err complaint
+    (_, Some holds) -> Ok (Ending { before, holds = Some holds, typed = None, nullable })
+    _ -> case plain-class name of
+      Some holds -> Err (string/concat-all [name, " is called ", class-name holds, " here"])
+      None -> if is-type-name name then Ok (Ending { before, holds = None, typed = Some name, nullable }) else Err complaint
+
+is-other: Option Class -> Option Class -> Bool
+is-other one other = option/is-some one && option/is-some other && one /= other
+
+-- | What SQLite calls a type that Cinch has for one of its values.
+plain-class: String -> Option Class
+plain-class name = case name of
+  "I64" -> Some Whole
+  "F64" -> Some Fraction
+  "String" -> Some Words
+  "Bytes" -> Some Raw
+  "Value" -> Some Anything
+  _ -> None
 
 nat-before: Nat -> Nat
 nat-before size = if size > 0 then size - 1 else 0

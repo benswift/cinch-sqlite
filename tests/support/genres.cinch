@@ -1,0 +1,15 @@
+-- A type of a program that SQLite holds as a number.
+
+import algebra/bits ((&), (|))
+import data/machine
+
+import sqlite (Stored)
+
+export Genres (..)
+
+data Genres = { crime: Bool, science-fiction: Bool }
+
+instance Stored Genres I64
+  to-stored one = (if one.crime then 1 else 0) | (if one.science-fiction then 2 else 0)
+  from-stored bits = if bits < 0 || bits > 3 then None
+    else Some (Genres { crime = bits & 1 /= 0, science-fiction = bits & 2 /= 0 })

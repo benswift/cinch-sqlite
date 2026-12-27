@@ -1,0 +1,18 @@
+-- A type that doesn't say how SQLite holds it.
+-- refuse: no instance for Stored BookId I64
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot ids = "ids.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64
+
+main: [IO] Int
+main = 0

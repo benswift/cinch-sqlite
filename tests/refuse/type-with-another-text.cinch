@@ -1,0 +1,23 @@
+-- A `case` that leaves out one of the texts that a CHECK lists.
+-- refuse: constructor Lent is not covered
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot ids = "ids.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64
+  deriving (Stored)
+
+is-here: State -> Bool
+is-here state = case state of
+  OnShelf -> True
+
+main: [IO] Int
+main = 0

@@ -2,11 +2,19 @@
 
 import data/option as option
 import data/string as string
-import sqlite (Conn, Error, ReadWrite, Text, Unset)
+import sqlite (Conn, Error, ReadWrite, Stored, Text, Unset)
 import sqlite as sqlite
 import sqlite/reflect
 
 snapshot books = "books.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64
+  deriving (Stored)
 
 main: [IO] Int
 main = do
@@ -34,7 +42,7 @@ fill db = sqlite/transaction db (\_ -> do
     [AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
     , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 }]
   later <-? sqlite/query db books-by (BooksByParams { author = "Greg Egan", since = 1995 })
-  _ <-? sqlite/exec-each db mark-read (map (\book -> book.id) later)
+  _ <-? sqlite/exec-each db set-state (map (\book -> SetStateParams { id = book.id, state = Read }) later)
   sqlite/query db shelf ())
 
 -- | The titles that have all of these words in them.

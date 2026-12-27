@@ -14,6 +14,7 @@ import text/scan as scan
 
 import checker/possible (Possible, is-constant, never-null, number, or-null, unknown, within)
 import checker/schema (Column, Index, Ordinary, Part, Schema, Shape, Table, View)
+import checker/schema as schema
 import checker/syntax (Join)
 import checker/tokens (and-then)
 
@@ -73,11 +74,11 @@ stored-relation table =
     , complete = True, shape = Some table.shape, some = False, keys = if table.shape == Ordinary then keys-of table else [], steady = True, reads = [], owners = [] }
 
 numbering: Column -> Option (String, Possible)
-numbering column = if column.numbers-rows then Some (column.name, column.value) else None
+numbering column = if column.numbers-rows then Some (column.name, schema/taken column) else None
 
 stored-cell: Table -> Column -> Cell
 stored-cell table column = Cell
-  { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name column.value, hidden = column.hidden }
+  { name = Some (scan/string-downcase-ascii column.name), value = from-table table column.name (schema/taken column), hidden = column.hidden }
 
 -- | What tells the rows of a table apart. A column that always has the same value doesn't.
 keys-of: Table -> List (List Unique)

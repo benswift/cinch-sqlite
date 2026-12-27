@@ -1,0 +1,151 @@
+-- The program's types for the columns of a schema.
+--
+-- The files of statements give them, with `-- type:` and `-- enum:`. A column that can only be
+-- 0 or 1 is a `Bool` without a word, and one that references another column has the type of
+-- that.
+
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/result as result
+import data/string as string
+import text/scan as scan
+
+import checker/names (is-taken)
+import checker/possible (
+  Possible, claimed, classes, could-be, described, narrower, of-class, or-null
+)
+import checker/schema (Column, Link, Reference, Schema, Table, View)
+import checker/schema as schema
+import checker/source (Place, Problem, Typing)
+import checker/values (Anything, Class, Whole, Words, class-for, class-name, type-name)
+
+export Made-type (..), typed
+
+-- | A type to make of the texts that a column can hold.
+data Made-type =
+  { name: String
+  , table: String
+  , column: String
+  , texts: List String
+  , place: Place
+  }
+
+-- | What a file says of a column.
+data Told = { typing: Typing, table: Table, column: Column, value: Possible }
+
+-- | A schema with the types of its columns, the types to make, and what's wrong with what the
+-- files say.
+typed: Schema -> List Typing -> (Schema, List Made-type, List Problem)
+typed all typings =
+  let
+    read-all = map (\(at, one) -> told all (list/take at typings) one) (list/indexed typings)
+    known = result/results read-all
+    made = map made-type (list/filter (\one -> one.typing.is-made) known)
+    said = Schema { ..all, tables = map (with-said known) all.tables }
+  in (Schema { ..said, tables = map (with-references said) said.tables }, made, result/errors read-all <> list/filter-map (unlike made) known)
+
+told: Schema -> List Typing -> Typing -> Result Problem Told
+told all before typing =
+  let
+    wrong parts = Err (Problem { place = typing.place, why = string/concat-all parts })
+    type-of = option/from "" typing.typed
+  in if typing.is-made && is-taken type-of then wrong ["Cinch has something else that's called ", type-of, ". Give the type of ", typing.table, ".", typing.column, " another name"]
+    else case schema/table-named all typing.table of
+    None -> wrong ["there's no table \"", typing.table, "\""]
+    Some table | table.shape == View -> wrong ["\"", table.name, "\" is a view, whose columns have the types of those that it reads"]
+    Some table -> case schema/column-named table typing.column of
+      None -> wrong ["there's no column \"", typing.column, "\" in \"", table.name, "\""]
+      Some column ->
+        let name = string/concat-all [table.name, ".", column.name]
+        in if list/any (\one -> schema/is-same one.table typing.table && schema/is-same one.column typing.column) before then wrong [name, " is described twice"]
+          else case if typing.is-made then listed name column else class-of name typing table column of
+            Ok holds -> Ok (Told { typing, table, column, value = held-as holds typing.typed column.value })
+            Err why -> wrong [why]
+
+class-of: String -> Typing -> Table -> Column -> Result String Class
+class-of name typing table column =
+  let value = column.value
+  in case class-for typing.typed typing.holds (option/map (\(holds, _) -> holds) (claimed value)) of
+    Some holds -> if value.any || holds == Anything || list/elem holds (classes value) then Ok holds
+      else Err (string/concat-all [name, " can't be ", type-name holds typing.typed, ": it holds ", described value])
+    None -> Err (string/concat-all
+      [name, " ", could-be value, ", because ", value.why
+      , ". Say what SQLite holds there, as in \"-- type: ", name, " ", class-name (option/from Whole (schema/meant-for table column)), " AS ", option/from "" typing.typed, "\""])
+
+-- | A type is only made for a column whose texts are known.
+listed: String -> Column -> Result String Class
+listed name column = case (classes column.value, column.value.texts) of
+  ([Words], Some (_ : _)) -> Ok Words
+  (known, _) | not (list/elem Words known) -> Err (string/concat-all [name, " holds ", described column.value, ", and only texts can be made into a type"])
+  _ | scan/string-upcase-ascii column.collation /= "BINARY" -> Err (string/concat-all
+    [name, " can be any TEXT, because COLLATE ", column.collation, " lets more past a CHECK than the texts that it lists"])
+  _ -> Err (string/concat-all
+    [name, " ", if classes column.value == [Words] then "can be any TEXT" else could-be column.value, ". To make a type of it, list its texts in the table, as in CHECK (", column.name, " IN ('open', 'closed'))"])
+
+-- | A value of which a file says what it holds, and which of the program's types it is.
+held-as: Class -> Option String -> Possible -> Possible
+held-as holds type-of value =
+  let found = if holds == Anything then Possible { ..of-class holds, null = value.null } else narrower value (or-null (of-class holds))
+  in Possible { ..found, typed = type-of, any = holds == Anything, why = "" }
+
+with-said: List Told -> Table -> Table
+with-said known table = Table { ..table, columns = map (\column -> Column { ..column, said = said-of known table column }) table.columns }
+
+said-of: List Told -> Table -> Column -> Option Possible
+said-of known table column = case list/find-map (\one -> said-by one table column) known of
+  Some value -> Some value
+  None -> if is-zero-or-one column.value then Some (Possible { ..column.value, typed = Some "Bool" }) else None
+
+said-by: Told -> Table -> Column -> Option Possible
+said-by one table column = if one.table.name == table.name && one.column.name == column.name then Some one.value else None
+
+is-zero-or-one: Possible -> Bool
+is-zero-or-one value = classes value == [Whole] && value.whole == Some (0, 1)
+
+-- Foreign keys
+
+-- | The columns of a table with the types of those that they reference. A file can say
+-- something else of one.
+with-references: Schema -> Table -> Table
+with-references all table = Table { ..table, columns = map (\column ->
+  if option/is-some column.said then column
+    else case referenced (list/length-nat all.tables) all table column of
+      Some name -> Column { ..column, said = Some (Possible { ..column.value, typed = Some name }) }
+      None -> column) table.columns }
+
+-- | The type of the column that one references, or of what that references itself. Both have to
+-- hold the same.
+referenced: Nat -> Schema -> Table -> Column -> Option String
+referenced left all table column = if left == 0 then None else
+  list/find-map (\(parent, other) ->
+    if schema/holds other /= schema/holds column then None
+      else case other.said of
+        Some value -> value.typed
+        None -> referenced (left - 1) all parent other) (list/concat-map (parents-in all column) table.references)
+
+parents-in: Schema -> Column -> Reference -> List (Table, Column)
+parents-in all column reference = case schema/table-named all reference.parent of
+  None -> []
+  Some parent -> list/filter-map (parent-of parent column) (list/indexed reference.links)
+
+-- | A foreign key that names no columns is for the primary key.
+parent-of: Table -> Column -> (Nat, Link) -> Option (Table, Column)
+parent-of parent column (at, link) = if not (schema/is-same link.column column.name) then None
+  else option/map (\other -> (parent, other)) (case link.parent-column of
+    Some name -> schema/column-named parent name
+    None -> list/find (\one -> one.key == at + 1) parent.columns)
+
+-- Types from a CHECK
+
+made-type: Told -> Made-type
+made-type one = Made-type
+  { name = option/from "" one.typing.typed, table = one.table.name, column = one.column.name, texts = option/from [] one.value.texts, place = one.typing.place }
+
+-- | A column with a type that's made for another one, and a text that this doesn't have.
+unlike: List Made-type -> Told -> Option Problem
+unlike made one = case (list/find (\its -> Some its.name == one.typing.typed) made, one.column.value.texts) of
+  (Some its, Some texts) | not one.typing.is-made -> option/map (\text -> Problem
+    { place = one.typing.place, why = string/concat-all [one.table.name, ".", one.column.name, " can be '", text, "', which isn't in ", its.table, ".", its.column, " and so not in ", its.name] })
+    (list/find (\text -> not (list/elem text its.texts)) texts)
+  _ -> None

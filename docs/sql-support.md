@@ -31,13 +31,15 @@ A statement begins with a comment that names it and ends at the next name:
 SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file;
 ```
 
-| comment     | what it says                                                                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------------- |
-| `-- name:`  | the statement's name in Cinch: small letters, digits and dashes                                             |
-| `-- takes:` | what parameters hold. One parameter needs no name: `-- takes: INTEGER`                                      |
-| `-- gives:` | what columns hold, in the same way                                                                          |
-| `-- row:`   | the name of its rows. Statements with the same `-- row:` and columns share a type                           |
-| `-- table:` | tables whose types you want, as in `-- table: person, pet`. It stands by itself and belongs to no statement |
+| comment     | what it says                                                                                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| `-- name:`  | the statement's name in Cinch: small letters, digits and dashes                                                  |
+| `-- takes:` | what parameters hold. One parameter needs no name: `-- takes: INTEGER`                                           |
+| `-- gives:` | what columns hold, in the same way                                                                               |
+| `-- row:`   | the name of its rows. Statements with the same `-- row:` and columns share a type                                |
+| `-- table:` | tables whose types you want, as in `-- table: person, pet`. It stands by itself and belongs to no statement      |
+| `-- type:`  | what a column of a table holds, as in `-- type: person.id PersonId`. It stands by itself and holds for all files |
+| `-- enum:`  | a type to make from the texts that a column can hold, as in `-- enum: person.state State`                        |
 
 You only have to say what the tool can't tell. Any other comment is only a
 comment.
@@ -51,7 +53,9 @@ comment.
 | `ANY`     | `Value`, which can be any of the five things that SQLite stores |
 | `UTF8`    | `Bytes`, stored as text without a check. For parameters only    |
 
-With a question mark it can be NULL: `INTEGER?` is an `Option I64`.
+With a question mark it can be NULL: `INTEGER?` is an `Option I64`. Any other
+name that looks like a type in Cinch is
+[one of the program's](#types-of-the-program).
 
 A statement can be a `SELECT`, `VALUES`, `INSERT`, `REPLACE`, `UPDATE` or
 `DELETE`, with or without `WITH` and `RETURNING`. For `CREATE` and the like
@@ -87,7 +91,7 @@ statements.sql:12: next-page: column "next" can be INTEGER or REAL, because a re
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `page + 1`, `-page` or `page * 10`                                             | SQLite makes a REAL of a result that's too large. After `WHERE page BETWEEN 1 AND 1000` it can't be, so it's clear |
 | `coalesce(year, 'unknown')`, or a `CASE` or `UNION` of different types         | it can be either                                                                                                   |
-| from a table that isn't `STRICT`, or a virtual table                           | it could hold anything that its `CHECK`s let in                                                                    |
+| from a table that isn't `STRICT`, or a virtual table                           | it could hold anything that its `CHECK`s let in. `-- type:` says it once for all statements                        |
 | a value from JSON, as in `json_extract(…)`                                     | it can be an INTEGER, a REAL or a TEXT                                                                             |
 | a number that's read from text, as in `name + 1`                               | it can be an INTEGER or a REAL. A `CAST` says which                                                                |
 | a function that isn't SQLite's own                                             | the tool doesn't know it                                                                                           |
@@ -113,7 +117,8 @@ it's for:
 | is an argument of a function, as in `substr(name, :from, :size)`                         | what the function takes there                                                    |
 | is in a calculation, as in `price < :most * 1.1` or `year - :years`                      | `REAL` or `INTEGER`: what the result has to be, or else that of the other number |
 | stands beside `LIKE`, `GLOB`, `MATCH` or `\|\|`                                          | `TEXT`                                                                           |
-| follows `LIMIT` or `OFFSET`, or is a condition, as in `WHERE :all OR year > 1990`        | `INTEGER`                                                                        |
+| follows `LIMIT` or `OFFSET`                                                              | `INTEGER`                                                                        |
+| is a condition, as in `WHERE :all OR year > 1990`                                        | `Bool`                                                                           |
 | is in a `CAST`                                                                           | the type that the `CAST` names                                                   |
 
 For a column of a table that isn't `STRICT`, the declared type counts.
@@ -150,6 +155,68 @@ A parameter is one value. To pass a list, encode it as JSON:
 SELECT title FROM book WHERE id IN (SELECT value FROM json_each(:ids));
 ```
 
+## Types of the program
+
+`-- type: author.id AuthorId` makes an `AuthorId` of every `author.id`: in the
+rows of the table, in what a statement gives, and for a parameter that's stored
+there or compared with it. The program needs an instance that says what SQLite
+holds for the type. One that wraps an `I64`, an `F64`, a `String`, a `Bytes` or
+a `Value` can derive that:
+
+```cinch
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+```
+
+For any other type, write the two functions. Here SQLite holds a date as a
+number of days:
+
+```cinch
+-- | A date that SQLite has as the number of days since 1970.
+data Day
+  | Day Date
+
+instance Stored Day I64
+  to-stored (Day one) = date/to-epoch-days one
+  from-stored days = option/map (\one -> Day one) (date/from-epoch-days days)
+```
+
+The module with the `snapshot` has to define or import the types that the files
+name. The library has three of them already:
+
+| type       | SQLite holds                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Bool`     | the INTEGER 0 or 1                                                                                                |
+| `Date`     | a TEXT such as `2026-12-27`, as `date()` gives it. It's Cinch's `data/time/date`                                  |
+| `DateTime` | a TEXT such as `2026-12-27 10:30:00`, as `datetime()` and `CURRENT_TIMESTAMP` give it. It's `data/time/date-time` |
+
+If SQLite doesn't make sure of what a column holds, say that too, as in
+`-- type: visit.reader INTEGER AS AuthorId`. The three above don't need it.
+
+These rules decide what has a type of the program:
+
+- A foreign key passes the type on. With `author INTEGER REFERENCES author`, the
+  column `book.author` is an `AuthorId` too. `-- type: book.author INTEGER`
+  turns that off.
+- Conditions such as `EXISTS (…)` and `year > 1990` are a `Bool`, and so is a
+  column with `CHECK (is_read IN (0, 1))` that can't hold anything else.
+- A type stays with a value that's only passed on, as in `max(id)`, a subquery
+  or a view. A calculation gives a plain value: `id + 1` is an `I64`.
+- `-- gives:` and `-- takes:` can name a type for one statement, as in
+  `-- gives: first_day Date?`, or ask for the plain one with `INTEGER`.
+- A parameter that's used with two types is an error, until `-- takes:` says
+  which one it is.
+
+`-- enum: book.state State` makes a type from
+`CHECK (state IN ('unread', 'started', 'read'))`, with the constructors
+`Unread`, `Started` and `Read` and an instance of `Eq`. `-- type:` can give it
+to other columns that hold no other texts.
+
+A value that the type doesn't have, such as another text in `state`, is an error
+when it's read. [A program's own types](decisions/own-types.md) has the
+reasoning.
+
 ## How many rows
 
 The tool works out how many rows a statement can give, and that decides which
@@ -180,6 +247,7 @@ do, say so with `LIMIT 1`.
 | `-- name: books-by` | `books-by`, with the types `BooksByParams` and `BooksByRow` if it has several parameters or columns                                                            |
 | `-- row: person`    | `PersonRow` for the rows                                                                                                                                       |
 | `-- table: person`  | `PersonRow`, `PersonNew` for `insert`, `PersonChange` for `update`, `person-table`, `person-unchanged`, and `PersonKey` if the primary key has several columns |
+| `-- enum: … State`  | `State`, with a constructor for each text: `on shelf` is `OnShelf`                                                                                             |
 | the schema          | `schema`, the text of the schema files                                                                                                                         |
 
 - `is_read` and `isRead` are the field `is-read`, and `pet_owner` begins the
@@ -188,6 +256,10 @@ do, say so with `LIMIT 1`.
 - Cinch has no digit after a dash, so `line_2` is `line2`.
 - If two columns of a table would be the same field, the later one gets its
   place in the table as well, as in `name-c3`.
+- A constructor gets the name of its type in front if it would begin with a
+  digit, hide something such as `Some`, or have the name of another constructor
+  or record. `1st` is `State1st`. If two texts of a type would still be the
+  same, they get their places in the list as well: `C++` is `StateC2`.
 
 Two statements or tables can't have the same names in Cinch. The tool reports
 it.
@@ -197,4 +269,3 @@ it.
 - SQL functions that a program adds at run time. The library can't add any yet,
   and the tool wouldn't know them.
 - Attached databases. The tool knows only the tables of your schema.
-- Foreign keys don't change a type.

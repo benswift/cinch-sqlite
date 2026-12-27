@@ -14,10 +14,10 @@ import text/scan as scan
 import checker/tokens (Blob, Decimal, Kind, Number, Text, and-then)
 import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, affinity, class-name)
 
-export Possible (..), nothing, null, unknown, whole-from, truth, counted, number, fraction, text,
-  blob, of-class, literal, negative
-export classes, claimed, meant, described, or-null, never-null, because, as-number, within,
-  is-constant
+export Possible (..), nothing, null, unknown, whole-from, truth, always, counted, number, fraction,
+  text, blob, of-class, literal, negative
+export classes, claimed, meant, described, could-be, or-null, never-null, because, as-number,
+  within, is-constant
 export either, any-of, narrower, same, widened
 export plus, minus, times, divided, rest, bits, joined-text, compared, cast
 
@@ -36,6 +36,9 @@ data Possible =
   -- ^ the only ones that it can be as a TEXT, if that's known
   , raw: Bool
   , null: Bool
+  , typed: Option String
+  -- ^ which of the program's types it is, such as `Bool`. It stays with a value that's only
+  -- passed on, and a calculation makes a plain one.
   , any: Bool
   -- ^ whether it's from a column that is declared to hold anything, so that nobody has to say
   -- what it is
@@ -54,7 +57,7 @@ greatest = 9223372036854775807
 -- | A value that there never is.
 nothing: Possible
 nothing = Possible
-  { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, texts = None, raw = False, null = False, any = False, origin = None, why = "" }
+  { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, texts = None, raw = False, null = False, typed = None, any = False, origin = None, why = "" }
 
 null: Possible
 null = { ..nothing, null = True }
@@ -62,8 +65,13 @@ null = { ..nothing, null = True }
 whole-from: Int -> Int -> Possible
 whole-from low high = { ..nothing, whole = Some (low, high) }
 
+-- | What a condition gives.
 truth: Possible
-truth = whole-from 0 1
+truth = { ..whole-from 0 1, typed = Some "Bool" }
+
+-- | TRUE or FALSE.
+always: Bool -> Possible
+always one = { ..truth, whole = if one then Some (1, 1) else Some (0, 0) }
 
 -- | How many of something there are. Counting further than this would take more than ten
 -- years.
@@ -175,6 +183,12 @@ described one = case map class-name (classes one) of
   [class, other, third] -> string/concat-all [class, ", ", other, " or ", third]
   _ -> "anything"
 
+-- | The same after a name.
+could-be: Possible -> String
+could-be one = case described one of
+  "anything" -> "could hold anything"
+  what -> string/concat "can be " what
+
 -- Together
 
 -- | What one or the other can be.
@@ -186,7 +200,8 @@ either one other =
         (None, found) -> found
         (found, None) -> found
     , fraction = one.fraction || other.fraction, grown = only-grown one other, zero = one.zero || other.zero, infinite = one.infinite || other.infinite
-    , words = one.words || other.words, texts = either-texts one other, raw = one.raw || other.raw, null = one.null || other.null, any = one.any || other.any
+    , words = one.words || other.words, texts = either-texts one other, raw = one.raw || other.raw, null = one.null || other.null
+    , typed = either-type one other, any = one.any || other.any
     , origin = if one.origin == other.origin then one.origin else None
     , why = if one.why /= "" then one.why else other.why
     })
@@ -200,6 +215,23 @@ either-texts: Possible -> Possible -> Option (List String)
 either-texts one other = if not one.words then other.texts else if not other.words then one.texts else case (one.texts, other.texts) of
   (Some some, Some others) -> let all = some <> list/filter (\text -> not (list/elem text some)) others in if list/length-nat all > 1000 then None else Some all
   _ -> None
+
+-- | The type that both have. One without a type has that of the other if it can't be anything
+-- else than one of those: a NULL, 0 or 1 beside a condition, or a text from the list of a CHECK.
+either-type: Possible -> Possible -> Option String
+either-type one other = if one.typed == other.typed then one.typed
+  else if option/is-none other.typed && is-one-of one other then one.typed
+  else if option/is-none one.typed && is-one-of other one then other.typed
+  else None
+
+is-one-of: (typed: Possible) -> Possible -> Bool
+is-one-of typed one = case classes one of
+  [] -> True
+  [Whole] -> typed.typed == Some "Bool" && option/maybe False (\(low, high) -> 0 <= low && high <= 1) one.whole
+  [Words] -> (case (typed.texts, one.texts) of
+    (Some known, Some some) -> list/all (\text -> list/elem text known) some
+    _ -> False)
+  _ -> False
 
 any-of: List Possible -> Possible
 any-of all = case all of
@@ -235,7 +267,7 @@ is-constant one = not one.null && (case (classes one, one.whole, one.texts) of
 -- | Whether two have the same possibilities.
 same: Possible -> Possible -> Bool
 same one other =
-  one.whole == other.whole && one.texts == other.texts && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.origin == other.origin
+  one.whole == other.whole && one.texts == other.texts && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.typed == other.typed && one.origin == other.origin
 
 -- | What will be possible if a value goes on changing as it did from the first to the second.
 widened: Possible -> Possible -> Possible
@@ -258,7 +290,7 @@ within low high one = case one.whole of
 -- | What a calculation makes of a value. SQLite reads a number from a text.
 as-number: Possible -> Possible
 as-number one = if one.words || one.raw then because "the number in a text can be either" ({ ..fraction, whole = number.whole, null = one.null, why = one.why })
-  else { ..one, any = False, origin = None }
+  else { ..one, typed = None, any = False, origin = None }
 
 is-number: Possible -> Bool
 is-number one = option/is-some one.whole || one.fraction
@@ -281,7 +313,7 @@ calculated is-undefined bounds one other =
   in because (if overflows then "a result that's too large for an INTEGER is a REAL" else "a REAL in a calculation makes one") (Possible
     { whole = and-then in-range exact
     , fraction = has-fraction || overflows, grown = if has-fraction then only-grown a b else overflows, zero = has-fraction, infinite = has-fraction
-    , words = False, texts = None, raw = False, null = a.null || b.null || is-undefined a b, any = False, origin = None
+    , words = False, texts = None, raw = False, null = a.null || b.null || is-undefined a b, typed = None, any = False, origin = None
     , why = if has-fraction then (if a.why /= "" then a.why else b.why) else ""
     })
 

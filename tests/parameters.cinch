@@ -18,6 +18,7 @@ import checker/values (Anything, Fraction, RawWords, Whole, Words, class-name)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import support/check (run-cases)
+import support/claims (held-name)
 
 main: [IO] Int
 main = do
@@ -68,7 +69,7 @@ used known sql expected = Case sql (\_ -> [assert-eq "uses" expected (string/joi
 -- stored or looked for, and an exclamation mark for one that's an error.
 shown: Use -> String
 shown one = string/concat-all [one.parameter, " ", case one.slot.holds of
-  Some holds -> string/concat-all [class-name holds, mark one.slot, if one.slot.stored then " stored in " else " ", one.slot.beside]
+  Some holds -> string/concat-all [option/from (class-name holds) one.slot.typed, mark one.slot, if one.slot.stored then " stored in " else " ", one.slot.beside]
   None -> string/concat "-" (mark one.slot)]
 
 mark: Slot -> String
@@ -122,12 +123,12 @@ compared-values =
   , ("SELECT 1 FROM person WHERE CAST(name AS INTEGER) = :a AND CAST(age AS TEXT) = :b", ":a INTEGER a CAST, :b TEXT a CAST")
   , ("SELECT 1 FROM person WHERE CASE WHEN age > 1 THEN 'a' ELSE 'b' END = :x", ":x TEXT a CASE")
   , ("SELECT name FROM person GROUP BY name HAVING count(*) > :least AND max(age) < :most", ":least INTEGER count(…), :most INTEGER person.age")
-  , ("SELECT 1 FROM person WHERE age = 1 = :is", ":is INTEGER a condition")
+  , ("SELECT 1 FROM person WHERE age = 1 = :is", ":is Bool a condition")
   , ("SELECT 1 FROM person WHERE :a = 1 AND :b = 'x' AND :c = x'00' AND :d = 1.5 AND :e = NULL", ":a INTEGER 1, :b TEXT a text, :c BLOB a blob, :d REAL 1.5, :e -")
   , ("SELECT 1 FROM person WHERE :a = :b", ":a -, :b -")
-  , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND name = :name", ":name INTEGER a condition")
+  , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND name = :name", ":name Bool a condition")
   , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND 2 AND name = :name", ":name TEXT person.name")
-  , ("SELECT 1 FROM person WHERE age IS NOT name = :name", ":name INTEGER a condition")]
+  , ("SELECT 1 FROM person WHERE age IS NOT name = :name", ":name Bool a condition")]
 
 -- Names
 
@@ -184,17 +185,17 @@ operators =
   , ("SELECT -:a, +:b, name = -:c FROM person", ":a -, :b -, :c -")
   , ("SELECT name -> :a, :b ->> '$.a', name ->> :c FROM person", ":a -, :b TEXT ->>, :c -")
   , ("SELECT 1 FROM person WHERE name LIKE :like ESCAPE :escape OR name GLOB :glob OR name REGEXP :regexp OR :name NOT LIKE 'a%'", ":like TEXT LIKE, :escape TEXT LIKE, :glob TEXT GLOB, :regexp TEXT REGEXP, :name TEXT LIKE")
-  , ("SELECT 1 FROM person WHERE :a AND NOT :b OR :c", ":a INTEGER a condition, :b INTEGER a condition, :c INTEGER a condition")
+  , ("SELECT 1 FROM person WHERE :a AND NOT :b OR :c", ":a Bool a condition, :b Bool a condition, :c Bool a condition")
   , ("SELECT CAST(:a AS INTEGER), CAST(:b AS VARCHAR(80)), CAST(:c AS NUMERIC)", ":a INTEGER CAST, :b TEXT CAST, :c -")]
 
 -- A CASE and what's like one
 
 branches: List (String, String)
 branches =
-  [("SELECT CASE WHEN :a THEN :b ELSE age END FROM person", ":a INTEGER a condition, :b INTEGER person.age")
+  [("SELECT CASE WHEN :a THEN :b ELSE age END FROM person", ":a Bool a condition, :b INTEGER person.age")
   , ("SELECT CASE age WHEN :a THEN 1 WHEN 2 THEN :b END, CASE :c WHEN 1 THEN 'x' WHEN 2 THEN :d END FROM person", ":a INTEGER person.age, :b INTEGER 1, :c INTEGER 1, :d TEXT a text")
   , ("SELECT CASE WHEN 1 THEN :a WHEN 2 THEN 1 ELSE 'x' END FROM person", ":a -")
-  , ("SELECT iif(:a, :b, 'x'), nullif(:c, ''), nullif(name, :d), max(age, :e), min(:f, 1, 2.5) FROM person", ":a INTEGER a condition, :b TEXT a text, :c TEXT a text, :d TEXT person.name, :e INTEGER person.age, :f -")]
+  , ("SELECT iif(:a, :b, 'x'), nullif(:c, ''), nullif(name, :d), max(age, :e), min(:f, 1, 2.5) FROM person", ":a Bool a condition, :b TEXT a text, :c TEXT a text, :d TEXT person.name, :e INTEGER person.age, :f -")]
 
 -- Functions
 
@@ -203,7 +204,7 @@ functions =
   [("SELECT lower(:a), substr(:b, :c, :d), replace(name, :e, :f), instr(name, :g), instr(:h, 'x'), round(:i, :j), char(:k), length(:l) FROM person", ":a TEXT lower(…), :b -, :c INTEGER substr(…), :d INTEGER substr(…), :e TEXT replace(…), :f TEXT replace(…), :g TEXT person.name, :h TEXT a text, :i REAL round(…), :j INTEGER round(…), :k INTEGER char(…), :l -")
   , ("SELECT date(:a), date(:b, 'unixepoch', :c), datetime(:d, 'julianday'), strftime(:e, :f), strftime(:g, :h, 'unixepoch'), unixepoch(:i)", ":a -, :b INTEGER date(…), :c TEXT date(…), :d REAL datetime(…), :e TEXT strftime(…), :f -, :g TEXT strftime(…), :h INTEGER strftime(…), :i -")
   , ("SELECT json_extract(:a, :b), json_set(name, :c, :d, :e, :f), json_object(:g, :h), json_valid(:i, :j), printf(:k, :l), quote(:m) FROM person", ":a TEXT json_extract(…), :b TEXT json_extract(…), :c TEXT json_set(…), :d -, :e TEXT json_set(…), :f -, :g TEXT json_object(…), :h -, :i TEXT json_valid(…), :j INTEGER json_valid(…), :k TEXT printf(…), :l -, :m -")
-  , ("SELECT group_concat(name, :a), count(:b), max(:c), sum(age) FILTER (WHERE age > :d), count(*) FILTER (WHERE :e) FROM person", ":a TEXT group_concat(…), :b -, :c -, :d INTEGER person.age, :e INTEGER a condition")
+  , ("SELECT group_concat(name, :a), count(:b), max(:c), sum(age) FILTER (WHERE age > :d), count(*) FILTER (WHERE :e) FROM person", ":a TEXT group_concat(…), :b -, :c -, :d INTEGER person.age, :e Bool a condition")
   , ("SELECT lag(age, :a, :b) OVER (ORDER BY :c), ntile(:d) OVER (PARTITION BY :e), nth_value(name, :f) OVER (ROWS :g PRECEDING), nth_value(:h, 1) OVER () = age FROM person", ":a INTEGER lag(…), :b INTEGER person.age, :c -, :d INTEGER ntile(…), :e -, :f INTEGER nth_value(…), :g -, :h INTEGER person.age")
   , ("SELECT highlight(words, 0, :a, :b), snippet(words, 0, '', '', '', :c), bm25(words, :d) FROM words WHERE words MATCH 'x'", ":a TEXT highlight(…), :b TEXT highlight(…), :c INTEGER snippet(…), :d REAL bm25(…)")
   , ("SELECT 1 FROM person WHERE EXISTS (SELECT 1 FROM json_each(:a, :b) WHERE value = :c AND key = :d AND type = :e)", ":a TEXT json_each(…), :b TEXT json_each(…), :c -, :d -, :e TEXT type")
@@ -218,9 +219,9 @@ elsewhere =
   , ("SELECT 1 FROM person LIMIT :size * 2 OFFSET (:page - 1) * :size", ":size INTEGER! LIMIT, :page INTEGER! OFFSET, :size INTEGER! OFFSET")
   , ("SELECT 1 FROM person LIMIT coalesce(:most, -1)", ":most INTEGER? LIMIT")
   , ("SELECT 1 FROM person ORDER BY age = :x DESC, name", ":x INTEGER person.age")
-  , ("SELECT 1 FROM person GROUP BY age = :x HAVING :y", ":x INTEGER person.age, :y INTEGER a condition")
+  , ("SELECT 1 FROM person GROUP BY age = :x HAVING :y", ":x INTEGER person.age, :y Bool a condition")
   , ("SELECT 1 FROM person JOIN pet ON owner = person.id AND weight > :weight", ":weight REAL pet.weight")
-  , ("SELECT 1 FROM person LEFT JOIN (pet JOIN word ON word = :word) ON owner = person.id AND :on", ":word TEXT word.word, :on INTEGER a condition")
+  , ("SELECT 1 FROM person LEFT JOIN (pet JOIN word ON word = :word) ON owner = person.id AND :on", ":word TEXT word.word, :on Bool a condition")
   , ("SELECT 1 FROM person JOIN (pet JOIN word ON age = :age) ON owner = person.id JOIN (sized JOIN loose ON sized.weight > :weight AND loose.name = :name)", ":age TEXT pet.age, :weight REAL sized.weight, :name TEXT loose.name")
   , ("SELECT 1 FROM person JOIN (SELECT * FROM pet WHERE weight = :weight) USING (id)", ":weight REAL pet.weight")
   , ("SELECT rank() OVER w FROM person WINDOW w AS (ORDER BY age > :x)", ":x INTEGER person.age")
@@ -242,7 +243,7 @@ inserted =
   , ("INSERT INTO person (name) SELECT name FROM pet UNION ALL VALUES (:name)", ":name TEXT! stored in person.name")
   , ("INSERT INTO person (name, age, height) SELECT p.*, :height FROM (SELECT name, 1 FROM pet) p", ":height REAL? stored in person.height")
   , ("INSERT INTO word SELECT * FROM word WHERE word = :word", ":word TEXT word.word")
-  , ("INSERT INTO person (name, age) VALUES (coalesce(:name, 'x'), CASE WHEN :a THEN :b END)", ":name TEXT? stored in person.name, :a INTEGER a condition, :b INTEGER? stored in person.age")
+  , ("INSERT INTO person (name, age) VALUES (coalesce(:name, 'x'), CASE WHEN :a THEN :b END)", ":name TEXT? stored in person.name, :a Bool a condition, :b INTEGER? stored in person.age")
   , ("INSERT INTO person (name, age) VALUES (CAST(:name AS TEXT), :age + 1)", ":name TEXT! CAST, :age INTEGER person.age")
   , ("INSERT INTO person (name, height) VALUES (trim(:name), :height * 2)", ":name TEXT trim(…), :height REAL person.height")
   , ("INSERT INTO person (name) VALUES (:name) ON CONFLICT (id) DO UPDATE SET age = :age, name = excluded.name WHERE person.age > :old AND excluded.age < :new", ":name TEXT! stored in person.name, :age INTEGER? stored in person.age, :old INTEGER person.age, :new INTEGER person.age")
@@ -272,9 +273,9 @@ data Decision = { about: String, sql: String, given: Option Given, expected: Str
 decided: Known -> Decision -> Case
 decided known one =
   let
-    other = Given { name = Some "y", holds = Fraction, nullable = False }
+    other = Given { name = Some "y", holds = Some Fraction, typed = None, nullable = False }
     outcome = case types-of known.scope (read known.syntax (tokens one.sql)) [(":x", one.given), (":y", Some other)] of
-      Ok (holds, nullable) : _ -> string/concat (class-name holds) (if nullable then "?" else "")
+      Ok held : _ -> held-name held
       Err why : _ -> why
       [] -> ""
   in Case one.about (\_ -> [assert-eq one.sql one.expected outcome])
@@ -282,7 +283,7 @@ decided known one =
 decisions: List Decision
 decisions =
   let
-    said = \holds nullable -> Some (Given { name = Some "x", holds, nullable })
+    said = \holds nullable -> Some (Given { name = Some "x", holds = Some holds, typed = None, nullable })
     is about sql given expected = Decision { about, sql, given, expected }
     by-height = "SELECT 1 FROM person WHERE height = :x"
     by-age = "SELECT 1 FROM person WHERE age = :x"

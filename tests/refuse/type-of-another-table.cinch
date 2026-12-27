@@ -1,0 +1,22 @@
+-- The ID of a book, where a statement takes that of an author.
+-- refuse: type mismatch: expected BookId, got AuthorId
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot ids = "ids.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64
+  deriving (Stored)
+
+books: Ref (Conn ReadWrite) -> BookId -> [IO] Result Error (List BookId)
+books db id = sqlite/query db books-by id
+
+main: [IO] Int
+main = 0

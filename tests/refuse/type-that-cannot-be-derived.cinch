@@ -1,0 +1,19 @@
+-- Only a type that wraps one value can derive how SQLite holds it.
+-- refuse: only a type with one constructor and one field can derive Stored
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot ids = "ids.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64 I64
+  deriving (Stored)
+
+main: [IO] Int
+main = 0

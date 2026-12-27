@@ -1,6 +1,6 @@
 tests/checker/mistakes.sql:2: there's no table "people"
-tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
-tests/checker/mistakes.sql:2: "grown" isn't a STRICT table, so its columns could hold anything. Read it with a statement that says what they hold
+tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so "what" could hold anything. Say what it holds, as in "-- type: loose.what TEXT"
+tests/checker/mistakes.sql:2: "grown" isn't an ordinary table. Read it with a statement of its own
 tests/checker/mistakes.sql:2: "my_pet" and "MyPet" would have types of the same name
 tests/checker/mistakes.sql:2: "MyPet" and "my_pet" would have types of the same name
 tests/checker/mistakes.sql:6: unknown-column: no such column: nane
@@ -28,7 +28,7 @@ tests/checker/mistakes.sql:68: not-null: :name can't be NULL: person.name doesn'
 tests/checker/mistakes.sql:72: no-such-parameter: there's no parameter "nmae" for "takes:"
 tests/checker/mistakes.sql:76: numbered: parameter ? needs a name, as in :id, because there are several
 tests/checker/mistakes.sql:79: told-twice: :id is described twice
-tests/checker/mistakes.sql:84: "id NUMBER" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL
+tests/checker/mistakes.sql:84: "id NUMBER" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL
 tests/checker/mistakes.sql:88: UTF8 is only for parameters: a column of text is TEXT
 tests/checker/mistakes.sql:91: Not-Kebab: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves
 tests/checker/mistakes.sql:94: where: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves

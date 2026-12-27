@@ -1,0 +1,15 @@
+-- A type that the statements name, and the program neither defines nor imports.
+-- refuse: the program has no type BookId, which the SQL files name for book.id. Define it in the module entry or import it there
+
+import sqlite (Conn, Error, ReadWrite, Stored)
+import sqlite as sqlite
+import sqlite/reflect
+
+snapshot ids = "ids.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+main: [IO] Int
+main = 0

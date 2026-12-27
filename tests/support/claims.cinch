@@ -1,7 +1,8 @@
 -- What the checker claims of statements, and whether it's true. Each statement runs on
 -- databases with different rows. Every value has to be one of those that are possible for its
 -- column, and there can't be more or fewer rows than the checker says. Parameters get values
--- of the types that the checker finds for them.
+-- of the types that the checker finds for them. Some columns have types of a program, which
+-- only a few values are of.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -20,15 +21,16 @@ import checker/results (Known, known)
 import checker/rows (AnyNumber, Count, NoRows, OneAtMost, OneRow, count-name)
 import checker/schema as schema
 import checker/scope (Scope)
-import checker/source (Given)
+import checker/source (Given, Place, Typing)
 import checker/syntax (Statement, read)
 import checker/tokens (tokens)
-import checker/values (Anything, Class, Fraction, Raw, RawWords, Whole, Words, class-name)
+import checker/types (typed)
+import checker/values (Anything, Class, Fraction, Held, Raw, RawWords, Whole, Words, class-name)
 import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Utf8, Value)
 import sqlite as sqlite
 import support/edges (exact, fits, shown)
 
-export each, Tried (..), tried
+export each, Tried (..), tried, held-name
 
 each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
 each act all = case all of
@@ -74,7 +76,22 @@ filled table db fill = do
   _ <-? sqlite/exec-script db tables
   _ <-? sqlite/exec-script db fill
   known-schema <-? schema/read db
-  Ok (outermost table (checked table known-schema))
+  let (found, _, _) = typed (checked table known-schema) typings
+  Ok (outermost table found)
+
+typings: List Typing
+typings =
+  let one = \table column name is-made -> Typing { table, column, holds = None, typed = Some name, is-made, place = Place { file = "", line = 0 } }
+  in [one "task" "state" "State" True, one "task" "effort" "Effort" False, one "setting" "theme" "Theme" True]
+
+-- | The values of each type.
+values-of: String -> List Value
+values-of name = case name of
+  "Bool" -> [Integer 1, Integer 0]
+  "State" -> [Text "open", Text "x", Text "5"]
+  "Effort" -> [Integer 5, Integer 1, Integer 2]
+  "Theme" -> [Text "x", Text "light"]
+  _ -> []
 
 each-compared: Grammar -> Scope -> Ref (Conn ReadWrite) -> List String -> [IO] List (Result String Tried)
 each-compared table scope db statements = case statements of
@@ -97,7 +114,7 @@ compared table scope db sql = do
     unread = (if option/is-none statement then ["the tool can't read it"] else [])
       <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["the tool doesn't see ", name])) names
   its <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
-  Ok (Tried { ..its, claims = list/zip-with typed names found <> its.claims, wrong = list/nub (unread <> its.wrong) })
+  Ok (Tried { ..its, claims = list/zip-with found-claim names found <> its.claims, wrong = list/nub (unread <> its.wrong) })
 
 name-of: Use -> String
 name-of one = one.parameter
@@ -112,7 +129,7 @@ each-turn scope statement described db sql names turns = case turns of
       start = nat/to-int (string/length sql) + 3 * turn
       types = chosen scope statement names start
       (claims, count) = known (with-types scope types) statement described
-      given = map (\(at, (name, (holds, nullable))) -> (name, if nullable && turn == 1 then Null else value-for holds (start + 5 * nat/to-int at))) (list/indexed types)
+      given = map (\(at, (name, held)) -> (name, value-in turn (start + 5 * nat/to-int at) held)) (list/indexed types)
     rows <-? undone db sql (list/length claims) given
     others <-? each-turn scope statement described db sql names rest
     let miscounted = if is-right count (list/length rows) then [] else [string/concat-all ["it gives ", string/from-int (list/length rows), " rows, and not ", count-name count]]
@@ -138,7 +155,7 @@ undone db sql width given = do
 
 -- | The types that the checker finds. If one isn't clear, it's as if the file said something,
 -- and if that doesn't fit the others, as if it said ANY.
-chosen: Scope -> Option Statement -> List String -> Int -> List (String, (Class, Bool))
+chosen: Scope -> Option Statement -> List String -> Int -> List (String, Held)
 chosen scope statement names start =
   let
     types given = list/zip-with (\(name, one) found -> (name, one, found)) given (types-of scope statement given)
@@ -146,19 +163,28 @@ chosen scope statement names start =
     second = types (map (\(at, one) -> instead (one-of Whole classes (start + nat/to-int at)) one) (list/indexed first))
     third = types (map (\one -> instead Anything one) second)
   in map (\(name, _, found) -> case found of
-    Ok (holds, nullable) -> (name, (holds, nullable))
-    Err _ -> (name, (Anything, True))) third
+    Ok held -> (name, held)
+    Err _ -> (name, Held { holds = Anything, typed = None, nullable = True })) third
 
-instead: Class -> (String, Option Given, Result String (Class, Bool)) -> (String, Option Given)
+instead: Class -> (String, Option Given, Result String Held) -> (String, Option Given)
 instead holds (name, given, found) = case found of
   Ok _ -> (name, given)
-  Err _ -> (name, Some (Given { name = Some name, holds, nullable = True }))
+  Err _ -> (name, Some (Given { name = Some name, holds = Some holds, typed = None, nullable = True }))
 
 classes: List Class
 classes = [Whole, Words, Fraction, Raw, Anything, RawWords, Whole, Fraction]
 
-value-for: Class -> Int -> Value
-value-for holds at = one-of Null (case holds of
+-- | A value for a parameter. The second turn is for NULLs.
+value-in: Int -> Int -> Held -> Value
+value-in turn at held = if held.nullable && turn == 1 then Null else value-for held at
+
+value-for: Held -> Int -> Value
+value-for held at = case held.typed of
+  Some name -> one-of Null (list/cycle 8 (values-of name)) at
+  None -> plain-value held.holds at
+
+plain-value: Class -> Int -> Value
+plain-value holds at = one-of Null (case holds of
   Whole -> whole-numbers
   Fraction -> fractions
   Words -> texts
@@ -200,18 +226,25 @@ values row left column = if left <= 0 then Ok [] else do
 
 -- | What's wrong with a claim, if a value shows it.
 broken: (Known, Value) -> Option String
-broken (one, found) = if fits one.value found then None else Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
+broken (one, found) = if not (fits one.value found) then Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
+  else case one.value.typed of
+    Some name | found /= Null && not (list/elem found (values-of name)) -> Some (string/concat-all [one.name, " is a ", name, ", and holds ", shown (exact found)])
+    _ -> None
 
 -- | What the checker finds for a parameter. It asks about one with a dash.
-typed: String -> Result String (Class, Bool) -> String
-typed name found = case found of
-  Ok (holds, nullable) -> string/concat-all [name, " ", class-name holds, if nullable then "?" else ""]
+found-claim: String -> Result String Held -> String
+found-claim name found = case found of
+  Ok held -> string/concat-all [name, " ", held-name held]
   Err _ -> name <> " -"
 
 claim: Known -> String
 claim one = case claimed one.value of
-  Some (holds, nullable) -> string/concat-all [one.name, " ", class-name holds, if nullable then "?" else ""]
+  Some (holds, nullable) -> string/concat-all [one.name, " ", held-name (Held { holds, typed = one.value.typed, nullable })]
   None -> one.name <> " -"
+
+-- | As a file would say it.
+held-name: Held -> String
+held-name held = string/concat (option/from (class-name held.holds) held.typed) (if held.nullable then "?" else "")
 
 databases: List (String, String)
 databases =

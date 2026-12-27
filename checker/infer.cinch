@@ -12,8 +12,8 @@ import text/scan as scan
 import checker/functions (aggregate, is-steady, scalar, table-columns, windowed, with-texts)
 import checker/parse (Grammar)
 import checker/possible (
-  Possible, any-of, bits, cast, classes, compared, divided, either, joined-text, literal, minus,
-  negative, nothing, null, number, plus, rest, same, text, times, truth, unknown, whole-from,
+  Possible, always, any-of, bits, cast, classes, compared, divided, either, joined-text, literal,
+  minus, negative, nothing, null, number, plus, rest, same, text, times, truth, unknown, whole-from,
   widened
 )
 import checker/rows (
@@ -156,8 +156,8 @@ named scope name = case meaning scope.levels name of
   Alias value -> About { ..plain value [], reads = [somewhere] }
   Unsure -> lost
   Nowhere -> case name of
-    ["true"] -> plain (whole-from 1 1) []
-    ["false"] -> plain (whole-from 0 0) []
+    ["true"] -> plain (always True) []
+    ["false"] -> plain (always False) []
     _ -> lost
 
 lost: About
@@ -474,9 +474,13 @@ combined how one other =
     , reads = list/nub (one.reads <> other.reads), owners = list/nub (one.owners <> other.owners) }
 
 -- | What EXCEPT keeps of its left side. In a query around it, SQLite makes a REAL of an
--- INTEGER if the column on the right is one.
+-- INTEGER if the column on the right is one. There it also says that the value comes from the
+-- column on the right.
 kept: Possible -> Possible -> Possible
-kept one other = if option/is-some one.whole && other.fraction then Possible { ..one, fraction = True, zero = True } else one
+kept one other =
+  let from = if one.origin == other.origin then one.origin else None
+  in if option/is-some one.whole && other.fraction then Possible { ..one, fraction = True, zero = True, typed = None, origin = from }
+    else Possible { ..one, origin = from }
 
 limited: List Expr -> Shown -> Shown
 limited limit found =

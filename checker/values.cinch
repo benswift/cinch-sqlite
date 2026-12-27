@@ -1,12 +1,15 @@
 -- What a value can be.
 
 import data/list as list
+import data/option as option
+import data/string as string
 -- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
 
-export Class (..), class-name, class-named, affinity, is-numeric
+export Class (..), Held (..), class-name, class-named, class-for, library-class, type-name,
+  affinity, is-numeric
 
 -- | What a parameter or a column can hold.
 data Class
@@ -18,6 +21,15 @@ data Class
   | RawWords
   -- ^ text that the program has as bytes, for a parameter
   deriving (Eq, Show)
+
+-- | What a parameter or a column holds, and as what the program has it.
+data Held =
+  { holds: Class
+  , typed: Option String
+  -- ^ one of the program's types, if it isn't the plain one
+  , nullable: Bool
+  }
+  deriving (Eq)
 
 class-name: Class -> String
 class-name holds = case holds of
@@ -38,6 +50,28 @@ class-named name = case name of
   "ANY" -> Some Anything
   "UTF8" -> Some RawWords
   _ -> None
+
+-- | What SQLite holds for a type: what the file says, what the library's instance does, or what
+-- SQLite makes sure of.
+class-for: Option String -> (said: Option Class) -> (known: Option Class) -> Option Class
+class-for type-of said known = case (said, type-of) of
+  (Some holds, _) -> Some holds
+  (None, Some name) -> option/or-else (library-class name) known
+  (None, None) -> known
+
+-- | What SQLite holds for the types of which the library has an instance.
+library-class: String -> Option Class
+library-class name = case name of
+  "Bool" -> Some Whole
+  "Date" -> Some Words
+  "DateTime" -> Some Words
+  _ -> None
+
+-- | A type for a message.
+type-name: Class -> Option String -> String
+type-name holds type-of = case type-of of
+  Some name -> string/concat-all [name, ", which SQLite holds as ", class-name holds]
+  None -> class-name holds
 
 -- | What SQLite makes of any name for a type, by some letters in it. There's nothing for one
 -- like DATE or DECIMAL, which SQLite takes to be for any number.

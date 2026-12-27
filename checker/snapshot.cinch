@@ -14,6 +14,7 @@ import checker/bindings (Bindings, Field, Statement-binding, Table-binding)
 import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
+import checker/types (Made-type)
 import checker/values (Class, class-name)
 import sqlite (Migration, Migrations)
 
@@ -27,7 +28,7 @@ render version schema migrations bindings =
   in string/concat-all
     ["{\n"
     , string/join (map facts
-        [("SqliteSnapshotFact", [[("format", JNum 2), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
+        [("SqliteSnapshotFact", [[("format", JNum 3), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
         , ("SqliteMigrationFact", option/maybe [] (\all -> map migration-fact (list/indexed all.steps)) migrations)
         , ("SqliteShapeFact", option/maybe [] (\all -> [[("shape", optional all.shape)]]) migrations)
         , ("SqliteTableFact", map table-fact tables)
@@ -35,6 +36,9 @@ render version schema migrations bindings =
         , ("SqliteIndexFact", list/concat-map (\one -> map (index-fact one.table) one.table.indexes) tables)
         , ("SqliteIndexColumnFact", list/concat-map (\one -> list/concat-map part-facts one.table.indexes) tables)
         , ("SqliteForeignKeyFact", list/concat-map (\one -> list/concat-map (reference-facts one.table) (list/indexed one.table.references)) tables)
+        , ("SqliteTypeFact", map named-fact bindings.named)
+        , ("SqliteEnumFact", map (\(one, _) -> enum-fact one) bindings.types)
+        , ("SqliteEnumValueFact", list/concat-map enum-value-facts bindings.types)
         , ("SqliteStatementFact", map statement-fact statements)
         , ("SqliteParameterFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.takes)) statements)
         , ("SqliteResultFact", list/concat-map (\one -> map (field-fact one.name) (list/indexed one.gives)) statements)
@@ -91,6 +95,7 @@ column-fact table (at, (column, field)) =
   , ("field_name", JStr field)
   , ("declared_type", JStr column.declared)
   , ("holds", JStr (option/maybe "" class-name (schema/holds column)))
+  , ("type_name", optional (schema/taken column).typed)
   , ("is_nullable", JBool column.value.null)
   , ("key_position", number column.key)
   , ("numbers_rows", JBool column.numbers-rows)
@@ -137,6 +142,18 @@ link-fact table key one (at, link) =
   , ("on_update", JStr one.on-update)
   , ("on_delete", JStr one.on-delete)]
 
+named-fact: (String, String) -> List (String, Json)
+named-fact (name, column) = [("type_name", JStr name), ("named_for", JStr column)]
+
+enum-fact: Made-type -> List (String, Json)
+enum-fact one = [("type_name", JStr one.name), ("table_name", JStr one.table), ("column_name", JStr one.column)]
+
+enum-value-facts: (Made-type, List String) -> List (List (String, Json))
+enum-value-facts (one, makers) = map (enum-value-fact one.name) (list/indexed (list/zip makers one.texts))
+
+enum-value-fact: String -> (Nat, (String, String)) -> List (String, Json)
+enum-value-fact name (at, (maker, label)) = [("type_name", JStr name), ("ordinal", number at), ("constructor_name", JStr maker), ("label", JStr label)]
+
 statement-fact: Statement-binding -> List (String, Json)
 statement-fact one =
   [("statement_name", JStr one.name)
@@ -153,5 +170,6 @@ field-fact statement (at, one) =
   , ("ordinal", number at)
   , ("sql_name", JStr one.sql)
   , ("field_name", JStr one.field)
-  , ("holds", JStr (class-name one.holds))
-  , ("is_nullable", JBool one.nullable)]
+  , ("holds", JStr (class-name one.held.holds))
+  , ("type_name", optional one.held.typed)
+  , ("is_nullable", JBool one.held.nullable)]

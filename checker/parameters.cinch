@@ -2,7 +2,7 @@
 --
 -- SQLite doesn't say. What a parameter is for decides it: the column that it's stored in, what
 -- it's compared with, or the operator or the function that takes it. If none of these has one
--- type, the file has to say it.
+-- type, the file has to say it. If the column has a type of the program, so does the parameter.
 
 import algebra/semigroup
 import data/list as list
@@ -14,7 +14,7 @@ import checker/functions (taken)
 import checker/infer (
   changed, clauses-of, in-brackets, item-width, returning, value-of, values-in, width, with-tables
 )
-import checker/possible (Possible, meant, of-class)
+import checker/possible (Possible, meant, of-class, truth)
 import checker/schema (Column, Schema, Table)
 import checker/schema as schema
 import checker/scope (Scope)
@@ -26,7 +26,10 @@ import checker/syntax (
   Window
 )
 import checker/tokens (Blob, Text, and-then)
-import checker/values (Anything, Class, Fraction, RawWords, Whole, Words, affinity, class-name)
+import checker/values (
+  Anything, Class, Fraction, Held, RawWords, Whole, Words, affinity, class-for, class-name,
+  type-name
+)
 
 export Use (..), Slot (..), Nulls (..), types-of, uses, with-types, bare
 
@@ -37,6 +40,8 @@ data Use = { parameter: String, slot: Slot }
 data Slot =
   { holds: Option Class
   -- ^ nothing if that isn't clear
+  , typed: Option String
+  -- ^ which of the program's types that is, if it's one
   , nulls: Nulls
   , stored: Bool
   -- ^ whether it's stored in a column, and not only compared
@@ -61,7 +66,7 @@ data Nulls
 
 -- | A slot that says nothing of what's in it.
 anywhere: Slot
-anywhere = Slot { holds = None, nulls = Useless, stored = False, firm = False, written = False, beside = "" }
+anywhere = Slot { holds = None, typed = None, nulls = Useless, stored = False, firm = False, written = False, beside = "" }
 
 -- | A slot for a type into which SQLite turns other values.
 takes: Class -> String -> Slot
@@ -69,18 +74,18 @@ takes class beside = Slot { ..anywhere, holds = Some class, beside }
 
 -- | A slot for something that's true or not, which is an INTEGER in SQLite.
 condition: Slot
-condition = takes Whole "a condition"
+condition = Slot { ..takes Whole "a condition", typed = Some "Bool" }
 
 -- | What each parameter holds and whether it can be NULL, or why that isn't clear. What the
 -- file says of one can also say what another one holds.
-types-of: Scope -> Option Statement -> List (String, Option Given) -> List (Result String (Class, Bool))
+types-of: Scope -> Option Statement -> List (String, Option Given) -> List (Result String Held)
 types-of scope statement given =
   let all = option/maybe [] (uses (with-types scope (list/filter-map given-type given))) statement
   in map (\(name, one) -> settled name (list/filter-map (\its -> slot-of name its) all) one) given
 
-given-type: (String, Option Given) -> Option (String, (Class, Bool))
+given-type: (String, Option Given) -> Option (String, Held)
 given-type (name, given) = case given of
-  Some one -> Some (name, (one.holds, one.nullable))
+  Some one -> option/map (\holds -> (name, Held { holds, typed = one.typed, nullable = one.nullable })) (class-for one.typed one.holds None)
   None -> None
 
 slot-of: String -> Use -> Option Slot
@@ -214,7 +219,7 @@ holding scope nulls name value =
     known = meant value
     column = and-then (column-at scope.schema) value.origin
   in Slot
-    { ..anywhere, holds = option/or-else known (and-then (\(table, one) -> schema/meant-for table one) column), nulls, firm = option/is-some known
+    { ..anywhere, holds = option/or-else known (and-then (\(table, one) -> schema/meant-for table one) column), typed = value.typed, nulls, firm = option/is-some known
     , beside = case (column, value.origin) of
         (Some found, _) -> full-name found
         (_, Some (table, one)) -> string/concat-all [table, ".", one]
@@ -234,8 +239,20 @@ full-name (table, column) = string/concat-all [table.name, ".", column.name]
 shared: Scope -> Slot -> List Expr -> Slot
 shared scope slot all = if option/is-some slot.holds then slot else
   case list/concat-map (\one -> if is-open one then [] else matching scope slot.nulls one) all of
-    first : more | list/all (\one -> one.holds == first.holds) more -> first
+    first : more | list/all (\one -> one.holds == first.holds) more -> Slot { ..first, typed = only (types-in (first : more)) }
     _ -> slot
+
+-- | The first slot of each type.
+each-type: List Slot -> List Slot
+each-type slots = list/filter-map (\name -> list/find (\one -> one.typed == Some name) slots) (types-in slots)
+
+types-in: List Slot -> List String
+types-in slots = list/nub (list/filter-map (\one -> one.typed) slots)
+
+only: List String -> Option String
+only names = case names of
+  [name] -> Some name
+  _ -> None
 
 is-open: Expr -> Bool
 is-open expr = case expr of
@@ -247,7 +264,7 @@ signed: String -> Slot -> Slot
 signed sign slot = case sign of
   "not" -> condition
   "~" -> takes Whole "~"
-  "-" -> if slot.holds == Some Whole || slot.holds == Some Fraction then slot else anywhere
+  "-" -> if slot.holds == Some Whole || slot.holds == Some Fraction then Slot { ..slot, typed = None } else anywhere
   _ -> slot
 
 -- | The operators whose results are true or not.
@@ -388,7 +405,7 @@ stored-by-name table name = case schema/column-named table name of
 
 stored-in: Table -> Column -> Slot
 stored-in table column = Slot
-  { ..anywhere, holds = schema/meant-for table column, stored = True, firm = option/is-some (schema/holds column), beside = full-name (table, column)
+  { ..anywhere, holds = schema/meant-for table column, typed = (schema/taken column).typed, stored = True, firm = option/is-some (schema/holds column), beside = full-name (table, column)
   -- For a NULL, SQLite can put another value there: the next number, or for an OR REPLACE the
   -- default
   , nulls = if column.value.null then Stored else if column.numbers-rows || option/is-some column.default then Useless else Wrong (full-name (table, column)) }
@@ -397,20 +414,42 @@ stored-in table column = Slot
 
 -- | What a parameter holds and whether it can be NULL, from the slots where it's used and
 -- what the file says of it.
-settled: String -> List Slot -> Option Given -> Result String (Class, Bool)
+settled: String -> List Slot -> Option Given -> Result String Held
 settled name slots given =
   let
     clear = preferred (\one -> one.holds /= Some Anything) (list/filter (\one -> option/is-some one.holds) slots)
     -- Whether it can be NULL, if the file doesn't say
     nullable = list/all allows-null slots && (list/any is-tested slots || is-stored-only (if list/is-empty clear then slots else clear))
-  in case (given, preferred (\one -> one.firm) clear) of
-    (Some said, _) -> case list/find-map (against name said) slots of
+    best = preferred (\one -> one.firm) clear
+  in case given of
+    Some said -> as-said name slots (held-in best) said
+    None -> as-used name best nullable
+
+held-in: List Slot -> Option Class
+held-in slots = case slots of
+  slot : _ -> slot.holds
+  [] -> None
+
+-- | What the file says of a parameter, if that fits each of the slots.
+as-said: String -> List Slot -> Option Class -> Given -> Result String Held
+as-said name slots known said = case class-for said.typed said.holds known of
+  None -> Err (string/concat-all [name, " could hold anything here. Say what SQLite gets for it, as in \"-- takes: ", bare name, " TEXT AS ", option/from "" said.typed, "\""])
+  Some holds ->
+    let its = Held { holds, typed = said.typed, nullable = said.nullable }
+    in case list/find-map (against name its) slots of
       Some why -> Err why
-      None -> Ok (said.holds, said.nullable)
-    (None, []) -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
-    (None, first : rest) -> case list/find (\one -> one.holds /= first.holds) rest of
-      Some other -> Err (string/concat-all [name, " is used with ", what-it-takes first, ", and with ", what-it-takes other])
-      None -> Ok (option/from Anything first.holds, nullable)
+      None -> Ok its
+
+-- | What a parameter is by where it's used.
+as-used: String -> List Slot -> (nullable: Bool) -> Result String Held
+as-used name slots nullable = case slots of
+  [] -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
+  first : rest -> case (list/find (\one -> one.holds /= first.holds) rest, types-in slots) of
+    (Some other, _) -> Err (string/concat-all [name, " is used with ", what-it-takes first, ", and with ", what-it-takes other])
+    (None, one : _ : _) -> Err (string/concat-all
+      [name, " is used with ", string/join (map what-it-takes (each-type slots)) ", and with "
+      , ". Say what it is, as in \"-- takes: ", bare name, " ", one, "\""])
+    (None, types) -> Ok (Held { holds = option/from Anything first.holds, typed = only types, nullable })
 
 -- | Those that something is true of, or all if there are none.
 preferred: (Slot -> Bool) -> List Slot -> List Slot
@@ -437,12 +476,12 @@ is-stored slot = case slot.nulls of
   _ -> False
 
 what-it-takes: Slot -> String
-what-it-takes slot = string/concat-all [slot.beside, ", which takes ", option/maybe "anything" class-name slot.holds]
+what-it-takes slot = string/concat-all [slot.beside, ", which takes ", option/from (option/maybe "anything" class-name slot.holds) slot.typed]
 
 -- | Why what the file says of a parameter doesn't fit a slot where it's used.
-against: String -> Given -> Slot -> Option String
+against: String -> Held -> Slot -> Option String
 against name said slot = case (slot.holds, slot.nulls) of
-  (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", class-name said.holds, ": ", slot.beside, " takes ", class-name holds])
+  (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", type-name said.holds said.typed, ": ", slot.beside, " takes ", class-name holds])
   (_, Wrong what) | said.nullable -> Some (string/concat-all [name, " can't be NULL: ", what, " doesn't take it"])
   _ -> None
 
@@ -453,8 +492,11 @@ suits said is-stored holds =
 
 -- | What's known in a statement whose parameters have types. A program can give a `Value`,
 -- which is what ANY stands for, that is NULL.
-with-types: Scope -> List (String, (Class, Bool)) -> Scope
-with-types scope types = Scope { ..scope, parameters = map (\(name, (holds, nullable)) -> (name, Possible { ..of-class holds, null = nullable || holds == Anything })) types }
+with-types: Scope -> List (String, Held) -> Scope
+with-types scope types = Scope { ..scope, parameters = map (\(name, one) -> (name, value-held one)) types }
+
+value-held: Held -> Possible
+value-held one = Possible { ..if one.typed == Some "Bool" then truth else of-class one.holds, typed = one.typed, null = one.nullable || one.holds == Anything }
 
 -- | A parameter's name without its sign.
 bare: String -> String

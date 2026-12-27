@@ -10,14 +10,14 @@ import text/scan as scan
 
 import checker/describe (Description, Origin)
 import checker/infer (given-by)
-import checker/possible (Possible, claimed, classes, described, meant, unknown)
+import checker/possible (Possible, claimed, classes, could-be, described, meant, unknown)
 import checker/rows (AnyNumber, Count, NoRows)
 import checker/schema as schema
 import checker/scope (Scope)
 import checker/source (Given)
 import checker/syntax (Statement)
 import checker/tokens (and-then, tokens)
-import checker/values (Anything, Class, Fraction, Whole, class-name)
+import checker/values (Anything, Class, Fraction, Held, Whole, class-for, class-name, type-name)
 
 export Known (..), Outcome (..), known, decided
 
@@ -30,7 +30,7 @@ data Known =
   , origin: Option String
   }
 
-data Outcome = { name: String, holds: Class, nullable: Bool }
+data Outcome = { name: String, held: Held }
 
 -- | What's possible for each column, and how many rows there can be. SQLite says how many
 -- columns there are, and for many of them which table's column it is. If that isn't what the
@@ -87,15 +87,19 @@ settled is-one given column =
     quoted = string/concat-all ["column \"", column.name, "\""]
     fits = \holds -> value.any || holds == Anything || list/elem holds (classes value) || (holds == Fraction && list/elem Whole (classes value))
   in case (list/filter (is-about is-one column.name) given, claimed value) of
-    ([], Some (holds, nullable)) -> Ok (Outcome { name = column.name, holds, nullable })
+    ([], Some (holds, nullable)) -> Ok (Outcome { name = column.name, held = Held { holds, typed = value.typed, nullable } })
     ([], None) ->
       if list/is-empty (classes value) then Err (string/concat-all [quoted, " is always NULL. Say what type it has, as in \"-- gives: ", example column.name, "TEXT?\""])
         else Err (string/concat-all
-          [quoted, if can-be == "anything" then " could hold anything" else " can be " <> can-be, ", because ", value.why
+          [quoted, " ", could-be value, ", because ", value.why
           , ". Say what it holds, as in \"-- gives: ", example column.name, class-name column.likely, if value.null then "?" else "", "\""])
-    ([one], _) ->
-      if fits one.holds || list/is-empty (classes value) then Ok (Outcome { name = column.name, holds = one.holds, nullable = one.nullable })
-        else Err (string/concat-all [quoted, " can't be ", class-name one.holds, ": ", option/from "it" column.origin, " holds ", can-be])
+    ([one], found) -> case class-for one.typed one.holds (option/map (\(holds, _) -> holds) found) of
+      None -> Err (string/concat-all
+        [quoted, " ", if list/is-empty (classes value) then "is always NULL" else could-be value, ". Say what SQLite holds there, as in \"-- gives: ", example column.name
+        , class-name column.likely, " AS ", option/from "" one.typed, if one.nullable then "?" else "", "\""])
+      Some holds ->
+        if fits holds || list/is-empty (classes value) then Ok (Outcome { name = column.name, held = Held { holds, typed = one.typed, nullable = one.nullable } })
+          else Err (string/concat-all [quoted, " can't be ", type-name holds one.typed, ": ", option/from "it" column.origin, " holds ", can-be])
     _ -> Err (string/concat-all [quoted, " is described twice"])
 
 -- | Whether something that the file says is about a column, which needs no name if it's alone.

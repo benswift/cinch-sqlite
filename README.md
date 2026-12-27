@@ -33,7 +33,7 @@ CREATE TABLE book (
   author INT NOT NULL REFERENCES author,
   title TEXT NOT NULL,
   year INT NOT NULL,
-  is_read INT NOT NULL DEFAULT 0
+  state TEXT NOT NULL DEFAULT 'unread' CHECK (state IN ('unread', 'started', 'read'))
 ) STRICT;
 ```
 
@@ -41,16 +41,18 @@ CREATE TABLE book (
 
 ```sql
 -- table: author
+-- type: author.id AuthorId, book.id BookId
+-- enum: book.state State
 
 -- name: add-book
 INSERT INTO book (author, title, year) VALUES (:author, :title, :year);
 
 -- name: books-by
-SELECT book.id, title, year FROM book JOIN author ON author.id = book.author
+SELECT book.id, title, state FROM book JOIN author ON author.id = book.author
 WHERE name = :author AND year >= :since ORDER BY year;
 
--- name: mark-read
-UPDATE book SET is_read = 1 WHERE id = :id;
+-- name: set-state
+UPDATE book SET state = :state WHERE id = :id;
 
 -- name: shelf
 SELECT name, count(book.id) AS books, max(year) AS latest
@@ -66,14 +68,23 @@ cinch-sqlite books.json --schema schema.sql --statements statements.sql
 
 A Cinch module that names `books.json` has a value for each statement, with
 types for what it takes and gives. `-- table: author` asks for the types of that
-table's rows too:
+table's rows too, and `-- type:` names types that the program has for the
+numbers of authors and books:
 
 ```cinch
-import sqlite (Conn, Error, ReadWrite, Text, Unset)
+import sqlite (Conn, Error, ReadWrite, Stored, Text, Unset)
 import sqlite as sqlite
 import sqlite/reflect
 
 snapshot books = "books.json"
+
+data AuthorId
+  | AuthorId I64
+  deriving (Stored)
+
+data BookId
+  | BookId I64
+  deriving (Stored)
 ```
 
 ```cinch
@@ -89,17 +100,25 @@ fill db = sqlite/transaction db (\_ -> do
     [AddBookParams { author = egan.id, title = "Permutation City", year = 1994 }
     , AddBookParams { author = egan.id, title = "Diaspora", year = 1997 }]
   later <-? sqlite/query db books-by (BooksByParams { author = "Greg Egan", since = 1995 })
-  _ <-? sqlite/exec-each db mark-read (map (\book -> book.id) later)
+  _ <-? sqlite/exec-each db set-state (map (\book -> SetStateParams { id = book.id, state = Read }) later)
   sqlite/query db shelf ())
 ```
 
 A `ShelfRow` has a `name` that's a `String`, `books` as an `I64` and `latest` as
 an `Option I64`. The tool has worked that out from the tables: `latest` is NULL
 for an author without books, and `name` never is. Leaving out the check for a
-missing year, or passing the year as text, is a type error. The type of a
-statement also says how many rows it can give, so `query-opt`, which gives one
-row or none, doesn't take `shelf`. A mistake in the SQL is an error from the
-tool:
+missing year, or passing the year as text, is a type error.
+
+`book.author` is an `AuthorId` as well, because it references `author`, so the
+compiler finds it if a program passes the number of a book there. `State` is
+made from the `CHECK`, with the constructors `Unread`, `Started` and `Read`. A
+`case` that leaves one out doesn't compile. Conditions such as `EXISTS (…)` are
+a `Bool`, and there are types for dates.
+[Types of the program](docs/sql-support.md#types-of-the-program) has the rest.
+
+The type of a statement also says how many rows it can give, so `query-opt`,
+which gives one row or none, doesn't take `shelf`. A mistake in the SQL is an
+error from the tool:
 
 ```
 statements.sql:7: books-by: no such column: titel

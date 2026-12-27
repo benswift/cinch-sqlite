@@ -1,4 +1,5 @@
 -- table: note
+-- type: note.due Day
 
 -- name: tag-note
 INSERT INTO tag (note, name) VALUES (:note, :name);

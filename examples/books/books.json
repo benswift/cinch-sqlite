@@ -1,22 +1,22 @@
 {
   "SqliteSnapshotFact": [
-    {"format":2,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT;\n"}
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT;\n\nCREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  state TEXT NOT NULL DEFAULT 'unread' CHECK (state IN ('unread', 'started', 'read'))\n) STRICT;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
     {"table_name":"author","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Author","value_name":"author","sql":"CREATE TABLE author (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  born INT\n) STRICT"},
-    {"table_name":"book","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"book","sql":"CREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  is_read INT NOT NULL DEFAULT 0\n) STRICT"}
+    {"table_name":"book","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"book","sql":"CREATE TABLE book (\n  id INTEGER PRIMARY KEY,\n  author INT NOT NULL REFERENCES author,\n  title TEXT NOT NULL,\n  year INT NOT NULL,\n  state TEXT NOT NULL DEFAULT 'unread' CHECK (state IN ('unread', 'started', 'read'))\n) STRICT"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"author","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"author","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"author","ordinal":2,"column_name":"born","field_name":"born","declared_type":"INT","holds":"INTEGER","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"book","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"book","ordinal":1,"column_name":"author","field_name":"author","declared_type":"INT","holds":"INTEGER","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"book","ordinal":2,"column_name":"title","field_name":"title","declared_type":"TEXT","holds":"TEXT","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"book","ordinal":3,"column_name":"year","field_name":"year","declared_type":"INT","holds":"INTEGER","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"book","ordinal":4,"column_name":"is_read","field_name":"is-read","declared_type":"INT","holds":"INTEGER","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":true,"default_sql":"0","is_generated":false,"is_hidden":false}
+    {"table_name":"author","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"AuthorId","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"author","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"author","ordinal":2,"column_name":"born","field_name":"born","declared_type":"INT","holds":"INTEGER","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"BookId","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":1,"column_name":"author","field_name":"author","declared_type":"INT","holds":"INTEGER","type_name":"AuthorId","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":2,"column_name":"title","field_name":"title","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":3,"column_name":"year","field_name":"year","declared_type":"INT","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"book","ordinal":4,"column_name":"state","field_name":"state","declared_type":"TEXT","holds":"TEXT","type_name":"State","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":true,"default_sql":"'unread'","is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
     {"index_name":"sqlite_autoindex_author_1","table_name":"author","is_unique":true,"is_partial":false,"origin":"unique","sql":""}
@@ -27,26 +27,39 @@
   "SqliteForeignKeyFact": [
     {"table_name":"book","key_number":0,"ordinal":0,"column_name":"author","parent_table":"author","parent_column":"","on_update":"NO ACTION","on_delete":"NO ACTION"}
   ],
+  "SqliteTypeFact": [
+    {"type_name":"AuthorId","named_for":"author.id"},
+    {"type_name":"BookId","named_for":"book.id"}
+  ],
+  "SqliteEnumFact": [
+    {"type_name":"State","table_name":"book","column_name":"state"}
+  ],
+  "SqliteEnumValueFact": [
+    {"type_name":"State","ordinal":0,"constructor_name":"Unread","label":"unread"},
+    {"type_name":"State","ordinal":1,"constructor_name":"Started","label":"started"},
+    {"type_name":"State","ordinal":2,"constructor_name":"Read","label":"read"}
+  ],
   "SqliteStatementFact": [
     {"statement_name":"add-book","reads_only":false,"rows":"none","params_type":"AddBookParams","row_type":"","makes_row":false,"sql":"INSERT INTO book (author, title, year) VALUES (:author, :title, :year)"},
-    {"statement_name":"books-by","reads_only":true,"rows":"many","params_type":"BooksByParams","row_type":"BooksByRow","makes_row":true,"sql":"SELECT book.id, title, year FROM book JOIN author ON author.id = book.author\nWHERE name = :author AND year >= :since ORDER BY year"},
-    {"statement_name":"mark-read","reads_only":false,"rows":"none","params_type":"","row_type":"","makes_row":false,"sql":"UPDATE book SET is_read = 1 WHERE id = :id"},
+    {"statement_name":"books-by","reads_only":true,"rows":"many","params_type":"BooksByParams","row_type":"BooksByRow","makes_row":true,"sql":"SELECT book.id, title, state FROM book JOIN author ON author.id = book.author\nWHERE name = :author AND year >= :since ORDER BY year"},
+    {"statement_name":"set-state","reads_only":false,"rows":"none","params_type":"SetStateParams","row_type":"","makes_row":false,"sql":"UPDATE book SET state = :state WHERE id = :id"},
     {"statement_name":"shelf","reads_only":true,"rows":"many","params_type":"","row_type":"ShelfRow","makes_row":true,"sql":"SELECT name, count(book.id) AS books, max(year) AS latest\nFROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name"}
   ],
   "SqliteParameterFact": [
-    {"statement_name":"add-book","ordinal":0,"sql_name":":author","field_name":"author","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"add-book","ordinal":1,"sql_name":":title","field_name":"title","holds":"TEXT","is_nullable":false},
-    {"statement_name":"add-book","ordinal":2,"sql_name":":year","field_name":"year","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"books-by","ordinal":0,"sql_name":":author","field_name":"author","holds":"TEXT","is_nullable":false},
-    {"statement_name":"books-by","ordinal":1,"sql_name":":since","field_name":"since","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"mark-read","ordinal":0,"sql_name":":id","field_name":"","holds":"INTEGER","is_nullable":false}
+    {"statement_name":"add-book","ordinal":0,"sql_name":":author","field_name":"author","holds":"INTEGER","type_name":"AuthorId","is_nullable":false},
+    {"statement_name":"add-book","ordinal":1,"sql_name":":title","field_name":"title","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"add-book","ordinal":2,"sql_name":":year","field_name":"year","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"statement_name":"books-by","ordinal":0,"sql_name":":author","field_name":"author","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"books-by","ordinal":1,"sql_name":":since","field_name":"since","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"statement_name":"set-state","ordinal":0,"sql_name":":state","field_name":"state","holds":"TEXT","type_name":"State","is_nullable":false},
+    {"statement_name":"set-state","ordinal":1,"sql_name":":id","field_name":"id","holds":"INTEGER","type_name":"BookId","is_nullable":false}
   ],
   "SqliteResultFact": [
-    {"statement_name":"books-by","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"books-by","ordinal":1,"sql_name":"title","field_name":"title","holds":"TEXT","is_nullable":false},
-    {"statement_name":"books-by","ordinal":2,"sql_name":"year","field_name":"year","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"shelf","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","is_nullable":false},
-    {"statement_name":"shelf","ordinal":1,"sql_name":"books","field_name":"books","holds":"INTEGER","is_nullable":false},
-    {"statement_name":"shelf","ordinal":2,"sql_name":"latest","field_name":"latest","holds":"INTEGER","is_nullable":true}
+    {"statement_name":"books-by","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","type_name":"BookId","is_nullable":false},
+    {"statement_name":"books-by","ordinal":1,"sql_name":"title","field_name":"title","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"books-by","ordinal":2,"sql_name":"state","field_name":"state","holds":"TEXT","type_name":"State","is_nullable":false},
+    {"statement_name":"shelf","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"shelf","ordinal":1,"sql_name":"books","field_name":"books","holds":"INTEGER","type_name":"","is_nullable":false},
+    {"statement_name":"shelf","ordinal":2,"sql_name":"latest","field_name":"latest","holds":"INTEGER","type_name":"","is_nullable":true}
   ]
 }

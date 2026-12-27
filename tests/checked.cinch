@@ -97,7 +97,7 @@ statements db = do
      , assert-list "two statements with one record" ["Ada", "Bob", "Cy"] (map name-of (list/append same young))
      , assert-list "a parameter that's NULL" [1] nickless
      , assert-list "and one that isn't" [3] nicked
-     , assert-list "EXISTS" [1, 0] [friendly, alone]
+     , assert-list "EXISTS" [True, False] [friendly, alone]
      , assert-list "a WITH" ["Ada"] further
      , assert-list "a NULL that stands for any name, on the second page" [3] anybody
      , assert-list "a name" [3] somebody

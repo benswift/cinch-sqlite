@@ -10,6 +10,7 @@ export SqliteSnapshotFact (..), SqliteMigrationFact (..), SqliteShapeFact (..)
 export SqliteTableFact (..), SqliteColumnFact (..)
 export SqliteIndexFact (..), SqliteIndexColumnFact (..), SqliteForeignKeyFact (..)
 export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
+export SqliteTypeFact (..), SqliteEnumFact (..), SqliteEnumValueFact (..)
 
 -- | One for each snapshot, with the SQL of the whole schema. The format changes when a new
 -- version of the library can't read what an older `cinch-sqlite` wrote.
@@ -34,12 +35,13 @@ meta table SqliteTableFact =
   { snapshot_module: ModulePath, table_name: String, kind: String, is_strict: Bool, has_rowid: Bool, types_name: String, value_name: String, sql: String }
 
 -- | `holds` is the type of the values that aren't NULL, and empty if SQLite doesn't enforce
--- one. `key_position` counts from 1 in the primary key, and is 0 outside it. A column with
+-- one. `type_name` is the type of the program that they are, and empty if there's none, also in
+-- the facts below. `key_position` counts from 1 in the primary key, and is 0 outside it. A column with
 -- `numbers_rows` is another name for the rowid.
 #[key(snapshot_module, table_name, ordinal)]
 meta table SqliteColumnFact =
   { snapshot_module: ModulePath, table_name: String, ordinal: Int, column_name: String, field_name: String, declared_type: String, holds: String
-  , is_nullable: Bool, key_position: Int, numbers_rows: Bool, has_default: Bool, default_sql: String, is_generated: Bool, is_hidden: Bool }
+  , type_name: String, is_nullable: Bool, key_position: Int, numbers_rows: Bool, has_default: Bool, default_sql: String, is_generated: Bool, is_hidden: Bool }
 
 -- | `origin` is `primary key`, `unique` or `index`. Only the last has SQL of its own.
 #[key(snapshot_module, index_name)]
@@ -68,9 +70,22 @@ meta table SqliteStatementFact =
 -- | `sql_name` has the sign before the name, as in `:id`.
 #[key(snapshot_module, statement_name, ordinal)]
 meta table SqliteParameterFact =
-  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, is_nullable: Bool }
+  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }
 
 -- | `sql_name` is empty if the column is an expression without a name.
 #[key(snapshot_module, statement_name, ordinal)]
 meta table SqliteResultFact =
-  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, is_nullable: Bool }
+  { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }
+
+-- | A type that the program has to have. `named_for` is the first column or statement that it
+-- was given for.
+#[key(snapshot_module, type_name)]
+meta table SqliteTypeFact = { snapshot_module: ModulePath, type_name: String, named_for: String }
+
+-- | A type to make of the texts that the CHECK constraint of a column allows.
+#[key(snapshot_module, type_name)]
+meta table SqliteEnumFact = { snapshot_module: ModulePath, type_name: String, table_name: String, column_name: String }
+
+#[key(snapshot_module, type_name, ordinal)]
+meta table SqliteEnumValueFact =
+  { snapshot_module: ModulePath, type_name: String, ordinal: Int, constructor_name: String, label: String }

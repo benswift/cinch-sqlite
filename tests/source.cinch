@@ -1,11 +1,12 @@
 -- Files of named statements, for the checker.
 
 import algebra/semigroup
+import data/option as option
 import data/string as string
 import effect/test (Case, assert-eq)
 
-import checker/source (Asked, Given, Place, Wanted, read, shown)
-import checker/values (class-name)
+import checker/source (Asked, Given, Place, Source, Typing, Wanted, read, shown)
+import checker/values (Class, class-name)
 import support/check (run-cases)
 
 main: [IO] Int
@@ -34,12 +35,68 @@ main = run-cases
             , "SELECT 1;;"
             ] "\n")
       in [assert-eq "no problems" [] (map shown problems)
-         , assert-eq "the tables" ["person 2", "pet 2"] (map (\one -> one.table <> " " <> string/from-nat one.place.line) source.tables)
+         , assert-eq "the tables" ["person 2", "pet 2"] (map wanted source.tables)
          , assert-eq "the statements"
              ["person-by-id 4 7 [id INTEGER] [] SELECT id, name -- not the rest\nFROM person\nWHERE id = :id"
              , "rename/person 13 18 [name TEXT, nick TEXT?, age INTEGER, height REAL, photo BLOB?, old name UTF8, extra ANY] [ANY] UPDATE person SET name = ':;' || :name"
              , "last 19 20 [] [] SELECT 1"]
              (map asked source.statements)])
+  , Case "types of the program" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- type: person.id PersonId, main_page.\"the size\" integer"
+            , "-- type: person.born TEXT AS Date, person.extra any AS Json"
+            , "-- enum: person.state State"
+            , "-- name: born"
+            , "-- takes: born Date?, id PersonId, the flags INTEGER as Flags?"
+            , "-- gives: Date"
+            , "SELECT born FROM person"
+            , "-- type: person.name TEXT"
+            , "-- name: named"
+            , "-- gives: BLOB AS Uuid?"
+            , "SELECT id FROM person"
+            ] "\n")
+      in [assert-eq "no problems" [] (map shown problems)
+         , assert-eq "the columns"
+             ["person.id PersonId 1", "main_page.the size INTEGER 1", "person.born TEXT AS Date 2", "person.extra ANY AS Json 2", "person.state made State 3", "person.name TEXT 8"]
+             (map typing source.types)
+         , assert-eq "the statements"
+             ["born 4 7 [born Date?, id PersonId, the flags INTEGER AS Flags?] [Date] SELECT born FROM person"
+             , "named 9 11 [] [BLOB AS Uuid?] SELECT id FROM person"]
+             (map asked source.statements)])
+  , Case "mistakes in types" (\_ ->
+      let (source, problems) = read "people.sql" (string/join
+            ["-- type: id PersonId"
+            , "-- type: person.id"
+            , "-- type: person.id person_id"
+            , "-- type: person.id PersonId?"
+            , "-- type: person.id I64, person.born String"
+            , "-- type: person.name UTF8"
+            , "-- enum: person.state TEXT"
+            , "-- enum: person.state TEXT AS State"
+            , "-- type: main.person.id PersonId"
+            , "-- name: one"
+            , "-- takes: x F64, y INTEGER AS TEXT, z AS Flags"
+            , "-- gives: x personId, y INTEGR"
+            , "SELECT 1"
+            ] "\n")
+      in [assert-eq "each is reported"
+             ["people.sql:1: \"id PersonId\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:2: \"person.id\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:3: \"person.id person_id\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:4: \"person.id PersonId?\" can't have a ?, because the table says whether a column can be NULL"
+             , "people.sql:5: I64 is called INTEGER here"
+             , "people.sql:5: String is called TEXT here"
+             , "people.sql:6: UTF8 is only for parameters: a column of text is TEXT"
+             , "people.sql:7: \"person.state TEXT\" should be a column and the name of its type, as in \"event.kind Kind\""
+             , "people.sql:8: \"person.state TEXT AS State\" should be a column and the name of its type, as in \"event.kind Kind\""
+             , "people.sql:9: \"main.person.id PersonId\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:11: F64 is called REAL here"
+             , "people.sql:11: \"y INTEGER AS TEXT\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
+             , "people.sql:11: \"z AS Flags\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
+             , "people.sql:12: \"x personId\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
+             , "people.sql:12: \"y INTEGR\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"]
+             (map shown problems)
+         , assert-eq "what can be read is" ["one 10 13 [] [] SELECT 1"] (map asked source.statements)])
   , Case "mistakes in one" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["SELECT 0;"
@@ -54,7 +111,7 @@ main = run-cases
       in [assert-eq "each is reported"
              ["people.sql:1: a statement needs a name before it, as in \"-- name: person-by-id\""
              , "people.sql:2: \"takes:\" has to come between the name of a statement and its SQL"
-             , "people.sql:4: \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, with ? if it can be NULL"
+             , "people.sql:4: \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
              , "people.sql:5: UTF8 is only for parameters: a column of text is TEXT"
              , "people.sql:3: one has no SQL"
              , "people.sql:8: \"gives:\" has to come between the name of a statement and its SQL"
@@ -62,6 +119,9 @@ main = run-cases
              (map shown problems)
          , assert-eq "what can be read is" ["two 6 7 [] [] SELECT 1"] (map asked source.statements)])
   ]
+
+wanted: Wanted -> String
+wanted one = string/concat-all [one.table, " ", string/from-nat one.place.line]
 
 asked: Asked -> String
 asked one = string/concat-all
@@ -75,4 +135,14 @@ given one = string/concat-all
   [case one.name of
       Some name -> name <> " "
       None -> ""
-  , class-name one.holds, if one.nullable then "?" else ""]
+  , type-of one.holds one.typed, if one.nullable then "?" else ""]
+
+typing: Typing -> String
+typing one = string/concat-all
+  [one.table, ".", one.column, if one.is-made then " made " else " ", type-of one.holds one.typed, " ", string/from-nat one.place.line]
+
+type-of: Option Class -> Option String -> String
+type-of holds typed = case (holds, typed) of
+  (Some known, Some name) -> string/concat-all [class-name known, " AS ", name]
+  (Some known, None) -> class-name known
+  (None, _) -> option/from "" typed

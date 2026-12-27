@@ -32,6 +32,14 @@ A column of a table that isn't STRICT can hold any value, so the tool asks what
 a statement gives from it. For a parameter its declared type is enough: it's
 what the author wanted there. `-- takes:` can still say anything.
 
+## Types of the program
+
+If the column has [a type of the program](own-types.md), the parameter has it
+too. In `author = :author` it's an `AuthorId`, and in
+`WHERE :all OR year > 1990` it's a `Bool`. A parameter that's used with two such
+types is an error, because the compiler couldn't find a mistake there any more.
+`-- takes:` settles it.
+
 ## NULL
 
 An `Option` where a NULL does nothing would hide mistakes. In `name = :name` a

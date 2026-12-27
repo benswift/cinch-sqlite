@@ -2,12 +2,22 @@
 
 import data/option as option
 import data/string as string
+import data/time/date (Date)
+import data/time/date as date
 
-import sqlite (Conn, Error, ReadWrite, Unset)
+import sqlite (Conn, Error, ReadWrite, Stored, Unset)
 import sqlite as sqlite
 import sqlite/reflect
 
 snapshot notes = "notes.json"
+
+-- | A date that SQLite has as the number of days since 1970.
+data Day
+  | Day Date
+
+instance Stored Day I64
+  to-stored (Day one) = date/to-epoch-days one
+  from-stored days = option/map (\one -> Day one) (date/from-epoch-days days)
 
 main: [IO] Int
 main = do
@@ -42,7 +52,7 @@ use path = do
 
 add-and-list: Ref (Conn ReadWrite) -> [IO] Result Error (List TaggedRow)
 add-and-list db = sqlite/transaction db (\_ -> do
-  prune <-? sqlite/insert db note-table (NoteNew { id = Unset, text = "Prune the plum tree", due = Some 20820 })
+  prune <-? sqlite/insert db note-table (NoteNew { id = Unset, text = "Prune the plum tree", due = Some (Day (date/constrain 2027 1 2)) })
   _ <-? sqlite/exec-each db tag-note
     [TagNoteParams { note = 1, name = "garden" }
     , TagNoteParams { note = prune.id, name = "garden" }]
@@ -63,7 +73,7 @@ with-first-tables db = do
   sqlite/exec-script db "INSERT INTO note (text, due) VALUES ('Water the lemon tree', '2026-12-28')"
 
 line: TaggedRow -> String
-line row = string/concat-all [row.text, ", day ", option/maybe "unknown" string/from-i64 row.due]
+line row = string/concat-all [row.text, ", ", option/maybe "some day" (\(Day one) -> sqlite/to-stored one) row.due]
 
 say: Int -> List String -> [IO] Int
 say code lines = do

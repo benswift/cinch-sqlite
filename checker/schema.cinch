@@ -20,7 +20,7 @@ import sqlite/ffi as ffi
 
 export Schema (..), Table (..), Shape (..), Column (..), Index (..), Part (..), Reference (..),
   Link (..)
-export Made (..), read, made-by, dump, table-named, column-named, is-same, holds, meant-for,
+export Made (..), read, made-by, dump, table-named, column-named, is-same, taken, holds, meant-for,
   is-for-numbers
 
 data Schema =
@@ -56,6 +56,8 @@ data Column =
   -- ^ how SQLite compares its texts, which it doesn't say for a view
   , value: Possible
   -- ^ what SQLite lets into it
+  , said: Option Possible
+  -- ^ and what a statement takes it to be, if there's more to say
   , key: Nat
   -- ^ its place in the primary key, or 0
   , numbers-rows: Bool
@@ -125,6 +127,7 @@ complete db table = do
     Ok (Column
       { name, declared, collation = "", key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
       , value = Possible { ..option/maybe any of-class class, null = not (required || numbers-rows) }
+      , said = None
       , generated = hidden == 2 || hidden == 3
       , hidden = hidden == 1
       }))) [Text table.name]
@@ -167,11 +170,16 @@ strict-class declared = case scan/string-upcase-ascii declared of
   "ANY" -> Some Anything
   _ -> None
 
--- | What a column always holds if it isn't NULL, where SQLite sees to that.
-holds: Column -> Option Class
-holds column = option/map (\(class, _) -> class) (claimed column.value)
+-- | What a statement can take a column to be.
+taken: Column -> Possible
+taken column = option/from column.value column.said
 
--- | What a column is for, by its declaration. SQLite only insists on that in a STRICT table.
+-- | What a column always holds if it isn't NULL, where SQLite sees to that or a file says so.
+holds: Column -> Option Class
+holds column = option/map (\(class, _) -> class) (claimed (taken column))
+
+-- | What a column is for, if only by its declaration. SQLite only insists on that in a STRICT
+-- table.
 meant-for: Table -> Column -> Option Class
 meant-for table column = if option/is-some (holds column) then holds column
   else if table.shape == Virtual then (if is-searched table && not column.hidden then Some Words else None)
