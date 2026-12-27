@@ -1,0 +1,5 @@
+CREATE TABLE note (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  vector BLOB NOT NULL AS (embed(text)) STORED
+) STRICT;

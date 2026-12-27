@@ -1,0 +1,43 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  vector BLOB NOT NULL AS (embed(text)) STORED\n) STRICT;\n"}
+  ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
+  "SqliteTableFact": [
+    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL,\n  vector BLOB NOT NULL AS (embed(text)) STORED\n) STRICT"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":1,"column_name":"text","field_name":"text","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":2,"column_name":"vector","field_name":"vector","declared_type":"BLOB","holds":"BLOB","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":true,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [],
+  "SqliteIndexColumnFact": [],
+  "SqliteForeignKeyFact": [],
+  "SqliteTypeFact": [],
+  "SqliteFunctionFact": [
+    {"function_name":"embed","field_name":"embed","is_pure":true,"can_fail":false,"repeats":false,"holds":"BLOB","type_name":"","is_nullable":false},
+    {"function_name":"similarity","field_name":"similarity","is_pure":true,"can_fail":true,"repeats":false,"holds":"REAL","type_name":"","is_nullable":false}
+  ],
+  "SqliteArgumentFact": [
+    {"function_name":"embed","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"similarity","ordinal":0,"argument_name":"a","holds":"BLOB","type_name":"","is_nullable":false},
+    {"function_name":"similarity","ordinal":1,"argument_name":"b","holds":"BLOB","type_name":"","is_nullable":false}
+  ],
+  "SqliteEnumFact": [],
+  "SqliteEnumValueFact": [],
+  "SqliteStatementFact": [
+    {"statement_name":"add-note","reads_only":false,"rows":"none","params_type":"","row_type":"","makes_row":false,"sql":"INSERT INTO note (text) VALUES (:text)"},
+    {"statement_name":"closest","reads_only":true,"rows":"many","params_type":"ClosestParams","row_type":"ClosestRow","makes_row":true,"sql":"SELECT text, similarity(vector, embed(:question)) AS score\nFROM note\nWHERE score > 0.15\nORDER BY score DESC\nLIMIT :most"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"add-note","ordinal":0,"sql_name":":text","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":0,"sql_name":":question","field_name":"question","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":1,"sql_name":":most","field_name":"most","holds":"INTEGER","type_name":"","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"closest","ordinal":0,"sql_name":"text","field_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"closest","ordinal":1,"sql_name":"score","field_name":"score","holds":"REAL","type_name":"","is_nullable":false}
+  ]
+}

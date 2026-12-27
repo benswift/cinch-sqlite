@@ -1,0 +1,137 @@
+-- The vectors of examples/vectors: how a text is split into words and pieces, what becomes of
+-- their rows, and one that the model's own library made.
+
+import data/bytes as bytes
+import data/list as list
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert, assert-eq)
+import text/hex as hex
+
+import letters (letters, words)
+import model (Model, embed, from-rows, read, similarity)
+import pieces (pieces, vocabulary)
+import support/check (run-cases)
+
+main: [IO] Int
+main = do
+  found <- read "model"
+  nothing <- read "nowhere"
+  run-cases
+    [Case "the words of a text" (\_ -> split-words)
+    , Case "the pieces of a word" (\_ -> split-into-pieces)
+    , Case "the vector of a text" (\_ -> sums)
+    , Case "how similar two vectors are" (\_ -> similar)
+    , Case "the same as model2vec" (\_ -> as-in-model2vec found)
+    , Case "no model" (\_ -> [assert-eq "the reason" "there's no model to read in the folder nowhere" (reason nothing)])]
+
+reason: Result String Model -> String
+reason found = case found of
+  Ok _ -> "a model"
+  Err why -> why
+
+split-words: List Check
+split-words =
+  let known = letters ()
+  in map (\(text, expected) -> assert-eq text expected (string/join (map string/pack (words known text)) "|"))
+      [("Hello, World!", "hello|,|world|!")
+      , ("don't", "don|'|t")
+      , ("  a \t b\r\nc  ", "a|b|c")
+      , ("Ünïçödé cafe\u{301} ấ", "unicode|cafe|a")
+      , ("İstanbul Straße", "istanbul|straße")
+      , ("ΟΔΟΣ Ώρα", "οδοσ|ωρα")
+      , ("Ёлка Їжак", "елка|іжак")
+      , ("がぎ ポ", "かき|ホ")
+      , ("한국", "\u{1112}\u{1161}\u{11AB}\u{1100}\u{116E}\u{11A8}")
+      , ("你好world、", "你|好|world|、")
+      , ("a\u{0}b\u{7}c\u{200B}d\u{FFFD}e", "abcde")
+      , ("a\u{A0}b\u{3000}c\u{2028}d", "a|b|c|d")
+      , ("a≠b “c”—d", "a|=|b|“|c|”|—|d")
+      , ("€5 a≤b", "€5|a≤b")]
+
+split-into-pieces: List Check
+split-into-pieces =
+  let
+    known = vocabulary [("[UNK]", 0), ("un", 1), ("##aff", 2), ("##able", 3), ("##a", 4), ("unable", 5), ("a", 6), (",", 7), ("##ff", 8), ("##b", 9)]
+    long = string/repeat 100 "a"
+    check = \(text, expected) -> assert-eq text expected (string/join (map string/from-i64 (pieces known text)) " ")
+  in map check
+      [("unaffable", "1 2 3")
+      , ("Unable, un", "5 7 1")
+      , ("a unaf a", "6 6")
+      , ("affable", "6 8 3")
+      , ("unaffected", "")
+      , ("ab un##able", "6 9 1")
+      , ("[UNK]", "")
+      , (long, string/join ("6" : list/replicate 99 "4") " ")
+      , (string/concat long "a", "")]
+
+-- | Rows of four numbers, for the letters a to c.
+rows: List I64
+rows = [1, 2, 3, 4, 10, -20, 30, -40, 0, 0, 0, 0]
+
+of-numbers: List I64 -> Bytes
+of-numbers all = bytes/from-u8s (map wrapping-i64-to-u8 all)
+
+vector-of: String -> List I64
+vector-of text = case from-rows [("a", 0), ("b", 1), ("c", 2)] (of-numbers rows) 4 of
+  Ok known -> numbers (embed known text) 0
+  Err _ -> []
+
+numbers: Bytes -> I64 -> List I64
+numbers vector at =
+  if 0 <= at && at < bytes/len-i64 vector then i8-to-i64 (wrapping-u8-to-i8 (bytes/get-u8-at vector at)) : numbers vector (wrapping-add-i64 at 1) else []
+
+shown: List I64 -> String
+shown all = string/join (map string/from-i64 all) " "
+
+sums: List Check
+sums =
+  [assert-eq "one piece" "32 64 95 127" (shown (vector-of "a"))
+  , assert-eq "the sum of two" "39 -64 116 -127" (shown (vector-of "a b"))
+  , assert-eq "a piece that's there twice" "42 -56 127 -113" (shown (vector-of "a a b"))
+  , assert-eq "nothing known" "0 0 0 0" (shown (vector-of "x"))
+  , assert-eq "zeros" "0 0 0 0" (shown (vector-of "c"))
+  , assert-eq "no more than 8192 pieces" (shown (vector-of "a")) (shown (vector-of (string/concat (string/repeat 8192 "a ") (string/repeat 100 "b "))))
+  , assert "a table of another size" (case from-rows [("a", 0), ("b", 1)] (of-numbers rows) 4 of
+      Ok _ -> False
+      Err _ -> True)
+  , assert "a width that isn't a multiple of four" (case from-rows [("a", 0), ("b", 1)] (of-numbers rows) 6 of
+      Ok _ -> False
+      Err _ -> True)]
+
+similar: List Check
+similar =
+  let compared = \a b -> hundredths (of-numbers a) (of-numbers b)
+  in [assert-eq "the same way" "100" (compared [1, 2, 3, -4] [2, 4, 6, -8])
+    , assert-eq "the other way" "-100" (compared [127, -128, 5, 0] [-127, 127, -5, 0])
+    , assert-eq "a right angle" "0" (compared [1, 0] [0, 1])
+    , assert-eq "half way" "71" (compared [1, 0] [1, 1])
+    , assert-eq "zeros" "0" (compared [0, 0] [1, 1])
+    , assert-eq "nothing" "0" (compared [] [])
+    , assert-eq "different lengths" "one vector has 2 numbers, and the other 3" (compared [1, 1] [1, 1, 1])]
+
+-- | What version 0.13.0 of model2vec gives for the same model and text, scaled in the same way.
+as-in-model2vec: Result String Model -> List Check
+as-in-model2vec found = case found of
+  Err why -> [assert why False]
+  Ok model ->
+    let made = \text -> embed model text
+    in [assert-eq "a vector" expected (hex/encode (made "Frost kills young tomatoes. Cover them on clear nights."))
+      , assert-eq "about the same thing" "30" (hundredths (made "a trip to the vet") (made "The cat is due for her vaccinations on Monday."))
+      , assert-eq "about something else" "-3" (hundredths (made "a trip to the vet") (made "The boiler gets its yearly service in March."))]
+
+expected: String
+expected = string/concat-all
+  ["09f026edbbd01c51222f1e03220abd2c354bde44effb0918e2fd1d101debea754e18ace0d7ca21251ef79b322b35"
+  , "3c0337d4042481d7ede10bc73507ec250249eae8ff1ffbd0fe03def067479ec94418f70cfd149f19f5e1eee3140a"
+  , "f1e6f09130f045d530df1d05c7ccf30feede4d1dee4128d7b4ec2e2406ed18fae3ca4e0af1e5d2ea2c122e1407d4"
+  , "0020eef5e94429d2e830d0ead6eae3295896172e01e6290d2fd5b0081ae5052b4fece0dd10d813cb16292bd8d90a"
+  , "9605b7436943e7ffdc14e8f8fde9f7fbc44f1bade4c9cd190d034ff6dc03c2bd13dbf2d4e823e30101d724b5d9b1"
+  , "34ebedf92704daf70caff22426c9d0cf4f09fe9bcafbc00305be"]
+
+-- | How similar two vectors are, in hundredths.
+hundredths: Bytes -> Bytes -> String
+hundredths a b = case similarity a b of
+  Ok score -> string/from-i64 (saturating-f64-to-i64 (round-f64 (mul-f64 score 100.0)))
+  Err why -> why

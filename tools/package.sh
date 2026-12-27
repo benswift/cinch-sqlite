@@ -17,6 +17,7 @@ for example in examples/*/; do
     project=$root/$name
     mkdir "$project"
     cp "$example"*.cinch "$example"*.json "$project"
+    [ ! -d "${example}model" ] || cp -R "${example}model" "$project"
     {
         printf 'schema = 2\nname = "example/%s"\nversion = "0.1.0"\n' "$name"
         (cd "$example" && printf 'modules = [%s]\n\n' "$(printf '{ path = "%s" }, ' ./*.cinch | sed 's|\./||g; s/, $//')")

@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OWN = [ROOT / "src", ROOT, ROOT / "tests"]
+OWN = [ROOT / "src", ROOT, ROOT / "tests", *ROOT.glob("examples/*")]
 LIBRARY = ROOT / ".work/cinch/packages/stdlib"
 STAGE3 = ROOT / ".work/cinch/build/bootstrap/stage3"
 SQLITE = ROOT / ".work/sqlite3.o"
@@ -97,6 +97,7 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
             notes = [p.read_text() for p in folder.glob("*.diagnostics")]
             return "\n".join([built.stdout, built.stderr, *notes]).strip()
         (folder / "files").mkdir()
+        (folder / "files/model").symlink_to(ROOT / "examples/vectors/model")
         if program == TOOL:
             return tool_trouble(folder / "program.exe")
         ran = subprocess.run(

@@ -167,6 +167,24 @@ can't call it, because an index needs the same result for the same row each
 time. [Functions of the program](docs/sql-support.md#functions-of-the-program)
 has the rest.
 
+[examples/vectors](examples/vectors) searches notes by what they're about, which
+SQLite can't do by itself:
+
+```sql
+SELECT text, similarity(vector, embed(:question)) AS score
+FROM note
+WHERE score > 0.15
+ORDER BY score DESC
+LIMIT :most;
+```
+
+The question "a trip to the vet" finds "The cat is due for her vaccinations on
+Monday." `embed` makes a vector of a text with
+[blink-8M](https://huggingface.co/minishlab/blink-8M-int8), a table of 8 MB with
+a row of numbers for each piece of a word, so it doesn't need a GPU. In an
+optimised build that takes 0.4 ms for a text of 1,700 characters, and a search
+through 100,000 vectors takes 0.15 s.
+
 ## Migrations
 
 A program whose databases should outlive a version of it keeps every change to

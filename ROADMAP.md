@@ -40,22 +40,19 @@ library.
 schema and migrations can then call it, and the compiler checks the Cinch
 function against the line. [examples/search](examples/search) ranks documents by
 BM25 with one, and gives the scores of SQLite's own `bm25()`.
+[examples/vectors](examples/vectors) finds texts that are about the same thing,
+which SQLite can't do by itself. Its vectors are those of the model's own
+library.
 
-1. **Vectors**, as an example of something that SQLite doesn't have: `embed`
-   makes a vector of a text and `similarity` compares two, so that a search
-   finds other words for the same thing. The model is
-   [blink-8M](https://huggingface.co/minishlab/blink-8M-int8), a table of 8 MB
-   that needs no GPU. Done when the vectors are those of the model's own
-   library.
-2. **Aggregates.** Done when one with a state of its own works in `GROUP BY` and
+1. **Aggregates.** Done when one with a state of its own works in `GROUP BY` and
    in windows, and nothing is left behind if a statement stops halfway.
-3. **Collations.** Done when a column and an index can be sorted by a Cinch
+2. **Collations.** Done when a column and an index can be sorted by a Cinch
    function.
-4. **Table-valued functions.** Done when a function that gives a list of rows
+3. **Table-valued functions.** Done when a function that gives a list of rows
    can be used in a `FROM`, with checked columns. The example is
    [shimmer](https://huggingface.co/minishlab/shimmer), a model of 1 MB that
    gives the words of a text their weights, which an ordinary table can hold.
-5. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
+4. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
    example with one of each, on Linux and macOS.
 
 These need the compiler that's written in Rust for now. The other one can't keep

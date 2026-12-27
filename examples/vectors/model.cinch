@@ -1,0 +1,158 @@
+-- Vectors of texts, from a model that's a table with a row of numbers for each piece of a word.
+-- Texts that are about the same things have vectors that point the same way.
+
+import data/bytes as bytes
+import data/int as int
+import data/json (JArr, JArrEnd, JNum, JObj, JStr, Json)
+import data/list as list
+import data/machine
+import data/nat (from-i64)
+import data/path as path
+import data/string as string
+import data/wide
+import effect/fs as fs
+import text/json as json
+import text/parse (Failed, Parsed)
+
+import pieces (Vocabulary, pieces, vocabulary)
+
+export Model, read, from-rows, embed, similarity
+
+-- | A row has `width` numbers from -128 to 127, with a byte for each. The sums take four columns
+-- at a time, and `columns` has the first of each four.
+data Model = { known: Vocabulary, rows: Bytes, width: I64, columns: List I64 }
+
+-- | Read a model from a folder with its two files, as its authors publish them, or say what's
+-- wrong. The numbers in the table have to be bytes, as in minishlab/blink-8M-int8.
+read: String -> [IO] Result String Model
+read folder = do
+  tokenizer <- fs/read (path/from-string (string/concat folder "/tokenizer.json"))
+  tensors <- fs/read (path/from-string (string/concat folder "/model.safetensors"))
+  case (tokenizer, tensors) of
+    (Ok names, Ok table) -> case parts names table of
+      Some (all, rows, width) -> from-rows all rows width
+      None -> Err (string/concat "the model isn't a table of bytes with a WordPiece vocabulary: " folder)
+    _ -> Err (string/concat "there's no model to read in the folder " folder)
+
+-- | The names of the pieces, the table and the width of its rows.
+parts: Bytes -> Bytes -> Option (List (String, I64), Bytes, I64)
+parts tokenizer tensors = do
+  (header, rows) <-? header-and-rows tensors
+  whole <-? parsed tokenizer
+  names <-? member whole ["model", "vocab"]
+  kind <-? member header ["embeddings", "dtype"]
+  shape <-? member header ["embeddings", "shape"]
+  case (kind, shape) of
+    (JStr "I8", JArr _ (JArr (JNum width) JArrEnd)) -> do
+      known <-? int/checked-to-i64 width
+      Some (numbered names [], rows, known)
+    _ -> None
+
+-- | A file of tensors has the length of its header in eight bytes, the header, and the numbers.
+-- This reads three of the eight, which is enough for a header of 16 MB.
+header-and-rows: Bytes -> Option (Json, Bytes)
+header-and-rows file =
+  let all = bytes/len file
+  in if 8 <= all then
+      let size = bytes/get file 0 + 256 * bytes/get file 1 + 65536 * bytes/get file 2
+      in if 8 + size <= all then do
+          header <-? parsed (part file 8 size)
+          Some (header, part file (8 + size) (all - (8 + size)))
+        else None
+    else None
+
+part: (at + size <= bytes/len b) => (b: Bytes) -> (at: Nat) -> (size: Nat) -> Bytes
+part b at size =
+  let out = bytes/new size
+      _ = bytes/copy-range out b 0 at size
+  in out
+
+parsed: Bytes -> Option Json
+parsed text = case json/parse-json "the model" text of
+  Parsed found _ -> Some found
+  Failed _ -> None
+
+-- | What an object has at the end of a path of names.
+member: Json -> List String -> Option Json
+member found names = case names of
+  [] -> Some found
+  name : rest -> do
+    next <-? field found name
+    member next rest
+
+field: Json -> String -> Option Json
+field object name = case object of
+  JObj key value others -> if key == name then Some value else field others name
+  _ -> None
+
+numbered: Json -> List (String, I64) -> List (String, I64)
+numbered object so-far = case object of
+  JObj name (JNum number) others -> case int/checked-to-i64 number of
+    Some row -> numbered others ((name, row) : so-far)
+    None -> numbered others so-far
+  _ -> so-far
+
+-- | A model from the names of its pieces, with the numbers of their rows, and its table.
+from-rows: List (String, I64) -> (rows: Bytes) -> (width: I64) -> Result String Model
+from-rows names rows width =
+  let
+    count = list/foldl (\total _ -> wrapping-add-i64 total 1) 0 names
+    fours = wrapping-shr-i64 width 2
+  in if width > 0 && wrapping-mul-i64 fours 4 == width && wrapping-mul-i64 count width == bytes/len-i64 rows then
+      Ok (Model { known = vocabulary names, rows, width, columns = map (\at -> wrapping-mul-i64 at 4) (from-to 0 fours) })
+    else Err "the model's table doesn't fit its vocabulary"
+
+from-to: I64 -> I64 -> List I64
+from-to at end = if at < end then at : from-to (wrapping-add-i64 at 1) end else []
+
+-- | The vector of a text, with a byte for each number. It's the sum of the rows of the text's
+-- pieces, scaled so that the largest number is 127. Like the model's own library, this only
+-- looks at the first 49,152 characters, and at the first 8,192 pieces of those.
+embed: Model -> String -> Bytes
+embed model text =
+  let
+    starts = map (\number -> wrapping-mul-i64 number model.width) (list/take 8192 (pieces model.known (string/slice text 0 49152)))
+    sums = list/concat-map (\column -> four-numbers (sums-of model.rows starts column 0)) model.columns
+    largest = list/foldl (\most sum -> maximum-f64 most (abs-f64 sum)) 1.0 sums
+  in bytes/from-u8s (map (\sum -> to-byte (mul-f64 sum (div-f64 127.0 largest))) sums)
+
+to-byte: F64 -> U8
+to-byte number = wrapping-i64-to-u8 (saturating-f64-to-i64 (round-f64 number))
+
+-- | The sums of four columns, over the rows that start at some places.
+sums-of: Bytes -> (starts: List I64) -> (column: I64) -> (total: U128) -> U128
+sums-of rows starts column total = case starts of
+  [] -> total
+  start : rest ->
+    let at = wrapping-add-i64 start column
+        four = if 0 <= at && from-i64 at + 4 <= bytes/len rows then spread (bytes/load-le32-at rows at) else 0
+    in sums-of rows rest column (simd-u32x4-add total four)
+
+-- | Four numbers of 8 bits as four numbers of 32 bits.
+spread: U32 -> U128
+spread four = simd-i32x4-ashr (simd-u32x4-pack (wrapping-shl-u32 four 24) (wrapping-shl-u32 four 16) (wrapping-shl-u32 four 8) four) 24
+
+four-numbers: U128 -> List F64
+four-numbers four = map (\bits -> i32-to-f64 (wrapping-u32-to-i32 (wrapping-u128-to-u32 (wrapping-shr-u128 four bits)))) [0, 32, 64, 96]
+
+-- | The cosine of the angle between two vectors: 1 if they point the same way, and about 0 if
+-- they have nothing to do with each other.
+similarity: Bytes -> Bytes -> Result String F64
+similarity a b =
+  if bytes/len-i64 a == bytes/len-i64 b then Ok (cosine a b 0 0 0 0)
+  else Err (string/concat-all ["one vector has ", string/from-i64 (bytes/len-i64 a), " numbers, and the other ", string/from-i64 (bytes/len-i64 b)])
+
+cosine: Bytes -> Bytes -> (at: I64) -> (both: I64) -> (first: I64) -> (second: I64) -> F64
+cosine a b at both first second =
+  if 0 <= at && at < bytes/len-i64 a && at < bytes/len-i64 b then
+    let x = signed (bytes/get-u8-at a at)
+        y = signed (bytes/get-u8-at b at)
+    in cosine a b (wrapping-add-i64 at 1) (wrapping-add-i64 both (times x y)) (wrapping-add-i64 first (times x x)) (wrapping-add-i64 second (times y y))
+  else if first == 0 || second == 0 then 0.0
+  else div-f64 (i64-to-f64 both) (sqrt-f64 (mul-f64 (i64-to-f64 first) (i64-to-f64 second)))
+
+times: I32 -> I32 -> I64
+times x y = i32-to-i64 (wrapping-mul-i32 x y)
+
+signed: U8 -> I32
+signed byte = i8-to-i32 (wrapping-u8-to-i8 byte)

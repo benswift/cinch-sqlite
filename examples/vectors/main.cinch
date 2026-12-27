@@ -1,0 +1,72 @@
+-- A search by what a text is about. It also finds notes that have none of the words in the
+-- question. SQL calls functions in Cinch to make the vectors and to compare them.
+--
+-- The folder `model` only knows the words in this file. For others, download model.safetensors
+-- and tokenizer.json from https://huggingface.co/minishlab/blink-8M-int8 into a folder, and
+-- give its name as an argument.
+
+import data/list as list
+import data/string as string
+import effect/process as process
+
+import model (Model, embed, read, similarity)
+import sqlite (Conn, Error, ReadWrite)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot vectors = "vectors.json"
+
+main: [IO] Int
+main = do
+  given <- process/args
+  found <- read (case given of
+    Ok (folder : _) -> folder
+    _ -> "model")
+  case found of
+    Err why -> say 1 [why]
+    Ok model -> do
+      outcome <- fill-and-search model
+      case outcome of
+        Ok lines -> say 0 lines
+        Err failed -> say 1 [sqlite/explain failed]
+
+fill-and-search: Model -> [IO] Result Error (List String)
+fill-and-search model = do
+  db <-? sqlite/open-in-memory
+  found <- answers (borrow db) model
+  sqlite/close db
+  found
+
+answers: Ref (Conn ReadWrite) -> Model -> [IO] Result Error (List String)
+answers db model = do
+  _ <-? add-functions db (functions (Functions { embed = \text -> embed model text, similarity }))
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/exec-each db add-note notes
+  each-asked db questions
+
+each-asked: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List String)
+each-asked db all = case all of
+  [] -> Ok []
+  question : rest -> do
+    found <-? sqlite/query db closest (ClosestParams { question, most = 2 })
+    others <-? each-asked db rest
+    Ok (list/append (string/concat question ":" : map (\row -> string/concat "  " row.text) found) others)
+
+notes: List String
+notes =
+  ["Prune the plum trees in summer, when it's dry."
+  , "The boiler gets its yearly service in March."
+  , "The password of the router is on the back of it."
+  , "The cat is due for her vaccinations on Monday."
+  , "Renew the insurance of the car before June."
+  , "Frost kills young tomatoes. Cover them on clear nights."
+  , "The dentist moved to the building next to the bank."]
+
+questions: List String
+questions = ["a trip to the vet", "is the heating all right?", "wifi", "my teeth hurt", "gardening"]
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code

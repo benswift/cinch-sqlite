@@ -1,0 +1,120 @@
+-- The letters of a text as BERT's tokenizer has them: small, and without accents.
+--
+-- They're the same as in the tokenizer that the model's own library uses, except for about 40
+-- rare characters, and for those that Unicode got after version 8.
+
+import data/char as char
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
+import data/list as list
+import data/machine
+import data/string as string
+import data/unicode as unicode
+import data/unicode/names as names
+import text/scan as scan
+
+export Letters, letters, words
+
+-- | What becomes of the letters that Unicode takes apart.
+data Letters = { apart: HashMap Nat (List Char) }
+
+letters: Unit -> Letters
+letters () =
+  let
+    all = list/append (list/concat-map same (scan/string-words accented)) (list/filter-map in-parts (scan/string-words compound))
+  in Letters { apart = list/foldl (\known (code, parts) -> hash-map/insert-nat code parts known) hash-map/empty all }
+
+-- | The words of a text. A mark is a word of its own, and so is a Chinese character.
+words: Letters -> String -> List (List Char)
+words known text = apart-at-spaces (list/concat-map (\c -> plain known c) (string/unpack text)) [] []
+
+apart-at-spaces: List Char -> (word: List Char) -> (before: List (List Char)) -> List (List Char)
+apart-at-spaces text word before = case text of
+  c : rest -> if c == ' ' then apart-at-spaces rest [] (with-word word before) else apart-at-spaces rest (c : word) before
+  [] -> list/reverse (with-word word before)
+
+-- | The letters of the word are in reverse.
+with-word: List Char -> List (List Char) -> List (List Char)
+with-word word before = case word of
+  [] -> before
+  _ -> list/reverse word : before
+
+-- | What a character becomes: nothing, a space, or letters. One that's a word of its own gets a
+-- space on each side.
+plain: Letters -> Char -> List Char
+plain known c =
+  let code = char/code c
+  in case () of
+    _ | code < 128 -> ascii c
+    _ | is-chinese code -> [' ', c, ' ']
+    _ | 0xAC00 <= code && code <= 0xD7A3 -> syllable (code - 0xAC00)
+    _ -> case hash-map/lookup-nat code known.apart of
+      Some parts -> list/concat-map (\part -> if char/code part < 128 then ascii part else other part) parts
+      None -> other c
+
+ascii: Char -> List Char
+ascii c = case () of
+  _ | char/is-ascii-alpha-numeric c -> [char/to-lower-ascii c]
+  _ | c == ' ' || c == '\n' || c == '\t' || c == '\r' -> [' ']
+  _ | c < ' ' || c == '\u{7F}' -> []
+  _ -> [' ', c, ' ']
+
+other: Char -> List Char
+other c = case names/category-of-code (wrapping-u32-to-i32 (char/to-u32 c)) of
+  Some kind | list/elem kind ["Mn", "Cc", "Cf", "Co"] || c == '\u{FFFD}' -> []
+  Some kind | string/has-prefix "Z" kind -> [' ']
+  Some kind | string/has-prefix "P" kind -> [' ', c, ' ']
+  _ -> [unicode/to-lower c]
+
+is-chinese: Nat -> Bool
+is-chinese code = list/any (\(first, last) -> first <= code && code <= last)
+  [(0x4E00, 0x9FFF), (0x3400, 0x4DBF), (0x20000, 0x2A6DF), (0x2A700, 0x2B73F), (0x2B740, 0x2B81F), (0x2B920, 0x2CEAF)
+  , (0xF900, 0xFAFF), (0x2F800, 0x2FA1F)]
+
+-- | A Korean syllable has two or three letters, and Unicode numbers the syllables in their order.
+syllable: Nat -> List Char
+syllable number = list/filter-map char/from-code
+  (0x1100 + number / 588 : 0x1161 + number % 588 / 28 : (if number % 28 == 0 then [] else [0x11A7 + number % 28]))
+
+same: String -> List (Nat, List Char)
+same word = case string/unpack word of
+  letter : rest -> map (\c -> (char/code c, [letter])) rest
+  [] -> []
+
+in-parts: String -> Option (Nat, List Char)
+in-parts word = case string/unpack word of
+  letter : parts -> Some (char/code letter, parts)
+  [] -> None
+
+-- | The first letter of each word is what's left of the others. This leaves out the Chinese
+-- characters that Unicode has twice.
+accented: String
+accented = """
+  ;; <≮ =≠ >≯ `` aÀÁÂÃÄÅàáâãäåĀāĂăĄąǍǎǞǟǠǡǺǻȀȁȂȃȦȧḀḁẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặÅ bḂḃḄḅḆḇ
+  cÇçĆćĈĉĊċČčḈḉ dĎďḊḋḌḍḎḏḐḑḒḓ eÈÉÊËèéêëĒēĔĕĖėĘęĚěȄȅȆȇȨȩḔḕḖḗḘḙḚḛḜḝẸẹẺẻẼẽẾếỀềỂểỄễỆệ fḞḟ
+  gĜĝĞğĠġĢģǦǧǴǵḠḡ hĤĥȞȟḢḣḤḥḦḧḨḩḪḫẖ iÌÍÎÏìíîïĨĩĪīĬĭĮįİǏǐȈȉȊȋḬḭḮḯỈỉỊị jĴĵǰ kĶķǨǩḰḱḲḳḴḵK
+  lĹĺĻļĽľḶḷḸḹḺḻḼḽ mḾḿṀṁṂṃ nÑñŃńŅņŇňǸǹṄṅṆṇṈṉṊṋ
+  oÒÓÔÕÖòóôõöŌōŎŏŐőƠơǑǒǪǫǬǭȌȍȎȏȪȫȬȭȮȯȰȱṌṍṎṏṐṑṒṓỌọỎỏỐốỒồỔổỖỗỘộỚớỜờỞởỠỡỢợ pṔṕṖṗ
+  rŔŕŖŗŘřȐȑȒȓṘṙṚṛṜṝṞṟ sŚśŜŝŞşŠšȘșṠṡṢṣṤṥṦṧṨṩ tŢţŤťȚțṪṫṬṭṮṯṰṱẗ
+  uÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲųƯưǓǔǕǖǗǘǙǚǛǜȔȕȖȗṲṳṴṵṶṷṸṹṺṻỤụỦủỨứỪừỬửỮữỰự vṼṽṾṿ wŴŵẀẁẂẃẄẅẆẇẈẉẘ xẊẋẌẍ
+  yÝýÿŶŷŸȲȳẎẏẙỲỳỴỵỶỷỸỹ zŹźŻżŽžẐẑẒẓẔẕ ¨΅῁῭΅ ´´ ·· æǢǣǼǽ øǾǿ ſẛ ʒǮǯ ʹʹ
+  αΆάἀἁἂἃἄἅἆἇἈἉἊἋἌἍἎἏὰάᾀᾁᾂᾃᾄᾅᾆᾇᾈᾉᾊᾋᾌᾍᾎᾏᾰᾱᾲᾳᾴᾶᾷᾸᾹᾺΆᾼ εΈέἐἑἒἓἔἕἘἙἚἛἜἝὲέῈΈ
+  ηΉήἠἡἢἣἤἥἦἧἨἩἪἫἬἭἮἯὴήᾐᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟῂῃῄῆῇῊΉῌ ιΊΐΪίϊἰἱἲἳἴἵἶἷἸἹἺἻἼἽἾἿὶίιῐῑῒΐῖῗῘῙῚΊ
+  οΌόὀὁὂὃὄὅὈὉὊὋὌὍὸόῸΌ ρῤῥῬ υΎΫΰϋύὐὑὒὓὔὕὖὗὙὛὝὟὺύῠῡῢΰῦῧῨῩῪΎ
+  ωΏώὠὡὢὣὤὥὦὧὨὩὪὫὬὭὮὯὼώᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯῲῳῴῶῷῺΏῼΩ ϒϓϔ аӐӑӒӓ гЃѓ еЀЁѐёӖӗ жӁӂӜӝ зӞӟ иЍЙйѝӢӣӤӥ кЌќ
+  оӦӧ уЎўӮӯӰӱӲӳ чӴӵ ыӸӹ эӬӭ іЇї ѵѶѷ әӚӛ өӪӫ אאַאָאּ בבּבֿ גגּ דדּ ההּ ווּוֹ זזּ טטּ ייִיּ ךךּ ככּכֿ ללּ ממּ ננּ ססּ
+  ףףּ פפּפֿ צצּ קקּ ררּ ששׁשׂשּׁשּׂשּ תתּ ײײַ اآأإ وؤ يئ ہۂ ےۓ ەۀ कक़ खख़ गग़ जज़ डड़ ढढ़ नऩ फफ़ यय़ रऱ ळऴ ডড় ঢঢ় যয়
+  ਖਖ਼ ਗਗ਼ ਜਜ਼ ਫਫ਼ ਲਲ਼ ਸਸ਼ ଡଡ଼ ଢଢ଼ େୈ ೂೊ ೕೀೇ ೖೈ ෙේ ཀཀྵ གགྷ ཌཌྷ དདྷ བབྷ ཛཛྷ ဥဦ ᬵᬻᬽᭃ ᾿῍῎῏ ῾῝῞῟ ←↚ →↛ ↔↮
+  ⇐⇍ ⇒⇏ ⇔⇎ ∃∄ ∈∉ ∋∌ ∣∤ ∥∦ ∼≁ ≃≄ ≅≇ ≈≉ ≍≭ ≡≢ ≤≰ ≥≱ ≲≴ ≳≵ ≶≸ ≷≹ ≺⊀ ≻⊁ ≼⋠ ≽⋡ ⊂⊄ ⊃⊅ ⊆⊈ ⊇⊉ ⊑⋢ ⊒⋣ ⊢⊬
+  ⊨⊭ ⊩⊮ ⊫⊯ ⊲⋪ ⊳⋫ ⊴⋬ ⊵⋭ ⫝⫝̸ 〈〈 〉〉 うゔ かが きぎ くぐ けげ こご さざ しじ すず せぜ そぞ ただ ちぢ つづ てで とど はばぱ ひびぴ ふぶぷ
+  へべぺ ほぼぽ ゝゞ ウヴ カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ ワヷ ヰヸ ヱヹ ヲヺ
+  ヽヾ 𐗒𐗉 𐗚𐗤 𑂙𑂚 𑂛𑂜 𑂥𑂫 𑎄𑎅 𑒹𑒻
+  """
+
+-- | The first letter of each word becomes the others.
+compound: String
+compound = """
+  োো ৌৌ ୋୋ ୌୌ ஔஔ ொொ ோோ ௌௌ ೋೂೕ ൊൊ ോോ ൌൌ ොො ෝො ෞෞ ᬆᬆ ᬈᬈ ᬊᬊ ᬌᬌ ᬎᬎ ᬒᬒ ᭀᭀ ᭁᭁ
+  𑍋𑍋 𑍌𑍌 𑎃𑎃 𑎎𑎎 𑎑𑎑 𑏅𑏅 𑏇𑏇 𑏈𑏈 𑒼𑒼 𑒾𑒾 𑖺𑖺 𑖻𑖻 𑤸𑤸 𖵨𖵨 𖵩𖵩 𖵪𖵪 𝅗𝅥𝅗𝅥 𝅘𝅥𝅘𝅥 𝅘𝅥𝅮𝅘𝅥𝅮 𝅘𝅥𝅯𝅘𝅥𝅯 𝅘𝅥𝅰𝅘𝅥𝅰 𝅘𝅥𝅱𝅘𝅥𝅱
+  𝅘𝅥𝅲𝅘𝅥𝅲 𝆹𝅥𝆹𝅥 𝆺𝅥𝆺𝅥 𝆹𝅥𝅮𝆹𝅥𝅮 𝆺𝅥𝅮𝆺𝅥𝅮 𝆹𝅥𝅯𝆹𝅥𝅯 𝆺𝅥𝅯𝆺𝅥𝅯
+  """
