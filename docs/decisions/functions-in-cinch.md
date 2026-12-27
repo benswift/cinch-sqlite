@@ -105,12 +105,12 @@ program, so one module can serve both. `start` takes what `add-functions` takes,
 and does the rest of what SQLite asks of an extension.
 
 Its functions run on a stack of their own. On the 8 MB that a thread usually
-has, a median of 300,000 numbers crashed Python: the median asks for the length
-of a list, and `list/length-nat` calls itself for each element. The author can't
-be expected to know which functions of Cinch's library do that. The second stack
-sets aside 1 GiB of addresses for each thread, which costs nothing until a
-function needs them. Memory that one has used stays with the thread until it
-ends. Changing stacks takes less than 10 ns.
+has, a median of 300,000 numbers crashed Python, because the median asks for the
+length of a list, and `list/length-nat` calls itself for each element. The
+author can't be expected to know which functions of Cinch's library do that. The
+second stack sets aside 1 GiB of addresses for each thread, which costs nothing
+until a function needs them. Memory that one has used stays with the thread
+until it ends. Changing stacks takes less than 10 ns.
 
 The library is never unloaded, because Cinch's runtime isn't made for that.
 

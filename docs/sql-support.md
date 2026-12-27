@@ -274,8 +274,8 @@ function without a declaration.
   gives the same for the same arguments, which an index and a generated column
   need. If the arguments are constants or parameters, a statement calls it once,
   whatever the number of rows. One with `[IO]` is for statements alone.
-- A name stands for one function. It can't be one that SQLite has, and it
-  doesn't tell small letters from capitals.
+- A name stands for one function. It can't be one that SQLite has. Capitals and
+  small letters count as the same.
 - `a REGEXP b` calls `regexp(b, a)`, which SQLite doesn't have. With
   `-- function: regexp(pattern TEXT, text TEXT) Bool` the program provides it.
 
