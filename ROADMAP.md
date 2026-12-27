@@ -29,6 +29,29 @@ done.
   [podunk](https://github.com/benswift/podunk) can't be made again. Its
   migrations bring a database from each of its versions up to date.
 
+## Now: M9, extensions
+
+Functions for SQL that are written in Cinch. A program can add them to its own
+connections, and any program that uses SQLite can load them from a shared
+library. A line in a `.sql` file such as `-- function: slug(TEXT) TEXT` says
+what one takes and gives. The tool then knows it in statements, in the schema
+and in migrations, and the compiler checks the Cinch function against it.
+
+1. **Functions of one row.** Done when statements, a schema and migrations with
+   a declared function are checked, when a pure one can be used in an index and
+   one with effects can't, and when a function of another type doesn't compile.
+2. **Aggregates.** Done when one with a state of its own works in `GROUP BY` and
+   in windows, and nothing is left behind if a statement stops halfway.
+3. **Collations.** Done when a column and an index can be sorted by a Cinch
+   function.
+4. **Table-valued functions.** Done when a function that gives a list of rows
+   can be used in a `FROM`, with checked columns.
+5. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
+   example with one of each, on Linux and macOS.
+
+These need the compiler that's written in Rust for now. The other one can't keep
+a Cinch value in C's memory yet.
+
 ## Later
 
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
@@ -43,5 +66,5 @@ done.
 - **Comparisons that are never true.** The tool knows the texts of a CHECK, so
   it could report `state = 'raed'`.
 - **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in
-  parts, backup in steps, interrupting from another task, SQL functions written
-  in Cinch, and the package itself.
+  parts, backup in steps, interrupting from another task, and the package
+  itself.
