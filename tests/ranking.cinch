@@ -1,0 +1,81 @@
+-- The ranking of examples/search, compared with that of SQLite's FTS5 on made-up texts.
+
+import data/machine
+import data/string as string
+import effect/test (Case, Check, assert)
+
+import ranking (score, word-count, words)
+import sqlite (Conn, Error, Integer, ReadWrite, Text, Unset)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+import support/check (in-memory, run-cases)
+
+snapshot search = "search.json"
+
+main: [IO] Int
+main = do
+  same <- in-memory "the same scores as FTS5" compared
+  run-cases [same]
+
+compared: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+compared db = do
+  _ <-? add-functions db (functions (Functions { word-count, score = score 1.2 0.75 }))
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/exec-script db "CREATE VIRTUAL TABLE indexed USING fts5 (body)"
+  _ <-? sqlite/transaction db (\_ -> add-each db 400 1)
+  each db ["w0", "w3 w7", "w30", "w1 w1", "w5 w20 w39", "nothing"]
+
+each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Check)
+each db questions = case questions of
+  [] -> Ok []
+  question : rest -> do
+    let asked = words question
+    here <-? is-same db asked
+    others <-? each db rest
+    Ok (assert question here : others)
+
+-- | Whether both find the same texts, with the same scores.
+is-same: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Bool
+is-same db asked = sqlite/query-one db (sqlite/dynamic """
+  WITH
+    asked (word, documents) AS MATERIALIZED (SELECT value, (SELECT count(*) FROM posting WHERE word = value) FROM json_each(?)),
+    everything (documents, average) AS (SELECT count(*), avg(length) FROM document),
+    ours (document, score) AS (
+      SELECT document.id, total(score(count, length, average, everything.documents, asked.documents))
+      FROM everything, asked JOIN posting USING (word) JOIN document ON document.id = document
+      GROUP BY document.id),
+    theirs (document, score) AS MATERIALIZED (SELECT rowid, -bm25(indexed) FROM indexed WHERE indexed MATCH ?)
+  SELECT count(*) = count(ours.score) AND count(*) = count(theirs.score) AND coalesce(max(abs(ours.score - theirs.score)) < 1e-9, TRUE)
+  FROM ours FULL JOIN theirs USING (document)
+  """ (\row -> do
+  same <-? sqlite/integer row 0
+  Ok (same == 1))) [Text (string/concat-all ["[\"", string/join asked "\", \"", "\"]"]), Text (string/join asked " OR ")]
+
+-- | Add so many texts, going by a number that decides what's in them.
+add-each: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error Unit
+add-each db left seed = if left > 0 then do
+    let
+      count = wrapping-add-i64 5 (below 60 (next seed))
+      text = string/join (some-words count (next (next seed))) " "
+    row <-? sqlite/insert db document-table (DocumentNew { id = Unset, title = "", body = text })
+    _ <-? sqlite/exec-each db add-word (map (\word -> AddWordParams { word, document = row.id }) (words text))
+    _ <-? sqlite/exec db (sqlite/command "INSERT INTO indexed (rowid, body) SELECT id, body FROM document WHERE id = ?") [Integer row.id]
+    add-each db (wrapping-sub-i64 left 1) (next (wrapping-add-i64 seed left))
+  else Ok ()
+
+-- | Words from `w0` to `w39`, of which the first are the most frequent.
+some-words: I64 -> I64 -> List String
+some-words left seed = if left > 0 then
+    let
+      other = next seed
+      (one, two) = (below 40 seed, below 40 other)
+    in string/concat "w" (string/from-i64 (if one < two then one else two)) : some-words (wrapping-sub-i64 left 1) (next other)
+  else []
+
+next: I64 -> I64
+next seed = bit-and-i64 (wrapping-add-i64 (wrapping-mul-i64 seed 1103515245) 12345) 2147483647
+
+-- | A number from 0 on that's less than the first one, from the upper bits of the second.
+below: I64 -> I64 -> I64
+below most seed = wrapping-shr-i64 (wrapping-mul-i64 (wrapping-shr-i64 seed 11) most) 20

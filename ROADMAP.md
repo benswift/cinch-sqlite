@@ -33,19 +33,28 @@ done.
 
 Functions for SQL that are written in Cinch. A program can add them to its own
 connections, and any program that uses SQLite can load them from a shared
-library. A line in a `.sql` file such as `-- function: slug(TEXT) TEXT` says
-what one takes and gives. The tool then knows it in statements, in the schema
-and in migrations, and the compiler checks the Cinch function against it.
+library.
 
-1. **Functions of one row.** Done when statements, a schema and migrations with
-   a declared function are checked, when a pure one can be used in an index and
-   one with effects can't, and when a function of another type doesn't compile.
+**Functions of one row** are done. A line in a `.sql` file such as
+`-- function: slug(TEXT) TEXT` says what one takes and gives. Statements, the
+schema and migrations can then call it, and the compiler checks the Cinch
+function against the line. [examples/search](examples/search) ranks documents by
+BM25 with one, and gives the scores of SQLite's own `bm25()`.
+
+1. **Vectors**, as an example of something that SQLite doesn't have: `embed`
+   makes a vector of a text and `similarity` compares two, so that a search
+   finds other words for the same thing. The model is
+   [blink-8M](https://huggingface.co/minishlab/blink-8M-int8), a table of 8 MB
+   that needs no GPU. Done when the vectors are those of the model's own
+   library.
 2. **Aggregates.** Done when one with a state of its own works in `GROUP BY` and
    in windows, and nothing is left behind if a statement stops halfway.
 3. **Collations.** Done when a column and an index can be sorted by a Cinch
    function.
 4. **Table-valued functions.** Done when a function that gives a list of rows
-   can be used in a `FROM`, with checked columns.
+   can be used in a `FROM`, with checked columns. The example is
+   [shimmer](https://huggingface.co/minishlab/shimmer), a model of 1 MB that
+   gives the words of a text their weights, which an ordinary table can hold.
 5. **Loadable extensions.** Done when the `sqlite3` shell and Python load an
    example with one of each, on Linux and macOS.
 
@@ -65,6 +74,9 @@ a Cinch value in C's memory yet.
   use a database, and its protocols the order of the calls in a transaction.
 - **Comparisons that are never true.** The tool knows the texts of a CHECK, so
   it could report `state = 'raed'`.
+- **A ranking inside FTS5.** That takes FTS5's own C interface, and would let a
+  Cinch function see where in a text the words of a search are. SQL can already
+  combine `bm25()` with other things, such as an age.
 - **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in
   parts, backup in steps, interrupting from another task, and the package
   itself.

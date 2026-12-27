@@ -127,6 +127,46 @@ statements.sql:7: books-by: no such column: titel
 [docs/sql-support.md](docs/sql-support.md) says what the tool can tell by
 itself, what the comments can say, and how names are made.
 
+## Functions in Cinch
+
+SQL can call functions that are written in Cinch.
+[examples/search](examples/search) ranks what a search finds with one, and
+`statements.sql` says what it takes and gives:
+
+```sql
+-- function: word_count(body TEXT) INTEGER
+-- function: score(count INTEGER, length INTEGER, average REAL, documents INTEGER, with_word INTEGER) REAL
+```
+
+The schema can use such a function as well:
+
+```sql
+CREATE TABLE document (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  length INTEGER NOT NULL AS (word_count(body)) STORED
+) STRICT;
+```
+
+The compiler makes the type `Functions` from those lines, and the program gives
+the functions to its connection:
+
+```cinch
+-- | Give the connection the functions first, because the schema needs one of them.
+prepare: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+prepare db = do
+  _ <-? add-functions db (functions (Functions { word-count, score = score 1.2 0.75 }))
+  _ <-? sqlite/exec-script db schema
+  Ok ()
+```
+
+A program with a function that's missing, or that has other types, doesn't
+compile. A function with effects needs `[IO]` in its line, and then the schema
+can't call it, because an index needs the same result for the same row each
+time. [Functions of the program](docs/sql-support.md#functions-of-the-program)
+has the rest.
+
 ## Migrations
 
 A program whose databases should outlive a version of it keeps every change to

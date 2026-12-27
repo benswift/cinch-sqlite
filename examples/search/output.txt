@@ -1,0 +1,7 @@
+prune trees:
+  1.080 Apples
+  0.935 Plums
+  0.242 Water
+Frost, tomatoes!:
+  1.704 Frost
+  1.577 Tomatoes

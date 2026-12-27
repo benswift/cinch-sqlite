@@ -18,7 +18,8 @@ for example in examples/*/; do
     mkdir "$project"
     cp "$example"*.cinch "$example"*.json "$project"
     {
-        printf 'schema = 2\nname = "example/%s"\nversion = "0.1.0"\nmodules = [{ path = "main.cinch" }]\n\n' "$name"
+        printf 'schema = 2\nname = "example/%s"\nversion = "0.1.0"\n' "$name"
+        (cd "$example" && printf 'modules = [%s]\n\n' "$(printf '{ path = "%s" }, ' ./*.cinch | sed 's|\./||g; s/, $//')")
         # shellcheck disable=SC2016
         sed -n '/^```toml$/,/^```$/ { /^```/! p; }' README.md | sed "s|\.\./cinch-sqlite|$PWD|"
     } >"$project/package.toml"

@@ -1,0 +1,76 @@
+-- A search in ordinary tables, which ranks what it finds by BM25. The SQL calls two functions
+-- that are written in Cinch, and one of them is also in the schema.
+
+import data/json (JArr, JArrEnd, JStr)
+import data/list as list
+import data/string as string
+import text/json as json
+
+import ranking (score, word-count, words)
+import sqlite (Conn, Error, ReadWrite, Unset)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot search = "search.json"
+
+main: [IO] Int
+main = do
+  outcome <- fill-and-search
+  case outcome of
+    Ok lines -> say 0 lines
+    Err failed -> say 1 [sqlite/explain failed]
+
+fill-and-search: [IO] Result Error (List String)
+fill-and-search = do
+  db <-? sqlite/open-in-memory
+  found <- answers (borrow db)
+  sqlite/close db
+  found
+
+answers: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
+answers db = do
+  _ <-? prepare db
+  _ <-? sqlite/transaction db (\_ -> add-each db documents)
+  pruning <-? asked db "prune trees"
+  frost <-? asked db "Frost, tomatoes!"
+  Ok (list/append pruning frost)
+
+-- | Give the connection the functions first, because the schema needs one of them.
+prepare: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+prepare db = do
+  _ <-? add-functions db (functions (Functions { word-count, score = score 1.2 0.75 }))
+  _ <-? sqlite/exec-script db schema
+  Ok ()
+
+add-each: Ref (Conn ReadWrite) -> List (String, String) -> [IO] Result Error Unit
+add-each db all = case all of
+  [] -> Ok ()
+  (title, body) : rest -> do
+    row <-? sqlite/insert db document-table (DocumentNew { id = Unset, title, body })
+    _ <-? sqlite/exec-each db add-word (map (\word -> AddWordParams { word, document = row.id }) (words body))
+    add-each db rest
+
+asked: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
+asked db question = do
+  let list = json/print (list/foldr (\word rest -> JArr (JStr word) rest) JArrEnd (words question))
+  found <-? sqlite/query db search (SearchParams { words = list, most = 3 })
+  Ok (string/concat question ":" : map line found)
+
+line: SearchRow -> String
+line row = string/concat-all ["  ", row.score, " ", row.title]
+
+documents: List (String, String)
+documents =
+  [("Plums", "Prune plum trees in summer, when it's dry. The cuts heal quickly then.")
+  , ("Apples", "Prune apple trees in winter, while they have no leaves.")
+  , ("Tomatoes", "Plant tomatoes after the last frost. Water them at the roots.")
+  , ("Frost", "Frost kills young tomatoes. Cover them on clear nights.")
+  , ("Compost", "Leaves and grass make good compost. Turn it once a month.")
+  , ("Water", "Water in the morning. Trees need it less often than vegetables do.")
+  , ("Tools", "Clean the shears after use, and sharpen them in winter.")]
+
+say: Int -> List String -> [IO] Int
+say code lines = do
+  _ <- ioWrite (string/to-bytes (string/concat (string/join lines "\n") "\n"))
+  code
