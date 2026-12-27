@@ -122,6 +122,7 @@ statements =
     , "SELECT * FROM label AS a JOIN label AS b ON b.name = a.name WHERE a.id = 1"
     , "SELECT * FROM label AS a JOIN label AS b ON b.code = a.code WHERE a.id = 1"
     , "SELECT * FROM person JOIN label ON label.kind = +person.id WHERE person.id = 1"
+    , "SELECT * FROM person JOIN pet ON pet.id = (SELECT count(*) FROM parted(person.name)) WHERE person.id = 5"
     -- Through views and subqueries
     , "SELECT * FROM named WHERE id = 1"
     , "SELECT * FROM owners WHERE owner = 1"
@@ -243,6 +244,7 @@ statements =
     , "SELECT * FROM person JOIN pet ON pet.id = (SELECT random() % person.id) WHERE person.id = 5"
     , "SELECT * FROM person JOIN pet ON pet.id = (SELECT person.id UNION SELECT abs(random() % 3) LIMIT 1) WHERE person.id = 5"
     , "SELECT * FROM person JOIN pet ON pet.id = (SELECT other.id FROM person AS other WHERE other.id >= person.id LIMIT 1 OFFSET abs(random() % 3)) WHERE person.id = 1"
+    , "SELECT * FROM person JOIN pet ON pet.id = (SELECT count(*) FROM noises() WHERE person.id > 1) WHERE person.id = 5"
     -- Joins
     , "SELECT * FROM person JOIN pet ON pet.owner = person.id WHERE person.id = 1"
     , "SELECT * FROM person, pet WHERE person.id = 1"
