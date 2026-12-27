@@ -94,6 +94,10 @@ the state in between, so Cinch can change a list or a map in place. SQLite
 always asks for the result in the end, even if a statement stops halfway, and
 then the last cell goes.
 
+For a collation, SQLite passes on the word and the two texts. An error can't be
+reported there, so `ordered` has a place for every text: one that isn't UTF-8
+comes after all others, by its bytes.
+
 The compiler that's written in Cinch has no such cells yet. So
 `src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
 other compiler.
@@ -145,6 +149,7 @@ view keeps it inside the function that reads the row.
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
 | `functions`  | knows what SQLite's functions take and give, and those of the program                                         |
 | `declared`   | reads the types of the program's functions, and makes stand-ins for SQLite to call                            |
+| `uses`       | finds views, triggers and foreign keys that fail when something uses them                                     |
 | `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
 | `types`      | gives the columns the program's types, and passes them on by foreign keys                                     |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |

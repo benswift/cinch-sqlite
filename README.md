@@ -194,6 +194,20 @@ with-day run day =
   in Run { last = Some day, days, longest = if days > run.longest then days else run.longest }
 ```
 
+A collation says which of two texts comes first. In
+[examples/helpers](examples/helpers) there's one that takes digits in a row to
+be a number, so that `1.9` comes before `1.10`:
+
+```sql
+-- collation: by_number
+
+-- name: since
+SELECT version FROM release WHERE version >= :version ORDER BY version;
+```
+
+The column has `COLLATE by_number` in the schema, so its index has that order
+too. In Cinch it's a function from two texts to an `Ordering`.
+
 [examples/vectors](examples/vectors) searches notes by what they're about, which
 SQLite can't do by itself:
 

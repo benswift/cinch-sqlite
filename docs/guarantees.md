@@ -37,9 +37,9 @@ And for the statements and tables of a snapshot:
   `CHECK` has to cover all its texts.
 - `query-one` only takes a statement that always gives one row, and `query-opt`
   and `query-each` one that never gives more.
-- A program has a function for each `-- function:`, `-- aggregate:` and
-  `-- window:` of its files, with the types and effects that the line says. A
-  window function has a way to take a row back.
+- A program has a function for each `-- function:`, `-- aggregate:`,
+  `-- window:` and `-- collation:` of its files, with the types and effects that
+  the line says. A window function has a way to take a row back.
 - A new row of a table has every column for which SQLite has no value of its
   own, and can't have one that SQLite computes. Only a table with a primary key
   has `find`, `update` and `delete`.
@@ -50,7 +50,10 @@ And for the statements and tables of a snapshot:
 
 `cinch-sqlite` lets SQLite compile each statement with the schema from your
 files. So a wrong table, column or function is an error there, and so is a row
-with too few values.
+with too few values. SQLite only looks at what's in a view or a trigger when
+something uses it. So the tool also compiles a query of each view, and an
+`INSERT`, an `UPDATE` and a `DELETE` for each table. That finds foreign keys
+that don't fit too.
 
 It gives a column a type only if SQLite can give no other there. That rests on
 four things: SQLite stores nothing else in a STRICT table, it keeps out what a
@@ -142,12 +145,14 @@ something, in a database that has others.
   words of their SQL. A row can also get past a constraint with
   `PRAGMA ignore_check_constraints`. Reading one fails if a value has another
   type than the constraint allows, or if it's a second row.
-- That a connection has the program's functions. SQLite reports one that's
-  missing when it compiles a statement. That can also be a statement that writes
-  to a table with an index on the function.
+- That a connection has the program's functions and collations. SQLite reports
+  one that's missing when it compiles a statement. That can also be a statement
+  that writes to a table with an index on the function.
 - That an index or a stored column has what a function gives now. If you change
-  a function that the schema calls, run `REINDEX`, and update the rows of a
-  table that stores its results.
+  a function or a collation that the schema uses, run `REINDEX`, and update the
+  rows of a table that stores the function's results.
+- That a collation is an order. If it says that `a` comes before `b`, `b` before
+  `c`, and `c` before `a`, SQLite can miss rows in an index.
 - That a window function takes back what it has added. If its two functions
   don't fit together, a window that moves gives wrong results.
 - What `-- takes:` says of a parameter that isn't stored in a column or compared

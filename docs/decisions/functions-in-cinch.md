@@ -68,6 +68,16 @@ tool reads SQLite's listing of each compiled statement (`EXPLAIN`). That shows
 whether a statement takes rows back, and of which function, so the tool needs no
 rules of its own for frames.
 
+## Collations
+
+SQLite relies on an order in every index, and a comparison has no way to report
+an error. So the library doesn't call the function for two texts with the same
+bytes, which are always equal, and sorts those that aren't UTF-8 by itself. The
+library can't check that the function gives an order.
+
+A program that only needs a sorted result can also call a function in the
+`ORDER BY`. SQLite calls that once for each row.
+
 ## Stand-ins
 
 SQLite compiles a statement only if the connection has all its functions, and it
@@ -78,13 +88,20 @@ that a `UNIQUE` index can be tried with rows. For an aggregate that goes for the
 rows of a group. If a migration then fails on such a value, the message says
 that it was made up.
 
+One for a collation compares bytes, so different texts are never equal. `--try`
+works on a copy of a real database, whose indexes have the program's order. A
+search with another order misses rows there, so the copy gets a `REINDEX` first.
+
 ## What it costs
 
 A call takes about 0.1 µs more than one of a function that SQLite has in C, and
 0.3 µs more if the result is a text, which has to be copied. SQLite calls a
 function for each row. If its arguments are constants or parameters, and it has
-no effects, SQLite calls it once for the whole statement. For each row, an
-aggregate takes about 0.2 µs more than `sum`.
+no effects, SQLite calls it once for the whole statement.
+
+For each row, an aggregate takes about 0.2 µs more than `sum`. A collation takes
+about 0.15 µs more than SQLite's own for each comparison, and a sort of 100,000
+rows has 1.7 million of them.
 
 Functions need the compiler that's written in Rust. SQLite holds on to a
 function as a machine word, and only the runtime of that compiler has a way to

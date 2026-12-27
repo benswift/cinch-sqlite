@@ -308,6 +308,28 @@ mean = sqlite/window (0.0, 0)
   `-- aggregate:`.
 - An aggregate can have five arguments at most, and no `[IO]`.
 
+### Collations
+
+`-- collation:` is for an order of texts, and only needs a name:
+
+```sql
+-- collation: by_number
+```
+
+In Cinch that's a `String -> String -> Ordering`. The schema and statements use
+it with `COLLATE by_number`, and it then decides about `ORDER BY`, `<`, `=`,
+`min`, `max`, `DISTINCT`, `GROUP BY`, `UNIQUE` and indexes.
+
+- Texts for which it gives `EQ` are equal in SQL as well. A `UNIQUE` column only
+  takes one of them, and `WHERE version = '1.9'` finds any of them.
+- It has to be an order: if `a` comes before `b`, and `b` before `c`, then `a`
+  comes before `c`. With one that isn't, an index can lack rows.
+- Texts that aren't UTF-8 come after all others.
+- The name can't be one of SQLite's, which are `binary`, `nocase` and `rtrim`,
+  or a word such as `natural`, for which SQL has another use.
+- Any program that uses the table needs the collation. Without it, SQLite
+  reports `no such collation sequence`.
+
 `sqlite/extend` has `add-functions`, and a program imports it by itself, because
 only the compiler that's written in Rust can build it for now. For SQL that's
 put together at run time, `sqlite/function` and `sqlite/action` make a function
@@ -365,5 +387,5 @@ it.
 
 ## Not supported
 
-- Aggregates, collations and table-valued functions of the program's own.
+- Table-valued functions of the program's own.
 - Attached databases. The tool knows only the tables of your schema.
