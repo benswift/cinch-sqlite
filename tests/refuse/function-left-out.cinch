@@ -1,0 +1,14 @@
+-- A program without one of the functions that its files declare.
+-- refuse: record construction is missing field fetched
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot called = "called.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { size = \_ -> 1 }))
+
+main: [IO] Int
+main = 0

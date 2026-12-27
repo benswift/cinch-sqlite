@@ -6,6 +6,7 @@ A Cinch package can't carry C sources, so every program that used such a library
 would have to compile and link them itself.
 
 What it costs: a few reads and writes of memory are inline LLVM in
-[ffi.cinch](../../src/sqlite/ffi.cinch). SQL functions of a program's own and a
-progress handler need SQLite to call Cinch. `foreign export` gives a Cinch function
-a C symbol, which may be enough for that, and hasn't been tried yet.
+[ffi.cinch](../../src/sqlite/ffi.cinch). SQLite also has to call Cinch, for
+[functions of the program](functions-in-cinch.md). `foreign export` gives a
+Cinch function a C symbol, and two lines of assembly find its address, in a form
+for each processor and system. C would do that with an `&`.

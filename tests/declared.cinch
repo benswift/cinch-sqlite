@@ -1,0 +1,152 @@
+-- Functions that the SQL files declare, with the types that the compiler makes for them.
+
+import algebra/semigroup
+import data/list as list
+import data/machine
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import effect/test (Case, Check, assert, assert-eq)
+import text/scan as scan
+
+import sqlite (Conn, Error, Integer, Null, ReadWrite, Real, Stored, Text, Value)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/reflect
+import support/check (assert-list, because, in-memory, run-cases)
+
+snapshot declared = "declared.json"
+
+data PostId
+  | PostId I64
+  deriving (Eq, Stored)
+
+main: [IO] Int
+main = do
+  used <- in-memory "each is called with its types" called
+  stored <- in-memory "in the schema" in-schema
+  wrong <- in-memory "other values than those that are declared" unfit
+  missing <- in-memory "a connection without them" without
+  run-cases [used, stored, wrong, missing]
+
+mine: Functions
+mine = Functions
+  { slug = \title -> string/join (scan/string-words (scan/string-downcase-ascii title)) "-"
+  , or-else = \text other -> option/from other text
+  , word-count = \text -> list/foldl (\count _ -> wrapping-add-i64 count 1) 0 (scan/string-words text)
+  , half = \number -> mul-f64 number 0.5
+  , reversed = \raw -> raw
+  , is-long = \text most -> string/byte-length-i64 text > most
+  , next-day = \day -> date/tomorrow day
+  , other-state = \state -> case state of
+      Draft -> Live
+      Live -> Draft
+  , after = \(PostId id) -> if id < 2 then Some (PostId (wrapping-add-i64 id 1)) else None
+  , joined = \sign all -> string/join (map shown all) sign
+  , checked = \text -> if text == "" then Err "there's no text" else Ok text
+  , counted-up = \_ -> do
+      number <- process-id
+      if number > 0 then 1 else 0
+  , fetched = \address -> do
+      number <- process-id
+      if number > 0 && address == "/" then Ok None else if address == "" then Err "no address" else Ok (Some address)
+  , whatever = \value -> value
+  , regexp = \pattern text -> string/has-prefix pattern text
+  }
+
+foreign import ccall "getpid" process-id: [IO] I32
+
+shown: Value -> String
+shown value = case value of
+  Text words -> words
+  Integer number -> string/from-i64 number
+  Null -> "-"
+  _ -> "?"
+
+called: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+called db = do
+  _ <-? add-functions db (functions mine)
+  _ <-? sqlite/exec-script db schema
+  _ <-? sqlite/exec db add-post (AddPostParams { title = "Hello There World", body = Some "one two" })
+  _ <-? sqlite/exec db add-post (AddPostParams { title = "Second", body = None })
+  found <-? sqlite/query db by-slug "hello-there-world"
+  named <-? sqlite/query db named-posts ()
+  each <-? sqlite/query db of-each 10
+  day <-? sqlite/query-one db tomorrow (date/constrain 2026 12 31)
+  joined <-? sqlite/query db joined-up ()
+  text <-? sqlite/query-one db checked-text "a"
+  empty <- sqlite/query-one db checked-text ""
+  nowhere <-? sqlite/query-one db page "/"
+  somewhere <-? sqlite/query-one db page "/a"
+  no-address <- sqlite/query-one db page ""
+  nothing <-? sqlite/query-one db same Null
+  something <-? sqlite/query-one db same (Integer 5)
+  like <-? sqlite/query db matching "Hello"
+  Ok [assert "by its slug" (map (\row -> row.id) found == [PostId 1])
+     , assert-list "through a view" [("hello-there-world", "one two"), ("second", "Second")] (map (\row -> (row.name, row.text)) named)
+     , assert-list "counted, unless it's NULL" [Some 2, None] (map (\row -> row.words) each)
+     , assert-list "true or not" [True, False] (map (\row -> row.long) each)
+     , assert "a type from a CHECK" (list/all (\row -> row.other == Live) each)
+     , assert "a type of the program" (map (\row -> row.next) each == [Some (PostId 2), None])
+     , assert "with an effect" (list/all (\row -> row.number == 1) each)
+     , assert "a date" (day == Some (date/constrain 2027 1 1))
+     , assert-list "any number of arguments" ["Hello There World 1 one two ?", "Second 2 - ?"] joined
+     , assert-eq "no error" "a" text
+     , because "an error" "there's no text" empty
+     , assert-eq "NULL with an effect" None nowhere
+     , assert-eq "a text with an effect" (Some "/a") somewhere
+     , because "an error with an effect" "no address" no-address
+     , assert-eq "NULL as a value" Null nothing
+     , assert-eq "any value" (Integer 5) something
+     , assert "an operator" (like == [PostId 1])]
+
+in-schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+in-schema db = do
+  _ <-? add-functions db (functions mine)
+  _ <-? sqlite/exec-script db schema
+  first <-? sqlite/insert db post-table (PostNew { id = sqlite/Unset, title = "A Post", body = None, posted = sqlite/Unset, state = sqlite/Unset })
+  again <- sqlite/exec db add-post (AddPostParams { title = "a post", body = None })
+  Ok [assert-eq "computed" "a-post" first.slug
+     , because "a unique index" "UNIQUE constraint failed: index 'post_slug'" again]
+
+-- | SQL that no file has can give a function anything.
+unfit: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+unfit db = do
+  _ <-? add-functions db (functions mine)
+  class <- gives db "slug(5)"
+  raw <- gives db "slug(x'61')"
+  broken <- gives db "slug(CAST(x'FF' AS TEXT))"
+  fraction <- gives db "is_long('a', 2.5)"
+  day <- gives db "next_day('2026-02-30')"
+  state <- gives db "other_state('gone')"
+  later <- gives db "joined(5, 'a')"
+  whole <-? gives db "half(3)"
+  one-null <-? gives db "slug(NULL)"
+  other-null <-? gives db "is_long('a', NULL)"
+  taken <-? gives db "or_else(NULL, 'other')"
+  first-null <-? gives db "joined(NULL, 'a')"
+  alone <-? gives db "joined('-')"
+  with-nulls <-? gives db "joined('-', 1, NULL, 'a')"
+  none <-? gives db "joined()"
+  Ok [because "a number" "slug() takes TEXT as its argument 1, and got INTEGER" class
+     , because "bytes" "slug() takes TEXT as its argument 1, and got BLOB" raw
+     , because "a text that isn't UTF-8" "slug() takes TEXT as its argument 1, and got text that isn't UTF-8" broken
+     , because "a fraction" "is_long() takes INTEGER as its argument 2, and got REAL" fraction
+     , because "no day" "next_day() takes Date as its argument 1, and got TEXT that isn't one" day
+     , because "no state" "other_state() takes State as its argument 1, and got TEXT that isn't one" state
+     , because "the first of several" "joined() takes TEXT as its argument 1, and got INTEGER" later
+     , assert "a whole number for a fraction" (whole == Real 1.5)
+     , assert-list "NULL without a call" [Null, Null, Null] [one-null, other-null, first-null]
+     , assert-list "NULL where it can be" [Text "other", Text "1---a"] [taken, with-nulls]
+     , assert-list "only the first" [Text "", Null] [alone, none]]
+
+gives: Ref (Conn ReadWrite) -> String -> [IO] Result Error Value
+gives db call = sqlite/query-one db (sqlite/dynamic ("SELECT " <> call) (\row -> sqlite/value row 0)) []
+
+-- | The compiler can't see which functions a connection has.
+without: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+without db = do
+  found <- sqlite/query-one db checked-text "a"
+  made <- sqlite/exec-script db schema
+  Ok [because "a statement" "no such function: checked" found, because "a schema" "no such function: slug" made]

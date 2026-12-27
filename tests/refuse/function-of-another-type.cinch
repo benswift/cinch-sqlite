@@ -1,0 +1,17 @@
+-- A function that gives a text, where the file declares a number.
+-- refuse: type mismatch: expected String, got I64
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot called = "called.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { size = \text -> text, fetched = fetch }))
+
+fetch: String -> [IO] String
+fetch address = address
+
+main: [IO] Int
+main = 0

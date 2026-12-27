@@ -1,0 +1,24 @@
+-- A function with effects, where the file declares none, so that an index could use it.
+-- refuse: effect rows do not match: [IO] vs []
+
+import sqlite (Conn, Error, ReadWrite)
+import sqlite/extend (add-functions)
+import sqlite/reflect
+
+snapshot called = "called.json"
+
+ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+ready db = add-functions db (functions (Functions { size = measure, fetched = fetch }))
+
+fetch: String -> [IO] String
+fetch address = address
+
+foreign import ccall "getpid" process-id: [IO] I32
+
+measure: String -> [IO] I64
+measure _ = do
+  number <- process-id
+  if number > 0 then 1 else 0
+
+main: [IO] Int
+main = 0

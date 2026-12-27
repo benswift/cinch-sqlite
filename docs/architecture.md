@@ -28,9 +28,12 @@ on those above it:
 | `row`         | `Row`, the functions that read a column, and views of text and blobs |
 | `time`        | dates and times in the form of SQLite's own functions                |
 | `stored`      | `Stored`, which says what SQLite holds for a type, and deriving it   |
+| `function`    | `Function`, which reads the arguments of a call from SQL and answers |
 | `cache`       | the compiled statements of a connection                              |
 | `script`      | running a text of several statements                                 |
 | `conn`        | `Conn`, opening, closing and settings                                |
+| `keep`        | a Cinch value that C holds for a while                               |
+| `extend`      | `add-functions`, which gives functions to a connection               |
 | `statement`   | `Statement`, the functions that run one, and `Cursor`                |
 | `table`       | `Table`, and a row's `insert`, `find`, `update` and `delete`         |
 | `transaction` | `transaction`, `read-transaction` and `savepoint`                    |
@@ -68,6 +71,25 @@ A Cinch record can't hold the table, because a linear value such as a connection
 only lends out machine words. It's a block of SQLite's memory, reached by
 address. [ffi.cinch](../src/sqlite/ffi.cinch) has the two functions that read
 and write it.
+
+### Functions that SQLite calls
+
+SQLite calls a function by its address, with a machine word that was given along
+with it. All functions of a program have one address, that of a `foreign export`
+in `extend`, and the word says which one is meant. It's the address of a cell
+from Cinch's runtime that holds the `Function`. The cell counts as a use of the
+function until SQLite lets go of it, at the latest when the connection closes.
+Another task can take over the connection, so `keep` has the runtime count uses
+in a way that threads can share.
+
+`run` reads the arguments with the functions that read a row, because both are
+an array of SQLite's values. The rules in `reflect` make it from what the
+snapshot says of a function, and `flags` tells SQLite whether the function has
+effects.
+
+The compiler that's written in Cinch has no such cells yet. So
+`src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
+other compiler.
 
 ### Loops
 
@@ -109,12 +131,13 @@ view keeps it inside the function that reads the row.
 | `source`     | reads the files of statements and the comments in them                                                        |
 | `schema`     | asks SQLite about the tables, their columns, keys and indexes                                                 |
 | `describe`   | asks SQLite about a statement: whether it writes, its parameters, and the table and column behind each result |
-| `tokens`     | tells the words of a statement from its texts and comments                                                    |
+| `tokens`     | tells the words of a statement from its texts and comments, and one statement from the next                   |
 | `grammar`    | SQLite's grammar, as tables for a parser                                                                      |
 | `parse`      | makes a tree of a statement with that grammar                                                                 |
 | `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
 | `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
-| `functions`  | knows what SQLite's functions take and give                                                                   |
+| `functions`  | knows what SQLite's functions take and give, and those of the program                                         |
+| `declared`   | reads the types in a `-- function:`, and makes stand-ins for SQLite to call                                   |
 | `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
 | `types`      | gives the columns the program's types, and passes them on by foreign keys                                     |
 | `scope`      | finds what a name stands for, and what a condition says of it                                                 |
@@ -168,4 +191,5 @@ program, and a column that's said to have one can only give its values. The
 number of rows is compared too. One of the databases has extreme values.
 Parameters get three sets of values, of the types that the tool finds for them.
 A statement that SQLite can read and `parse` can't is a failure there too, and
-so is a parameter that `parameters` doesn't see.
+so is a parameter that `parameters` doesn't see. The statements call functions
+of the program as well, which give values made up from their arguments.

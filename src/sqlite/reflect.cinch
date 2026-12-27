@@ -10,7 +10,9 @@
 -- `PersonByIdParams` and `PersonByIdRow` if it takes or gives several values. A table that
 -- the file asks for has `PersonRow`, `PersonNew`, `PersonChange`, for a key of several
 -- columns `PersonKey`, and the values `person-table` and `person-unchanged`. `schema` is the
--- SQL that makes the database, and `migrations` is for `sqlite/migrate`.
+-- SQL that makes the database, and `migrations` is for `sqlite/migrate`. If the files declare
+-- functions, the record `Functions` has a field for each, and `functions` makes of it what
+-- `sqlite/extend` adds to a connection.
 --
 -- Where the file names a type of the program, as in `-- type: person.id PersonId`, the module
 -- has to have that type or import it. `sqlite/stored` says what it needs. `Bool`, `Date` and
@@ -40,12 +42,13 @@ import relation/eq ((/=), (==))
 import relation/ord ((>), (>=))
 
 import sqlite/catalog (
-  SqliteColumnFact, SqliteEnumFact, SqliteEnumValueFact, SqliteMigrationFact, SqliteParameterFact,
-  SqliteResultFact, SqliteShapeFact, SqliteSnapshotFact, SqliteStatementFact, SqliteTableFact,
-  SqliteTypeFact
+  SqliteArgumentFact, SqliteColumnFact, SqliteEnumFact, SqliteEnumValueFact, SqliteFunctionFact,
+  SqliteMigrationFact, SqliteParameterFact, SqliteResultFact, SqliteShapeFact, SqliteSnapshotFact,
+  SqliteStatementFact, SqliteTableFact, SqliteTypeFact
 )
 import sqlite/conn (ReadWrite)
 import sqlite/error (Error)
+import sqlite/function (Function, refused)
 import sqlite/migration (Migration, Migrations)
 import sqlite/row (Row)
 import sqlite/row as row
@@ -159,13 +162,15 @@ meta index at = case at of
 
 -- | Read each column in turn, and stop at the first that isn't what it should be.
 meta reading: Symbol -> List ExprAst -> ExprAst
-meta reading record reads = ast/lam (ast/var "row") (reading-from reads 0 (ast/apply (ast/con record) (ast/vars "v" (length-nat reads))))
+meta reading record reads =
+  ast/lam (ast/var "row") (reading-from reads 0 (quote-value { Ok $(ast/apply (ast/con record) (ast/vars "v" (length-nat reads))) }))
 
+-- | The last part is what to do then with `v0`, `v1` and so on.
 meta reading-from: List ExprAst -> Nat -> ExprAst -> ExprAst
-meta reading-from reads at built = case reads of
-  Nil -> quote-value { Ok $(built) }
+meta reading-from reads at then-do = case reads of
+  Nil -> then-do
   Cons read rest -> case-of read
-    [ast/alt (quote-value { Ok $(ast/var ("v" <> from-nat at)) }) (reading-from rest (at + 1) built)
+    [ast/alt (quote-value { Ok $(ast/var ("v" <> from-nat at)) }) (reading-from rest (at + 1) then-do)
     , ast/alt (quote-value { Err $(ast/var "failed") }) (quote-value { Err $(ast/var "failed") })]
 
 -- Types from CHECK constraints
@@ -408,6 +413,99 @@ meta rule emit-tables = do
   insert compiler/ValueDecl (decl/in t.snapshot_module current-span (quote-value
     $(unchanged): $(change)
     $(unchanged) = $(ast/apply (ast/con change) (map (\_ -> quote-value { Unset }) given))))
+
+-- Functions
+
+-- | A field for each function that the files declare.
+meta rule emit-function-types = do
+  s <- SqliteSnapshotFact
+  guard (any? (SqliteFunctionFact { snapshot_module = s.snapshot_module }))
+  all <- sort-by (.function_name) (SqliteFunctionFact { snapshot_module = s.snapshot_module })
+  arguments <- sort-by (.ordinal) (SqliteArgumentFact { snapshot_module = s.snapshot_module })
+  let fields = map (\f -> record-field f.field_name (function-type f (arguments-of f arguments))) all
+  insert compiler/TypeDecl (decl/in s.snapshot_module current-span (quote-type
+    data $(intern "Functions") = {
+      $(# fields fields)
+    }))
+
+meta rule emit-functions = do
+  s <- SqliteSnapshotFact
+  guard (any? (SqliteFunctionFact { snapshot_module = s.snapshot_module }))
+  all <- sort-by (.function_name) (SqliteFunctionFact { snapshot_module = s.snapshot_module })
+  arguments <- sort-by (.ordinal) (SqliteArgumentFact { snapshot_module = s.snapshot_module })
+  let made-of = functions-from all arguments 0
+  let fields = ast/vars "call" (length-nat all)
+  insert compiler/ValueDecl (decl/in s.snapshot_module current-span (quote-value
+    $(intern "functions"): $(intern "Functions") -> List Function
+    $(intern "functions") = $(ast/lam (ast/var "given") (case-of (ast/var "given") [ast/alt (ast/pat-ctor (intern "Functions") fields) (list-of made-of)]))))
+
+meta arguments-of: SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteArgumentFact
+meta arguments-of f all = list/filter (\a -> a.function_name == f.function_name) all
+
+-- | One without arguments takes a `Unit`, so that it can run more than once.
+meta function-type: SqliteFunctionFact -> List SqliteArgumentFact -> reflect/TypeExpr
+meta function-type f takes = case takes of
+  Nil -> arrow (quote-type { Unit }) f
+  _ -> arrows f takes
+
+meta arrows: SqliteFunctionFact -> List SqliteArgumentFact -> reflect/TypeExpr
+meta arrows f takes = case takes of
+  Nil -> returned f
+  Cons a Nil -> arrow (if f.repeats then quote-type { List $(argument-type a) } else argument-type a) f
+  Cons a rest -> quote-type { $(argument-type a) -> $(arrows f rest) }
+
+-- | The last arrow of a function, which has its effects.
+meta arrow: reflect/TypeExpr -> SqliteFunctionFact -> reflect/TypeExpr
+meta arrow last f = if f.is_pure then quote-type { $(last) -> $(returned f) } else quote-type { $(last) -> [IO] $(returned f) }
+
+meta argument-type: SqliteArgumentFact -> reflect/TypeExpr
+meta argument-type a = host-type a.type_name a.holds a.is_nullable
+
+meta returned: SqliteFunctionFact -> reflect/TypeExpr
+meta returned f =
+  let one = host-type f.type_name f.holds f.is_nullable
+  in if f.can_fail then quote-type { Result String $(one) } else one
+
+-- | The descriptions for SQLite of functions `call0`, `call1` and so on.
+meta functions-from: List SqliteFunctionFact -> List SqliteArgumentFact -> Nat -> List ExprAst
+meta functions-from all arguments at = case all of
+  Nil -> Nil
+  Cons f rest -> Cons (described f (arguments-of f arguments) (ast/var ("call" <> from-nat at))) (functions-from rest arguments (at + 1))
+
+meta described: SqliteFunctionFact -> List SqliteArgumentFact -> ExprAst -> ExprAst
+meta described f takes call =
+  let
+    count = length-nat takes
+    called = case takes of
+      Nil -> quote-value { $(call) () }
+      _ -> ast/apply call (ast/vars "v" count)
+  in quote-value
+    Function
+      { name = $(quoteString f.function_name)
+      , arguments = $(if f.repeats then quote-value { (-1) } else index count)
+      , is-pure = $(if f.is_pure then quote-value { True } else quote-value { False })
+      , run = $(ast/lam (ast/var "row") (reading-from (argument-reads f takes 0) 0 (outcome f called)))
+      }
+
+-- | What a function gives, as SQLite gets it.
+meta outcome: SqliteFunctionFact -> ExprAst -> ExprAst
+meta outcome f called =
+  let give one = quote-value { Ok $(made f.type_name f.holds f.is_nullable one) }
+  in if f.can_fail then case-of called
+      [ast/alt (quote-value { Ok $(ast/var "found") }) (give (ast/var "found"))
+      , ast/alt (quote-value { Err $(ast/var "why") }) (quote-value { Err (refused $(ast/var "why")) })]
+    else case-of called [ast/alt (ast/var "found") (give (ast/var "found"))]
+
+meta argument-reads: SqliteFunctionFact -> List SqliteArgumentFact -> Nat -> List ExprAst
+meta argument-reads f takes at = case takes of
+  Nil -> Nil
+  Cons a Nil | f.repeats -> [quote-value { row/all-from $(reader a) $(ast/var "row") $(index at) }]
+  Cons a rest -> Cons (read-at a.type_name a.holds a.is_nullable at) (argument-reads f rest (at + 1))
+
+meta reader: SqliteArgumentFact -> ExprAst
+meta reader a =
+  if a.is_nullable && not (a.type_name == "" && a.holds == "ANY") then quote-value { (row/nullable $(some-reader a.type_name a.holds)) }
+    else quote-value { ($(some-reader a.type_name a.holds)) }
 
 -- The schema
 

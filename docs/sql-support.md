@@ -31,15 +31,16 @@ A statement begins with a comment that names it and ends at the next name:
 SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file;
 ```
 
-| comment     | what it says                                                                                                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------------- |
-| `-- name:`  | the statement's name in Cinch: small letters, digits and dashes                                                  |
-| `-- takes:` | what parameters hold. One parameter needs no name: `-- takes: INTEGER`                                           |
-| `-- gives:` | what columns hold, in the same way                                                                               |
-| `-- row:`   | the name of its rows. Statements with the same `-- row:` and columns share a type                                |
-| `-- table:` | tables whose types you want, as in `-- table: person, pet`. It stands by itself and belongs to no statement      |
-| `-- type:`  | what a column of a table holds, as in `-- type: person.id PersonId`. It stands by itself and holds for all files |
-| `-- enum:`  | a type to make from the texts that a column can hold, as in `-- enum: person.state State`                        |
+| comment        | what it says                                                                                                                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-- name:`     | the statement's name in Cinch: small letters, digits and dashes                                                                                |
+| `-- takes:`    | what parameters hold. One parameter needs no name: `-- takes: INTEGER`                                                                         |
+| `-- gives:`    | what columns hold, in the same way                                                                                                             |
+| `-- row:`      | the name of its rows. Statements with the same `-- row:` and columns share a type                                                              |
+| `-- table:`    | tables whose types you want, as in `-- table: person, pet`. It stands by itself and belongs to no statement                                    |
+| `-- type:`     | what a column of a table holds, as in `-- type: person.id PersonId`. It stands by itself and holds for all files                               |
+| `-- enum:`     | a type to make from the texts that a column can hold, as in `-- enum: person.state State`                                                      |
+| `-- function:` | a function that's written in Cinch, as in `-- function: slug(TEXT) TEXT`. It stands by itself and holds for all files, those of the schema too |
 
 You only have to say what the tool can't tell. Any other comment is only a
 comment.
@@ -94,7 +95,7 @@ statements.sql:12: next-page: column "next" can be INTEGER or REAL, because a re
 | from a table that isn't `STRICT`, or a virtual table                           | it could hold anything that its `CHECK`s let in. `-- type:` says it once for all statements                        |
 | a value from JSON, as in `json_extract(…)`                                     | it can be an INTEGER, a REAL or a TEXT                                                                             |
 | a number that's read from text, as in `name + 1`                               | it can be an INTEGER or a REAL. A `CAST` says which                                                                |
-| a function that isn't SQLite's own                                             | the tool doesn't know it                                                                                           |
+| a function that's newer than the tool, or one such as `fts5_locale(…)`         | the tool doesn't know what it gives                                                                                |
 | `*`, with a join in brackets that has `USING` or `NATURAL` and isn't the first | SQLite puts these columns in an order of its own. Name them                                                        |
 | an expression with a `REAL` column in `RETURNING`, as in `coalesce(size, 0.5)` | SQLite gives back a whole number as an INTEGER there. The column by itself is a REAL                               |
 | always `NULL`                                                                  | it has no type                                                                                                     |
@@ -217,6 +218,60 @@ A value that the type doesn't have, such as another text in `state`, is an error
 when it's read. [A program's own types](decisions/own-types.md) has the
 reasoning.
 
+## Functions of the program
+
+A line in a file of statements says that the program has a function for SQL to
+call, and what that takes and gives:
+
+```sql
+-- function: word_count(body TEXT) INTEGER
+-- function: tomorrow(Date) Date?
+-- function: joined(sign TEXT, ANY...) TEXT
+-- function: checked(TEXT) TEXT or error
+-- function: fetched(address TEXT) [IO] TEXT
+```
+
+Statements, schema files and migrations can then use it like one of SQLite's.
+The compiler makes a record `Functions`, which has a field for each of these
+with the type that the line says, and a function `functions`. `add-functions`
+gives them to a connection:
+
+```cinch
+add-functions db (functions (Functions { word-count, tomorrow, joined, checked, fetched }))
+```
+
+Do that right after opening, and before `migrate`. SQLite reports a function
+that a connection lacks when it compiles the statement.
+
+| in the line            | in Cinch                                                                |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `(TEXT, INTEGER) REAL` | `String -> I64 -> F64`                                                  |
+| `(Date) Date?`         | `Date -> Option Date`. The types are those of columns and parameters    |
+| `(TEXT, ANY...) TEXT`  | `String -> List Value -> String`. The last argument can be repeated     |
+| `(TEXT) TEXT or error` | `String -> Result String String`. An `Err` is an error of the statement |
+| `(TEXT) [IO] TEXT`     | `String -> [IO] String`                                                 |
+| `() [IO] INTEGER`      | `Unit -> [IO] I64`                                                      |
+
+- An argument can have a name, which only says what it's for.
+- If an argument is NULL, so is the result, and the function isn't called. An
+  argument with a question mark, or one that's `ANY`, can be NULL.
+- SQLite doesn't convert the arguments, so `slug(5)` is an error.
+- The schema can only call a function without effects. Such a function always
+  gives the same for the same arguments, which an index and a generated column
+  need. If the arguments are constants or parameters, a statement calls it once,
+  whatever the number of rows. One with `[IO]` is for statements alone.
+- A name stands for one function. It can't be one that SQLite has, and it
+  doesn't tell small letters from capitals.
+- `a REGEXP b` calls `regexp(b, a)`, which SQLite doesn't have. With
+  `-- function: regexp(pattern TEXT, text TEXT) Bool` the program provides it.
+
+`sqlite/extend` has `add-functions`, and a program imports it by itself, because
+only the compiler that's written in Rust can build it for now. For SQL that's
+put together at run time, `sqlite/function` and `sqlite/action` make a function
+without a declaration.
+
+[Functions in Cinch](decisions/functions-in-cinch.md) has the reasoning.
+
 ## How many rows
 
 The tool works out how many rows a statement can give, and that decides which
@@ -242,13 +297,14 @@ do, say so with `LIMIT 1`.
 
 ## Names in Cinch
 
-| in the files        | in Cinch                                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-- name: books-by` | `books-by`, with the types `BooksByParams` and `BooksByRow` if it has several parameters or columns                                                            |
-| `-- row: person`    | `PersonRow` for the rows                                                                                                                                       |
-| `-- table: person`  | `PersonRow`, `PersonNew` for `insert`, `PersonChange` for `update`, `person-table`, `person-unchanged`, and `PersonKey` if the primary key has several columns |
-| `-- enum: … State`  | `State`, with a constructor for each text: `on shelf` is `OnShelf`                                                                                             |
-| the schema          | `schema`, the text of the schema files                                                                                                                         |
+| in the files                 | in Cinch                                                                                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-- name: books-by`          | `books-by`, with the types `BooksByParams` and `BooksByRow` if it has several parameters or columns                                                            |
+| `-- row: person`             | `PersonRow` for the rows                                                                                                                                       |
+| `-- table: person`           | `PersonRow`, `PersonNew` for `insert`, `PersonChange` for `update`, `person-table`, `person-unchanged`, and `PersonKey` if the primary key has several columns |
+| `-- enum: … State`           | `State`, with a constructor for each text: `on shelf` is `OnShelf`                                                                                             |
+| `-- function: word_count(…)` | the field `word-count` of the record `Functions`, which `functions` turns into what `add-functions` takes                                                      |
+| the schema                   | `schema`, the text of the schema files                                                                                                                         |
 
 - `is_read` and `isRead` are the field `is-read`, and `pet_owner` begins the
   types `PetOwnerRow` and so on.
@@ -266,6 +322,5 @@ it.
 
 ## Not supported
 
-- SQL functions that a program adds at run time. The library can't add any yet,
-  and the tool wouldn't know them.
+- Aggregates, collations and table-valued functions of the program's own.
 - Attached databases. The tool knows only the tables of your schema.

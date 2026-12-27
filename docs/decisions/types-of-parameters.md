@@ -25,8 +25,10 @@ nearly every statement means the same one, and asks where there are two, as in
 
 A text that's compared with an INTEGER column finds nothing if SQLite can't read
 it as a number. So the tool reports an error if `-- takes:` says TEXT there, and
-also for a type that a STRICT column can't store. For a function or a
-calculation any type will do, because SQLite turns the value into what it needs.
+also for a type that a STRICT column can't store. For a calculation or a
+function of SQLite's any type will do, because SQLite turns the value into what
+it needs. It doesn't do that for a function of the program's, so there another
+type is an error.
 
 A column of a table that isn't STRICT can hold any value, so the tool asks what
 a statement gives from it. For a parameter its declared type is enough: it's

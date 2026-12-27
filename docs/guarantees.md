@@ -36,6 +36,8 @@ And for the statements and tables of a snapshot:
   `CHECK` has to cover all its texts.
 - `query-one` only takes a statement that always gives one row, and `query-opt`
   and `query-each` one that never gives more.
+- A program has a function for each `-- function:` of its files, with the types
+  and effects that the line says.
 - A new row of a table has every column for which SQLite has no value of its
   own, and can't have one that SQLite computes. Only a table with a primary key
   has `find`, `update` and `delete`.
@@ -64,6 +66,11 @@ A type from `-- type:` has to agree with what SQLite makes sure of, and doesn't
 change what the tool says of NULL or of the number of rows. If SQLite makes sure
 of nothing there, you have to write down what it holds.
 
+The arguments of a [function in Cinch](sql-support.md#functions-of-the-program)
+have to be of the types that its line says. The tool can't call it. Where SQLite
+runs the schema or a migration, it calls a stand-in that makes up a value of the
+right type.
+
 The type of a parameter is a guess at what you mean, because SQLite takes any
 value almost everywhere. If you write down another one, it has to suit the
 columns that the parameter is stored in or compared with.
@@ -86,7 +93,11 @@ something, in a database that has others.
   the name of the column.
 - **The number of values and the names of parameters.** SQLite takes a missing
   one to be NULL.
-- **NaN.** SQLite takes that to be NULL too, so a call that passes one fails.
+- **NaN.** SQLite takes that to be NULL too, so a call that passes one fails,
+  and so does a function in Cinch that gives one.
+- **The arguments of a function in Cinch.** SQLite passes it any value, for
+  example from a `dynamic` statement. One of another type is an error, with the
+  name of the function and the number of the argument.
 - **The number of rows,** by the functions that give one. `query-one`,
   `query-opt`, `query-each` and `query-unique` look for a second row, and fail
   if there is one. It can be there if the database lacks a key of the snapshot,
@@ -128,6 +139,12 @@ something, in a database that has others.
   words of their SQL. A row can also get past a constraint with
   `PRAGMA ignore_check_constraints`. Reading one fails if a value has another
   type than the constraint allows, or if it's a second row.
+- That a connection has the program's functions. SQLite reports one that's
+  missing when it compiles a statement. That can also be a statement that writes
+  to a table with an index on the function.
+- That an index or a stored column has what a function gives now. If you change
+  a function that the schema calls, run `REINDEX`, and update the rows of a
+  table that stores its results.
 - What `-- takes:` says of a parameter that isn't stored in a column or compared
   with one. SQLite reports a value of the wrong type only when it's stored in a
   STRICT table.

@@ -1,0 +1,45 @@
+{
+  "SqliteSnapshotFact": [
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE page (address TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT, WITHOUT ROWID;\n\nCREATE INDEX page_size ON page (size(body));\n"}
+  ],
+  "SqliteMigrationFact": [],
+  "SqliteShapeFact": [],
+  "SqliteTableFact": [
+    {"table_name":"page","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"page","sql":"CREATE TABLE page (address TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT, WITHOUT ROWID"}
+  ],
+  "SqliteColumnFact": [
+    {"table_name":"page","ordinal":0,"column_name":"address","field_name":"address","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
+    {"table_name":"page","ordinal":1,"column_name":"body","field_name":"body","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+  ],
+  "SqliteIndexFact": [
+    {"index_name":"page_size","table_name":"page","is_unique":false,"is_partial":false,"origin":"index","sql":"CREATE INDEX page_size ON page (size(body))"},
+    {"index_name":"sqlite_autoindex_page_1","table_name":"page","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+  ],
+  "SqliteIndexColumnFact": [
+    {"index_name":"page_size","ordinal":0,"column_name":"","is_descending":false,"collation":"BINARY"},
+    {"index_name":"sqlite_autoindex_page_1","ordinal":0,"column_name":"address","is_descending":false,"collation":"BINARY"}
+  ],
+  "SqliteForeignKeyFact": [],
+  "SqliteTypeFact": [],
+  "SqliteFunctionFact": [
+    {"function_name":"size","field_name":"size","is_pure":true,"can_fail":false,"repeats":false,"holds":"INTEGER","type_name":"","is_nullable":false},
+    {"function_name":"fetched","field_name":"fetched","is_pure":false,"can_fail":false,"repeats":false,"holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteArgumentFact": [
+    {"function_name":"size","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
+    {"function_name":"fetched","ordinal":0,"argument_name":"address","holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteEnumFact": [],
+  "SqliteEnumValueFact": [],
+  "SqliteStatementFact": [
+    {"statement_name":"largest","reads_only":true,"rows":"at most one","params_type":"","row_type":"LargestRow","makes_row":true,"sql":"SELECT address, size(body) AS size FROM page ORDER BY size(body) DESC LIMIT 1"},
+    {"statement_name":"fetch","reads_only":false,"rows":"none","params_type":"","row_type":"","makes_row":false,"sql":"INSERT INTO page (address, body) VALUES (:address, fetched(:address))"}
+  ],
+  "SqliteParameterFact": [
+    {"statement_name":"fetch","ordinal":0,"sql_name":":address","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+  ],
+  "SqliteResultFact": [
+    {"statement_name":"largest","ordinal":0,"sql_name":"address","field_name":"address","holds":"TEXT","type_name":"","is_nullable":false},
+    {"statement_name":"largest","ordinal":1,"sql_name":"size","field_name":"size","holds":"INTEGER","type_name":"","is_nullable":false}
+  ]
+}

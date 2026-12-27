@@ -53,11 +53,13 @@ columns, keys, references, indexes and triggers that the program was built with.
 If there's nothing to run, it takes 0.2 ms for seven tables and 0.9 ms for
 forty.
 
-Call it right after `open`, outside a transaction. If two programs start at the
-same time, the second one waits for the first and then has nothing to do. It
-waits for five seconds, unless `busy-timeout` says otherwise. A program that
-only reads can call `pending` instead. It gives the names of the files that the
-database lacks, and makes the same check if there are none.
+Call it right after `open`, outside a transaction. If the tables or the files
+use [functions of the program](sql-support.md#functions-of-the-program), add
+those first. If two programs start at the same time, the second one waits for
+the first and then has nothing to do. It waits for five seconds, unless
+`busy-timeout` says otherwise. A program that only reads can call `pending`
+instead. It gives the names of the files that the database lacks, and makes the
+same check if there are none.
 
 ## When it fails
 
@@ -107,7 +109,8 @@ file, and the tool leaves that part out:
 Values of another type are only tried in tables that aren't STRICT. A table
 stays empty if none of the tool's rows satisfies its CHECK constraints.
 
-The rows are made up, so the tool can't tell whether a conversion gives the
+The rows are made up, and so is what a function of the program gives, because
+the tool can't call it. So the tool can't tell whether a conversion gives the
 right result. Test that with rows of your own in a database as it once was,
 which `up-to` makes:
 
