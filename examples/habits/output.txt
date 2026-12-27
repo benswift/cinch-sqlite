@@ -1,0 +1,4 @@
+a page of a book: 5 days in a row, and 7 in all
+a run: 3 days in a row, and 6 in all
+a letter: 2 days in a row, and 3 in all
+A run, day by day: 1 2 2 2 3 3
