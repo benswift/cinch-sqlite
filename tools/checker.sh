@@ -62,7 +62,9 @@ says migrations/rows.txt "$folder/none.json" --schema $tests/migrations/rows.sql
 says migrations/functions.txt "$folder/none.json" --schema $tests/migrations/functions-schema.sql \
     --migrations $tests/migrations/functions/*.sql --statements $tests/migrations/functions.sql
 says usage.txt --statements $tests/mistakes.sql
-says usage.txt "$folder/none.json" --statements $tests/mistakes.sql
+says usage.txt "$folder/none.json" --check
+says usage.txt "$folder/none.json" --migrations $tests/migrations/right/*.sql --statements $tests/mistakes.sql
+says no-schema.txt "$folder/none.json" --statements $tests/extension.sql
 says help.txt --help
 says help.txt -h
 is "no snapshot of files with mistakes" "" "$(ls "$folder"/*.json 2>/dev/null || true)"

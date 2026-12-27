@@ -1,0 +1,2 @@
+tests/checker/extension.sql:9: elsewhere: no such table: word
+exit 1
