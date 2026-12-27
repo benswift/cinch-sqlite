@@ -214,7 +214,8 @@ ARM_MACOS = {
         LABEL: .quad 0
         .popsection
     """,
-    "text": ".pushsection __TEXT,__text,regular,pure_instructions",
+    # In __text it would be inside the function that has the assembly.
+    "text": ".pushsection __TEXT,__cinch_sqlite,regular,pure_instructions",
     "function": """
         .globl NAME
         .private_extern NAME
