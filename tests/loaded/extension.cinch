@@ -1,0 +1,102 @@
+-- An extension with one of each kind of function. tools/extension.py loads it.
+
+import algebra/semigroup
+import data/list as list
+import data/machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+
+import sqlite (Conn, Error, Function, Integer, Null, ReadWrite, Text, Value)
+import sqlite as sqlite
+import sqlite/extend (add-functions)
+import sqlite/extension (start)
+import sqlite/reflect
+
+snapshot loaded = "loaded.json"
+
+init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
+init connection message api = start connection message api make
+
+-- | It runs a statement as well. That fails if the connection has the extension already.
+make: forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String (List Function)
+make db = do
+  made <- sqlite/exec-script db "CREATE TEMP TABLE loaded AS SELECT sqlite_version() AS version"
+  case made of
+    Ok _ -> Ok mine
+    Err why -> Err ("it can't start: " <> sqlite/message why)
+
+mine: List Function
+mine = functions (Functions
+  { sorted-count
+  , joined = \sign all -> string/join (map shown all) sign
+  , doubled
+  , process-id = \_ -> do
+      number <- own-id
+      i32-to-i64 number
+  , inside
+  , letters = \text -> if text == "" then Err "there's no text" else Ok (list/map lettered (list/indexed (string/unpack text)))
+  , longest = sqlite/aggregate None (\so-far text -> Some (longer text so-far)) (\so-far -> so-far)
+  , total-of = sqlite/window 0 wrapping-add-i64 wrapping-sub-i64 (\sum -> sum)
+  , backwards
+  })
+
+backwards: String -> String -> Ordering
+backwards one other = if one < other then GT else if other < one then LT else EQ
+
+doubled: Option Bytes -> Result String Bytes
+doubled given = case given of
+  Some raw -> case string/from-bytes raw of
+    Some text -> Ok (string/to-bytes (text <> text))
+    None -> Err "that isn't a text"
+  None -> Err "there's nothing to double"
+
+-- | The length of a list after sorting it, which both need a stack as deep as the list is long.
+sorted-count: I64 -> I64
+sorted-count size = list/foldl (\count _ -> wrapping-add-i64 count 1) 0 (list/append (list/sort-by smaller (numbers size 0 [])) [0])
+
+numbers: (size: I64) -> (at: I64) -> List I64 -> List I64
+numbers size at so-far = if at < size then numbers size (wrapping-add-i64 at 1) (at : so-far) else so-far
+
+smaller: I64 -> I64 -> Ordering
+smaller one other = if one < other then LT else if other < one then GT else EQ
+
+shown: Value -> String
+shown value = case value of
+  Text words -> words
+  Integer number -> string/from-i64 number
+  Null -> "nothing"
+  _ -> "something"
+
+longer: String -> Option String -> String
+longer text so-far = case so-far of
+  Some other | string/length text <= string/length other -> other
+  _ -> text
+
+lettered: (Nat, Char) -> LettersRow
+lettered (at, letter) = LettersRow { letter = string/pack [letter], place = option/from 0 (nat/checked-to-i64 at), after = if at == 0 then None else Some "another" }
+
+foreign import ccall "getpid" own-id: [IO] I32
+
+-- | A statement on another connection, whose functions SQLite calls while this one runs.
+inside: String -> [IO] Result String String
+inside text = do
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err why -> Err (sqlite/message why)
+    Ok db -> do
+      said <- ask (borrow db) text
+      sqlite/close db
+      case said of
+        Ok words -> Ok words
+        Err why -> Err (sqlite/message why)
+
+ask: Ref (Conn ReadWrite) -> String -> [IO] Result Error String
+ask db text = do
+  _ <-? add-functions db
+    [sqlite/function "loud" 1 (\row -> sqlite/text row 0) (\words -> Ok (Text (words <> "!")))
+    , sqlite/collation "backwards" backwards
+    ]
+  sqlite/query-unique db (sqlite/dynamic "SELECT group_concat(loud(value), ' ') FROM (SELECT value FROM json_each(?1) ORDER BY value COLLATE backwards)" (\row -> sqlite/text row 0)) [Text text]
+
+foreign export ccall "sqlite3_loaded_init" init: I64 -> I64 -> I64 -> [IO] I32

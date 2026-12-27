@@ -106,6 +106,8 @@ something, in a database that has others.
 - **The arguments of a function in Cinch.** SQLite passes it any value, for
   example from a `dynamic` statement. One of another type is an error, with the
   name of the function and the number of the argument.
+- **The version of SQLite that loads an extension.** With one before 3.38, the
+  extension isn't loaded.
 - **The number of rows,** by the functions that give one. `query-one`,
   `query-opt`, `query-each` and `query-unique` look for a second row, and fail
   if there is one. It can be there if the database lacks a key of the snapshot,
@@ -157,6 +159,9 @@ something, in a database that has others.
   `c`, and `c` before `a`, SQLite can miss rows in an index.
 - That a window function takes back what it has added. If its two functions
   don't fit together, a window that moves gives wrong results.
+- That an extension leaves the program that loads it running. If its functions
+  run out of memory or of stack, or a fault in Cinch's runtime stops them, that
+  program ends too.
 - What `-- takes:` says of a parameter that isn't stored in a column or compared
   with one. SQLite reports a value of the wrong type only when it's stored in a
   STRICT table.

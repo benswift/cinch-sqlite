@@ -1,0 +1,11 @@
+-- What the extension in this folder gives to a program that loads it
+
+-- function: sorted_count(size INTEGER) INTEGER
+-- function: joined(sign TEXT, ANY...) TEXT
+-- function: doubled(data BLOB?) BLOB or error
+-- function: process_id() [IO] INTEGER
+-- function: inside(text TEXT) [IO] TEXT or error
+-- function: letters(text TEXT) [IO] TABLE (letter TEXT, place INTEGER, after TEXT?) or error
+-- aggregate: longest(TEXT) TEXT?
+-- window: total_of(INTEGER) INTEGER
+-- collation: backwards

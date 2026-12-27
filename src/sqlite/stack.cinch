@@ -1,0 +1,105 @@
+-- A second stack for the code of an extension.
+--
+-- In Cinch, many functions call themselves for each element of a list, `list/length` and
+-- `list/sort-by` too. So a program runs on a stack of 1 GiB. An extension would be on that of
+-- the program that loads it, which often has 8 MB or less and crashes when that's full. So
+-- each thread gets another 1 GiB when it first calls the extension. That sets aside addresses,
+-- and memory is only used as far as the calls get. The thread keeps it until it ends.
+--
+-- `sqlite/api` changes from one stack to the other. If there can't be a second one, it calls
+-- the function where it is.
+
+import data/bytes as bytes
+import data/machine
+import foreign/managed (with-alive)
+
+import sqlite/api (calls)
+import sqlite/ffi as ffi
+import sqlite/keep (put, taken)
+
+export prepare, on-stack
+
+foreign import ccall "mmap" map: I64 -> I64 -> I32 -> I32 -> I32 -> I64 -> [IO] I64
+foreign import ccall "munmap" unmap: I64 -> I64 -> [IO] I32
+foreign import ccall "mprotect" protect: I64 -> I64 -> I32 -> [IO] I32
+foreign import ccall "pthread_key_create" key-create: I64 -> I64 -> [IO] I32
+foreign import ccall "pthread_key_delete" key-delete: I64 -> [IO] I32
+foreign import ccall "pthread_setspecific" set-specific: I64 -> I64 -> [IO] I32
+foreign import ccall "cinch_sqlite_own_begin" begin-there: I64 -> [IO] I32
+
+-- | The size, which `sqlite/api` knows as well.
+size: I64
+size = 1073741824
+
+-- | Get ready for calls, and give the addresses of what SQLite has to call. Each thread's stack
+-- is under a key, which is the same for the whole library. A word has the key and one more,
+-- because the first key can be 0.
+prepare: [IO] I64
+prepare = do
+  all <- calls 0
+  place <- ffi/load (wrapping-add-i64 all 264)
+  before <- ffi/load place
+  if before /= 0 then all else do
+    drops <- ffi/load (wrapping-add-i64 all 272)
+    let slot = bytes/new 8
+    code <- with-alive slot (key-create (bytes-data slot) drops)
+    let key = ffi/address-in slot
+    if code /= 0 then all else do
+      is-ours <- claim place (wrapping-add-i64 key 1)
+      -- Another thread can be here at the same time
+      _ <- (if is-ours then 0 else key-delete key)
+      all
+
+-- | Put a word where there's still 0. It's False if another thread was first.
+prim claim: I64 -> I64 -> [IO] Bool
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %r = cmpxchg ptr %p, i64 0, i64 %1 seq_cst seq_cst, align 8
+    %ok = extractvalue { i64, i1 } %r, 1
+    %z = zext i1 %ok to i8
+    ret i8 %z
+  }
+
+-- | Run this on the second stack.
+on-stack: (Unit -> [IO] I32) -> [IO] I32
+on-stack act = do
+  word <- put act
+  begin-there word
+
+begin: (word: I64) -> [IO] I32
+begin word = do
+  act <- taken (\_ -> 0) word
+  act ()
+
+-- | Make a stack for this thread. This gives its top, or 0. The end that calls get to last
+-- can't be used, so that they never write to what's below it.
+make: (key: I64) -> [IO] I64
+make key = do
+  bottom <- map 0 size 3 (reserved 0) (-1) 0
+  if bottom == -1 then 0 else do
+    guarded <- protect bottom 65536 0
+    let top = wrapping-add-i64 bottom size
+    code <- (if guarded == 0 then set-specific key top else guarded)
+    if code == 0 then top else do
+      _ <- unmap bottom size
+      0
+
+-- | C calls this when a thread ends.
+drop-stack: (top: I64) -> [IO] Unit
+drop-stack top = do
+  _ <- unmap (wrapping-sub-i64 top size) size
+  ()
+
+-- | Private memory without a file. On Linux it doesn't count as used before it is, and doesn't
+-- get large pages, which would use 2 MB at once.
+prim reserved: I64 -> I32
+  unsafe llvm {
+    ret i32 147490
+  } when os linux
+  unsafe llvm {
+    ret i32 4162
+  } when os darwin
+
+foreign export ccall "cinch_export_sqlite_begin" begin: I64 -> [IO] I32
+foreign export ccall "cinch_export_sqlite_stack" make: I64 -> [IO] I64
+foreign export ccall "cinch_export_sqlite_drop_stack" drop-stack: I64 -> [IO] Unit

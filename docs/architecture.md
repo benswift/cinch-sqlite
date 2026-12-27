@@ -109,6 +109,27 @@ The compiler that's written in Cinch has no such cells yet. So
 `src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
 other compiler.
 
+### Extensions
+
+An extension has no SQLite of its own. The program that loads it passes a table
+with the addresses of SQLite's functions, whose order never changes. So `api`
+defines each `sqlite3_…` function as a jump to its place in that table, and the
+rest of the library calls them as usual. `extension` gets the connection as an
+address, lends it to the author's function as a `Conn`, and adds the functions.
+
+Many functions in Cinch call themselves for each element of a list, so a program
+runs on a stack of 1 GiB. The stack of the program that loads an extension often
+has 8 MB. So `stack` makes a second one for each thread that calls the
+extension. SQLite gets the addresses of functions in `api`, which change to that
+stack, call the one that's meant, and change back. If that stack is in use
+already, because a function has run a statement that calls another, they stay on
+it.
+
+Such changes, and the jumps, can only be written in assembly. There's a form for
+each processor and system, and `tools/api.py` makes them all from SQLite's
+header. The names in it are hidden from other libraries, so that two extensions
+in one program don't call each other's functions.
+
 ### Loops
 
 A Cinch function has to be proved to end, or say that it isn't, and a task can't

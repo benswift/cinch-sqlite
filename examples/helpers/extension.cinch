@@ -1,0 +1,16 @@
+-- The same helpers as an extension, for any program that uses SQLite:
+--
+--   cinch build extension.cinch --shared --no-specialise-arguments -o helpers.so
+--   sqlite3 :memory: ".load ./helpers" "SELECT part FROM split('a, b', ', ')"
+
+import helpers (by-number, median, split)
+import sqlite/extension (start)
+import sqlite/reflect
+
+snapshot helpers = "helpers.json"
+
+-- | SQLite calls this when a connection loads the extension.
+init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
+init connection message api = start connection message api (\_ -> Ok (functions (Functions { by-number, median, split })))
+
+foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32

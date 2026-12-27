@@ -1,7 +1,7 @@
 #!/bin/sh
-# Write the snapshots of the tests and examples: X/X.json from X/schema.sql,
-# X/statements.sql and X/migrations. With --check, only say which aren't up to date. TOOL
-# names another build of cinch-sqlite.
+# Write the snapshots of the tests and examples: X/X.json from X/statements.sql, and from
+# X/schema.sql and X/migrations if they're there. With --check, only say which aren't up to
+# date. TOOL names another build of cinch-sqlite.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -17,8 +17,8 @@ snapshot() {
     folder=$1
     shift
     [ ! -d "$folder/migrations" ] || set -- --migrations "$folder"/migrations/*.sql "$@"
-    "$tool" "$folder/$(basename "$folder").json" --schema "$folder/schema.sql" \
-        --statements "$folder/statements.sql" "$@"
+    [ ! -f "$folder/schema.sql" ] || set -- --schema "$folder/schema.sql" "$@"
+    "$tool" "$folder/$(basename "$folder").json" --statements "$folder/statements.sql" "$@"
 }
 
 for statements in tests/*/statements.sql examples/*/statements.sql; do

@@ -28,30 +28,11 @@ done.
 - **podunk on the library.** The data of
   [podunk](https://github.com/benswift/podunk) can't be made again. Its
   migrations bring a database from each of its versions up to date.
-
-## Now: M9, extensions
-
-Functions for SQL that are written in Cinch. A program can add them to its own
-connections, and any program that uses SQLite can load them from a shared
-library.
-
-**Functions for a program's own connections** are done. They can give a value or
-rows, work on the rows of a group, or be the order of a column. A line in a
-`.sql` file such as `-- function: slug(TEXT) TEXT` says what one takes and
-gives. Statements, the schema and migrations can then call it, and the compiler
-checks the Cinch function against the line. [examples/search](examples/search)
-ranks documents by BM25 with one, and gives the scores of SQLite's own `bm25()`.
-[examples/vectors](examples/vectors) and [examples/related](examples/related)
-find texts that are about the same thing, which SQLite can't do by itself. Their
-numbers are those of the models' own library. [examples/habits](examples/habits)
-finds the most days in a row, and [examples/helpers](examples/helpers) has a
-sort of versions, a median and a split.
-
-**Loadable extensions** are next. Done when the `sqlite3` shell and Python load
-an example with one of each, on Linux and macOS.
-
-These need the compiler that's written in Rust for now. The other one can't keep
-a Cinch value in C's memory yet.
+- **M9, functions and extensions.** SQL can call functions that are written in
+  Cinch. They can give a value or rows, work on the rows of a group, or be the
+  order of a column. The compiler checks each against its declaration in a
+  `.sql` file. A program adds them to its connections, and other programs, such
+  as the `sqlite3` shell or Python, can load them from a shared library.
 
 ## Later
 
@@ -61,6 +42,9 @@ a Cinch value in C's memory yet.
   examples pass their tests with it too, at the same revision, with
   `mise run test:stage3`. CI only has the other compiler, because upstream's
   nightly builds of this one come without the compiled library.
+- **Functions with that compiler.** It can't keep a Cinch value in C's memory
+  yet, so programs with functions for SQL, and extensions, need the one that's
+  written in Rust.
 - **M6, a typed query builder** for SQL that depends on the input.
 - **M7, effects and protocols.** Whether Cinch's effects can say which functions
   use a database, and its protocols the order of the calls in a transaction.

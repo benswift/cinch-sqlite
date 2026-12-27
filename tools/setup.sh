@@ -30,6 +30,8 @@ if [ "$(cat .work/sqlite-stamp 2>/dev/null || true)" != "$built" ]; then
     # shellcheck disable=SC2086
     clang -O1 -g $options -DSQLITE_DEBUG -DSQLITE_ENABLE_API_ARMOR \
         -c "$sqlite/sqlite3.c" -o .work/sqlite3-checked.o
+    # The shell, which loads the extensions of the tests. On macOS the system's can't.
+    clang -O0 "$sqlite/shell.c" "$sqlite/sqlite3.c" -lm -o .work/sqlite3
     printf '%s\n' "$built" >.work/sqlite-stamp
 fi
 

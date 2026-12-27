@@ -1,12 +1,16 @@
 #!/bin/sh
 # Build and run each example in a project of its own, which takes the library as a package. Its
-# package.toml has the lines that the README tells people to add.
+# package.toml has the lines that the README tells people to add. If an example is an extension
+# too, load that.
 set -eu
 cd "$(dirname "$0")/.."
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 trap 'exit 1' INT TERM
+
+suffix=.so
+[ "$(uname -s)" != Darwin ] || suffix=.dylib
 
 # For systems without SQLite's development files
 ar rcs "$root/libsqlite3.a" .work/sqlite3.o
@@ -29,4 +33,8 @@ for example in examples/*/; do
     (cd "$project" && cinch build main.cinch --no-specialise-arguments -o program && ./program >said)
     diff "${example}output.txt" "$project/said"
     echo "ok $example as a project that depends on the package"
+    [ -f "$project/extension.cinch" ] || continue
+    (cd "$project" && cinch build extension.cinch --shared --no-specialise-arguments -o "$name$suffix")
+    .work/sqlite3 :memory: ".load $project/$name"
+    echo "ok ${example}extension.cinch in that project"
 done

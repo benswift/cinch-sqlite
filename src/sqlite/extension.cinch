@@ -1,0 +1,61 @@
+-- Extensions that any program with SQLite can load, such as the `sqlite3` shell or Python:
+--
+--   import sqlite/extension (start)
+--
+--   init: I64 -> I64 -> I64 -> [IO] I32
+--   init connection message api = start connection message api (\_ -> Ok (functions (Functions { slug = slug-of })))
+--
+--   foreign export ccall "sqlite3_words_init" init: I64 -> I64 -> I64 -> [IO] I32
+--
+-- `cinch build words.cinch --shared -o words.so` makes the library, and `.load ./words` in the
+-- shell loads it. SQLite looks for a function whose name fits that of the file.
+--
+-- An extension uses the SQLite of the program that loads it, so don't link another one.
+
+import data/machine
+
+import sqlite/api (use-table)
+import sqlite/conn (Conn, ReadWrite)
+import sqlite/conn as conn
+import sqlite/error (message)
+import sqlite/extend (add-functions)
+import sqlite/ffi as ffi
+import sqlite/function (Function)
+import sqlite/stack (on-stack, prepare)
+
+export start
+
+foreign import ccall "sqlite3_libversion_number" version-number: [IO] I32
+
+-- | What the init function of an extension does with the three values that it gets from SQLite.
+-- The last argument here gives the functions, or a message that says why the extension can't be
+-- loaded. It gets the connection, so it can also run statements.
+--
+-- The library then stays until the program ends, also when the connection closes, because
+-- Cinch's runtime isn't made to be unloaded.
+start: (connection: I64) -> (into: I64) -> (api: I64) -> (forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String (List Function)) -> [IO] I32
+start connection into api make = do
+  _ <- use-table api
+  number <- version-number
+  if number < 3038000 then failed into "the extension needs SQLite 3.38 or a later version" else do
+    calls <- prepare
+    on-stack (\_ -> do
+      added <- conn/lend connection calls (add make)
+      case added of
+        Ok () -> 256
+        Err why -> failed into why)
+
+add: forall (r: Region). (forall (s: Region). Ref s (Conn ReadWrite) -> [IO] Result String (List Function)) -> Ref r (Conn ReadWrite) -> [IO] Result String Unit
+add make db = do
+  all <-? make db
+  added <- add-functions db all
+  case added of
+    Ok () -> Ok ()
+    Err why -> Err (message why)
+
+-- | SQLite frees the message.
+failed: (into: I64) -> String -> [IO] I32
+failed into why = if into == 0 then 1 else do
+  copy <- ffi/owned-text why
+  _ <- ffi/store into copy
+  1

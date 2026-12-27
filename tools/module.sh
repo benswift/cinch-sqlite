@@ -4,6 +4,7 @@
 #   tools/module.sh check FILE...
 #   tools/module.sh run FILE [ARGUMENT]...
 #   tools/module.sh build FILE OUTPUT
+#   tools/module.sh extension FILE OUTPUT
 #
 # The compiler looks for modules beside its entry file, and writes there too. So each file
 # gets a temporary folder with links to the library's sources, to the modules of the examples
@@ -25,7 +26,7 @@ folder() {
     root=$(mktemp -d "${TMPDIR:-/tmp}/cinch-sqlite.XXXXXX")
     for entry in src/* checker tests/support examples/*/*.cinch examples/*/*.json tests/*/*.json "$(dirname "$1")"/*.json; do
         case "$entry" in
-            */main.cinch) ;;
+            */main.cinch | */extension.cinch) ;;
             *) [ ! -e "$entry" ] || ln -sf "$PWD/$entry" "$root/" ;;
         esac
     done
@@ -61,8 +62,14 @@ case "$action" in
         build "$1"
         mv "$root/program" "$2"
         ;;
+    extension)
+        folder "$1"
+        [ "${LEVEL:-0}" = 0 ] || export CINCH_BASE_ARTIFACT=0
+        sh tools/cinch.sh build "$root/entry.cinch" --shared --opt-level "${LEVEL:-0}" -o "$root/library"
+        mv "$root/library" "$2"
+        ;;
     *)
-        echo "usage: tools/module.sh check|run|build FILE..." >&2
+        echo "usage: tools/module.sh check|run|build|extension FILE..." >&2
         exit 2
         ;;
 esac

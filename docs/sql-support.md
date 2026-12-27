@@ -243,6 +243,12 @@ add-functions db (functions (Functions { word-count, tomorrow, joined, checked, 
 Do that right after opening, and before `migrate`. SQLite reports a function
 that a connection lacks when it compiles the statement.
 
+`add-functions` is in `sqlite/extend`, and a program imports that by itself,
+because only the compiler that's written in Rust can build it for now. For SQL
+that's put together at run time, `sqlite/function` and `sqlite/action` make a
+function without a declaration.
+[Functions in Cinch](decisions/functions-in-cinch.md) has the reasoning.
+
 | in the line            | in Cinch                                                                |
 | ---------------------- | ----------------------------------------------------------------------- |
 | `(TEXT, INTEGER) REAL` | `String -> I64 -> F64`                                                  |
@@ -361,12 +367,41 @@ it with `COLLATE by_number`, and it then decides about `ORDER BY`, `<`, `=`,
 - Any program that uses the table needs the collation. Without it, SQLite
   reports `no such collation sequence`.
 
-`sqlite/extend` has `add-functions`, and a program imports it by itself, because
-only the compiler that's written in Rust can build it for now. For SQL that's
-put together at run time, `sqlite/function` and `sqlite/action` make a function
-without a declaration.
+### Extensions
 
-[Functions in Cinch](decisions/functions-in-cinch.md) has the reasoning.
+An extension is a shared library with functions, which a program loads into a
+connection. It's a module that exports a function for SQLite to call, and
+`start` does the rest, as in
+[examples/helpers/extension.cinch](../examples/helpers/extension.cinch):
+
+```cinch
+init connection message api = start connection message api (\_ -> Ok (functions (Functions { by-number, median, split })))
+
+foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32
+```
+
+- The last argument of `start` gives the functions, or an `Err` with a message
+  that says why the extension can't be loaded. It can read a file first. It also
+  gets the connection, to run statements on.
+- SQLite makes the name `sqlite3_helpers_init` from that of the file. It takes
+  the letters up to the first dot, without a `lib` in front, and makes them
+  small. A digit or a dash isn't part of it.
+- The declarations are in a file of statements as usual. If the extension has no
+  tables, there's no schema either:
+  `cinch-sqlite words.json --statements functions.sql`.
+- Build it with `cinch build extension.cinch --shared`. On macOS the file's name
+  ends in `.dylib`.
+- In the `sqlite3` shell, `.load ./helpers` loads it. In Python,
+  `db.enable_load_extension(True)` allows that, and
+  `db.load_extension("./helpers")` does it. The SQLite that comes with macOS
+  can't load extensions, and neither can the shell and the Python that use it.
+- It uses the SQLite of the program that loads it, which has to be version 3.38
+  or later. If the linker finds a shared SQLite for the package, the library
+  also lists that as one that it needs, but calls nothing in it.
+- Its functions have as much stack as a Cinch program, whatever the program that
+  loads it has.
+- The library stays loaded until the program ends, also after its connections
+  are closed.
 
 ## How many rows
 

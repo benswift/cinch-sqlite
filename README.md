@@ -257,6 +257,30 @@ The words come from [shimmer](https://huggingface.co/minishlab/shimmer), a model
 of 1 MB. A search looks them up by the table's key, so with 100,000 texts it
 takes a few milliseconds.
 
+### For other programs
+
+Other programs with SQLite, such as its shell or Python, can load functions in
+Cinch from a shared library. That of [examples/helpers](examples/helpers) has
+the collation, a median and the split:
+
+```cinch
+-- | SQLite calls this when a connection loads the extension.
+init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
+init connection message api = start connection message api (\_ -> Ok (functions (Functions { by-number, median, split })))
+
+foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32
+```
+
+This builds it and loads it into SQLite's shell:
+
+```sh
+cinch build extension.cinch --shared --no-specialise-arguments -o helpers.so
+sqlite3 :memory: ".load ./helpers" "SELECT part FROM split('a, b', ', ')"
+```
+
+[Extensions](docs/sql-support.md#extensions) says how to name one, and what's
+different on macOS.
+
 ## Migrations
 
 A program whose databases should outlive a version of it keeps every change to

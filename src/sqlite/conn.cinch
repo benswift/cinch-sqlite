@@ -11,7 +11,7 @@ import data/string as string
 import foreign/managed (with-alive)
 
 import sqlite/cache as cache
-import sqlite/error (Error, Failed, Failure, coded, failure)
+import sqlite/error (Error, Failed, Failure, coded, failure, message)
 import sqlite/ffi as ffi
 import sqlite/script (run-script)
 
@@ -19,7 +19,7 @@ export Conn, ReadOnly, ReadWrite
 export open, open-existing, open-read-only, open-in-memory, close
 export Mode, open-with, creating, existing, read-only, no-links
 export busy-timeout, pragma, exec-script, interrupt, changes, last-insert-rowid, in-transaction
-export version, raw, statements, settle
+export version, raw, statements, settle, lend
 
 -- | The access of a connection that can only read.
 data ReadOnly
@@ -103,6 +103,23 @@ close (MkConn connection table) = do
   cache/destroy table
   _ <- ffi/close-v2 connection
   ()
+
+-- | Let a function use a connection that somebody else has opened and closes later.
+-- `sqlite/extension` gets such a one, and says what SQLite calls for functions there.
+lend: (connection: I64) -> (calls: I64) -> (forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String Unit) -> [IO] Result String Unit
+lend connection calls use = do
+  table <- cache/create calls
+  if table == 0 then do
+      failed <- coded 7
+      Err (message failed)
+    else do
+      let conn = MkConn connection table
+      outcome <- use (borrow conn)
+      forget-statements conn
+      outcome
+
+forget-statements: Conn ReadWrite %1 -> [IO] Unit
+forget-statements (MkConn _ table) = cache/destroy table
 
 -- | The address of a connection, for calls that this library lacks. Don't close it, and
 -- don't keep it.

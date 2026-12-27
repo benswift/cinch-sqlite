@@ -1,0 +1,356 @@
+#!/usr/bin/env -S uv run --managed-python --script
+# /// script
+# requires-python = ">=3.12"
+# ///
+"""Load extensions into SQLite's shell and into Python, which each have a SQLite of their own.
+
+One is that of examples/helpers, and tests/loaded has one with each kind of function. LEVEL
+works as in tools/module.sh. The Python that macOS comes with can't load extensions, so this
+takes one of uv's.
+"""
+
+import ctypes
+import os
+import random
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
+from pathlib import Path
+
+from api import functions, header
+
+ROOT = Path(__file__).parent.parent
+SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
+failed = 0
+
+
+def check(what: str, got: object, wanted: object) -> None:
+    global failed
+    if got == wanted:
+        print(f"ok {what}")
+    else:
+        failed += 1
+        print(f"FAILED {what}: expected {wanted!r}, got {got!r}")
+
+
+def build(source: str, folder: Path) -> Path:
+    """The path without its suffix, which SQLite adds."""
+    path = folder / Path(source).parent.name
+    subprocess.run(
+        ["sh", "tools/module.sh", "extension", source, f"{path}{SUFFIX}"],
+        cwd=ROOT,
+        check=True,
+    )
+    return path
+
+
+def connect(*extensions: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(":memory:", check_same_thread=False)
+    db.enable_load_extension(True)
+    for extension in extensions:
+        db.load_extension(str(extension))
+    return db
+
+
+def first(db: sqlite3.Connection, sql: str, *values: object) -> object:
+    """The first value that a statement gives, or its error."""
+    try:
+        return db.execute(sql, values).fetchone()[0]
+    except sqlite3.Error as error:
+        return str(error)
+
+
+def column(db: sqlite3.Connection, sql: str, *values: object) -> list[object]:
+    return [row[0] for row in db.execute(sql, values)]
+
+
+def in_the_shell(helpers: Path) -> None:
+    said = subprocess.run(
+        [
+            ROOT / ".work" / "sqlite3",
+            ":memory:",
+            f".load {helpers}",
+            "SELECT part FROM split('a, b', ', ')",
+            "SELECT median(value) FROM json_each('[3, 1, 10]')",
+            "CREATE TABLE release (version TEXT COLLATE by_number PRIMARY KEY) STRICT",
+            "INSERT INTO release VALUES ('1.10'), ('1.9'), ('1.2')",
+            "SELECT version FROM release WHERE version > '1.2'",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    check(
+        "the shell",
+        said.stdout.split() + [said.stderr],
+        ["a", "b", "3.0", "1.9", "1.10", ""],
+    )
+
+
+def each_kind(loaded: Path) -> None:
+    db = connect(loaded)
+    check(
+        "it runs statements",
+        first(db, "SELECT version FROM loaded"),
+        sqlite3.sqlite_version,
+    )
+    check(
+        "a repeated argument",
+        first(db, "SELECT joined('+', 1, 'é', NULL)"),
+        "1+é+nothing",
+    )
+    check("a blob", first(db, "SELECT doubled(?)", b"a\0b"), b"a\0ba\0b")
+    check("an effect", first(db, "SELECT process_id()"), os.getpid())
+    check(
+        "rows",
+        db.execute("SELECT * FROM letters('aé')").fetchall(),
+        [("a", 0, None), ("é", 1, "another")],
+    )
+    words = '["a", "ccc", "bb"]'
+    check(
+        "an aggregate",
+        first(db, "SELECT longest(value) FROM json_each(?)", words),
+        "ccc",
+    )
+    check("without rows", first(db, "SELECT longest(value) FROM json_each('[]')"), None)
+    window = "SELECT total_of(value) OVER (ORDER BY value ROWS 1 PRECEDING) FROM json_each('[1, 2, 3]')"
+    check("a window", column(db, window), [1, 3, 5])
+    ordered = "SELECT value FROM json_each(?) ORDER BY value COLLATE backwards"
+    check("a collation", column(db, ordered, words), ["ccc", "bb", "a"])
+    check("a statement inside", first(db, "SELECT inside(?)", words), "ccc! bb! a!")
+    check(
+        "its own error", first(db, "SELECT doubled(NULL)"), "there's nothing to double"
+    )
+    check(
+        "an error with rows", first(db, "SELECT * FROM letters('')"), "there's no text"
+    )
+    check(
+        "another type",
+        first(db, "SELECT sorted_count('5')"),
+        "sorted_count() takes INTEGER as its argument 1, and got TEXT",
+    )
+    check(
+        "outside of a FROM",
+        first(db, "SELECT letters('a')"),
+        "letters() gives rows, so it can only be in a FROM",
+    )
+    try:
+        db.load_extension(str(loaded))
+        why = "no error"
+    except sqlite3.Error as error:
+        why = str(error)
+    check(
+        "an extension that can't start",
+        why.removeprefix("error during initialization: "),
+        "it can't start: table loaded already exists",
+    )
+    check("after that", first(db, "SELECT joined('+', 1, 2)"), "1+2")
+    db.close()
+
+
+def two_in_one(helpers: Path, loaded: Path) -> None:
+    for extensions in [(helpers, loaded), (loaded, helpers)]:
+        db = connect(*extensions)
+        both = "SELECT joined('+', median(place), longest(part)) FROM letters('abc'), split('a, bcd', ', ')"
+        check(
+            f"{extensions[0].name} and {extensions[1].name}",
+            first(db, both),
+            "something+bcd",
+        )
+        db.close()
+
+
+def deep(helpers: Path, loaded: Path) -> None:
+    """A list of a million needs far more than the stack of a thread."""
+    size = 1_000_000
+    db = connect(helpers, loaded)
+
+    def act() -> list[object]:
+        return [
+            first(db, "SELECT sorted_count(?)", size),
+            first(db, "SELECT count(*) FROM split(?, ', ')", ", ".join("a" * size)),
+            first(db, "SELECT median(place) FROM letters(?)", "ab" * (size // 2)),
+        ]
+
+    wanted = [size + 1, size, (size - 1) / 2]
+    check("deep calls", act(), wanted)
+    # As small as Python lets a thread be on any system
+    threading.stack_size(256 * 1024)
+    with ThreadPoolExecutor(1) as other:
+        check("deep calls on another thread", other.submit(act).result(), wanted)
+    threading.stack_size(0)
+    db.close()
+
+
+def by_number(text: str) -> list[object]:
+    """What sorts texts like by_number, if they have small letters and no zeros."""
+    parts, digits = [], ""
+    for letter in [*text, ""]:
+        if letter.isdigit():
+            digits += letter
+            continue
+        parts += [int(digits)] if digits else []
+        parts += [ord(letter) + 10**9] if letter else []
+        digits = ""
+    return parts
+
+
+def from_threads(helpers: Path, loaded: Path) -> None:
+    """Many threads at once, each with a connection that another one has opened."""
+
+    def act(db: sqlite3.Connection, seed: int) -> int:
+        chance = random.Random(seed)
+        wrong = 0
+        for _ in range(150):
+            words = [
+                "".join(chance.choices("abc123", k=chance.randint(1, 6)))
+                for _ in range(chance.randint(1, 20))
+            ]
+            text = " ".join(words)
+            split = "SELECT part FROM split(?, ' ')"
+            wrong += column(db, split, text) != words
+            wrong += column(
+                db, f"{split} ORDER BY part COLLATE by_number", text
+            ) != sorted(words, key=by_number)
+            wrong += (
+                first(db, "SELECT longest(letter) FROM letters(?)", text) != text[0]
+            )
+            numbers = sorted(
+                chance.random() for _ in range(2 * chance.randint(1, 9) - 1)
+            )
+            middle = first(db, "SELECT median(value) FROM json_each(?)", str(numbers))
+            wrong += middle != numbers[len(numbers) // 2]
+        return wrong
+
+    connections = [connect(helpers, loaded) for _ in range(8)]
+    with ThreadPoolExecutor(8) as threads:
+        check("eight threads", sum(threads.map(act, connections, range(8))), 0)
+    for db in connections:
+        db.close()
+
+
+def memory(helpers: Path, loaded: Path) -> None:
+    def used(kind: str) -> int:
+        """In kB: `rss` for memory, `vsz` for addresses"""
+        said = subprocess.run(
+            ["ps", "-o", f"{kind}=", "-p", str(os.getpid())],
+            capture_output=True,
+            check=True,
+        )
+        return int(said.stdout)
+
+    def act() -> None:
+        db = connect(helpers, loaded)
+        first(db, "SELECT median(place) FROM letters('abc')")
+        first(db, 'SELECT inside(\'["a", "b"]\')')
+        first(db, "SELECT doubled(NULL)")
+        db.close()
+
+    for _ in range(200):
+        act()
+    before = used("rss")
+    for _ in range(2000):
+        act()
+    more = used("rss") - before
+    check("memory of 2,000 connections", "kept" if more > 1000 else "freed", "freed")
+    before = used("vsz")
+    for _ in range(50):
+        thread = threading.Thread(target=act)
+        thread.start()
+        thread.join()
+    more = used("vsz") - before
+    check("stacks of 50 threads", "kept" if more > 10 * 2**20 else "freed", "freed")
+
+
+def fails_first(loaded: Path) -> list[object]:
+    """What a program gets if its first load fails, on a thread that then ends. SQLite closes the
+    library then, and the thread still has a stack from it."""
+
+    def act(before: str) -> object:
+        db = connect()
+        db.execute(before)
+        try:
+            db.load_extension(str(loaded))
+        except sqlite3.Error as error:
+            return str(error).removeprefix("error during initialization: ")
+        return first(db, "SELECT sorted_count(2)")
+
+    said = []
+    for before in ["CREATE TEMP TABLE loaded (version)", "SELECT 1"]:
+        with ThreadPoolExecutor(1) as thread:
+            said.append(thread.submit(act, before).result())
+    return said
+
+
+def exported(loaded: Path) -> None:
+    library = ctypes.CDLL(f"{loaded}{SUFFIX}")
+    names = [
+        "sqlite3_loaded_init",
+        "sqlite3_step",
+        "cinch_export_sqlite_call",
+        "cinch_sqlite_api",
+    ]
+    here = [name for name in names if hasattr(library, name)]
+    check(
+        "names that others can see",
+        [name for name in here if name != "sqlite3_step"],
+        names[:1],
+    )
+
+
+def too_old(loaded: Path) -> None:
+    """An older SQLite, which is only a table of functions here. The library keeps that one, so
+    this comes last."""
+    library = ctypes.CDLL(f"{loaded}{SUFFIX}")
+    allocate = ctypes.CDLL(None).malloc
+    allocate.restype, allocate.argtypes = ctypes.c_void_p, [ctypes.c_size_t]
+    version = ctypes.CFUNCTYPE(ctypes.c_int)(lambda: 3037002)
+    malloc = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_uint64)(allocate)
+    names = functions(header())
+    table = (ctypes.c_void_p * len(names))()
+    table[names.index("libversion_number")] = ctypes.cast(
+        version, ctypes.c_void_p
+    ).value
+    table[names.index("malloc64")] = ctypes.cast(malloc, ctypes.c_void_p).value
+    message = ctypes.c_char_p()
+    code = library.sqlite3_loaded_init(None, ctypes.byref(message), table)
+    check(
+        "a SQLite that's too old",
+        (code, message.value),
+        (1, b"the extension needs SQLite 3.38 or a later version"),
+    )
+
+
+def main() -> int:
+    print(f"Python {sys.version.split()[0]} with SQLite {sqlite3.sqlite_version}")
+    with tempfile.TemporaryDirectory() as name:
+        sources = ["examples/helpers/extension.cinch", "tests/loaded/extension.cinch"]
+        with ThreadPoolExecutor() as threads:
+            helpers, loaded = threads.map(
+                lambda source: build(source, Path(name)), sources
+            )
+        in_the_shell(helpers)
+        each_kind(loaded)
+        two_in_one(helpers, loaded)
+        # This setting keeps the memory of whatever is freed
+        if "CINCH_RC_DEBUG" not in os.environ:
+            memory(helpers, loaded)
+        deep(helpers, loaded)
+        from_threads(helpers, loaded)
+        with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as other:
+            wanted = ["it can't start: table loaded already exists", 3]
+            check(
+                "a first load that fails",
+                other.submit(fails_first, loaded).result(),
+                wanted,
+            )
+        exported(loaded)
+        too_old(loaded)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
