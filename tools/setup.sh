@@ -1,26 +1,15 @@
 #!/bin/sh
 # Build everything the project needs under .work, without root: the pinned Cinch compiler,
-# SQLite, whose source mise has fetched, and on Linux Clang 21.
+# and SQLite, whose source mise has fetched.
 set -eu
 cd "$(dirname "$0")/.."
 
 mkdir -p .work
 
-llvm=.work/llvm/usr/lib/llvm-21/bin
-if [ "$(uname -s)" = Linux ] && [ ! -x /usr/lib/llvm-21/bin/clang ] && [ ! -x "$llvm/clang" ]; then
-    rm -rf .work/llvm
-    mkdir -p .work/llvm/debs
-    (cd .work/llvm/debs && apt-get download clang-21 libclang-cpp21 libclang-common-21-dev libllvm21)
-    for package in .work/llvm/debs/*.deb; do
-        dpkg-deb -x "$package" .work/llvm
-    done
-    rm -r .work/llvm/debs
-    # Its programs look for their libraries here, and the packages leave this one out.
-    (cd .work/llvm/usr/lib/llvm-21/lib && ln -s ../../*-linux-gnu/libLLVM.so.21.1 .)
-fi
-if [ -x "$llvm/clang" ] && ! "$llvm/clang" --version >/dev/null; then
-    echo "Clang needs libraries that this system doesn't have: libedit2, libffi8 and libxml2-16." >&2
-    exit 1
+# Cinch runs `clang`, and conda-forge's package only has `clang-21`. macOS has its own.
+if [ "$(uname -s)" = Linux ]; then
+    mkdir -p .work/bin
+    ln -sfn "$(mise where conda:clang-21)/bin/clang-21" .work/bin/clang
 fi
 
 # The column metadata tells the query checker which table a result column comes from.
