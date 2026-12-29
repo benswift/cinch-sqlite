@@ -24,6 +24,10 @@
 --   [[meta_plugins]]
 --   module = "sqlite/reflect"
 --   allow = ["decls", "diagnostics"]
+--
+-- Cinch's reference calls `meta rule` and `meta table` legacy. The library keeps them, because
+-- `meta insert` can't make declarations yet.
+-- workaround: insert-that-makes-a-function
 
 import algebra/semigroup ((<>))
 import data/bool

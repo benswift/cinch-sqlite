@@ -38,6 +38,9 @@ done.
 
 - **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
   compiler that gives a rule the text of an island.
+- **Rules as Datalog queries.** The rules that make types and functions from a
+  snapshot are in forms that Cinch's reference calls legacy. Their replacement,
+  `meta insert`, can't make a type or a function yet with either compiler.
 - **The compiler that's written in Cinch, on CI.** The library, the tool and the
   examples pass their tests with it too, at the same revision, with
   `mise run test:stage3`. CI only has the other compiler, because upstream's
