@@ -15,6 +15,12 @@ if [ "$(uname -s)" = Linux ] && [ ! -x /usr/lib/llvm-21/bin/clang ] && [ ! -x "$
         dpkg-deb -x "$package" .work/llvm
     done
     rm -r .work/llvm/debs
+    # Its programs look for their libraries here, and the packages leave this one out.
+    (cd .work/llvm/usr/lib/llvm-21/lib && ln -s ../../*-linux-gnu/libLLVM.so.21.1 .)
+fi
+if [ -x "$llvm/clang" ] && ! "$llvm/clang" --version >/dev/null; then
+    echo "Clang needs libraries that this system doesn't have: libedit2, libffi8 and libxml2-16." >&2
+    exit 1
 fi
 
 # The column metadata tells the query checker which table a result column comes from.
