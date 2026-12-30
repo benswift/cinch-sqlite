@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-DOCUMENTS = ["README.md", "docs/migrations.md"]
+DOCUMENTS = ["README.md", "docs/examples.md", "docs/migrations.md"]
 
 
 def main() -> int:

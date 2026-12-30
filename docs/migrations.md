@@ -11,7 +11,16 @@ code is from [examples/notes](../examples/notes).
 Put each change in a file of its own, called by a number and a name:
 `0001-first.sql`, `0002-tags.sql`. The numbers begin at 1 and have no gaps. The
 first file makes the tables in an empty database, and each of the others changes
-what the ones before it left.
+what the ones before it left. The example has three, and this is the second,
+`0002-tags.sql`:
+
+```sql
+CREATE TABLE tag (
+  note INT NOT NULL REFERENCES note ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  PRIMARY KEY (note, name)
+) STRICT, WITHOUT ROWID;
+```
 
 `schema.sql` still has the tables as they are now. So a change to the tables is
 a change to `schema.sql` and a new file that makes the same change:
