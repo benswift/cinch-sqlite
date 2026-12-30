@@ -1,20 +1,23 @@
 # Examples
 
-More of what the library can do, with code from the programs in
-[examples](../examples).
+These excerpts come from the runnable programs in [examples](../examples), built
+and checked by the test suite. They cover calling Cinch code from SQL and
+running dynamic SQL; the [README](../README.md) introduces schemas and typed
+queries, and [sql-support.md](sql-support.md) is the reference for the
+directives used below.
 
 ## Scalar functions
 
-SQL can call functions that are written in Cinch.
-[examples/search](../examples/search) ranks what a search finds with one, and
-`statements.sql` says what it takes and gives:
+SQL can call scalar functions written in Cinch.
+[examples/search](../examples/search) ranks search results by BM25 with two
+functions declared in `statements.sql`:
 
 ```sql
 -- function: word_count(body TEXT) INTEGER
 -- function: score(count INTEGER, length INTEGER, average REAL, documents INTEGER, with_word INTEGER) REAL
 ```
 
-The schema can use such a function as well:
+Pure functions also work in the schema, such as in a stored generated column:
 
 ```sql
 CREATE TABLE document (
@@ -25,8 +28,8 @@ CREATE TABLE document (
 ) STRICT;
 ```
 
-The compiler makes the type `Functions` from those lines, and the program gives
-the functions to its connection:
+`sqlite/reflect` generates a `Functions` record type from those declarations,
+and `add-functions` registers the implementations on a connection:
 
 ```cinch
 -- | Give the connection the functions first, because the schema needs one of them.
@@ -37,16 +40,16 @@ prepare db = do
   Ok ()
 ```
 
-A program with a function that's missing, or that has other types, doesn't
-compile. A function with effects needs `[IO]` in its line, and then the schema
-can't call it, because an index needs the same result for the same row each
-time. [Functions of the program](sql-support.md#functions-of-the-program) has
-the rest.
+Missing functions or mismatched signatures fail to compile. Effectful functions
+need `[IO]` and can't be called from a schema, since indexes and generated
+columns require deterministic results (see
+[variadic arguments, error returns, and `NULL` handling](sql-support.md#functions-of-the-program)).
 
 ## Aggregates
 
-An aggregate works on the rows of a group. [examples/habits](../examples/habits)
-counts the most days in a row on which somebody did something:
+Aggregates fold each group's rows into one value.
+[examples/habits](../examples/habits) computes each habit's longest daily
+streak:
 
 ```sql
 -- aggregate: streak(day Date) INTEGER
@@ -58,8 +61,8 @@ GROUP BY name
 ORDER BY longest DESC;
 ```
 
-In Cinch that's a state to start with, what a row does to the state, and what
-the last state gives:
+In Cinch, `sqlite/aggregate` takes an initial state, a step function, and a
+function that turns the final state into the result:
 
 ```cinch
 -- | The most days in a row, if they come in their order.
@@ -74,9 +77,9 @@ with-day run day =
 
 ## Collations
 
-A collation says which of two texts comes first. In
-[examples/helpers](../examples/helpers) there's one that takes digits in a row
-to be a number, so that `1.9` comes before `1.10`:
+A collation defines the sort order for strings.
+[examples/helpers](../examples/helpers) compares runs of digits numerically so
+`1.9` sorts before `1.10`:
 
 ```sql
 -- collation: by_number
@@ -85,12 +88,12 @@ to be a number, so that `1.9` comes before `1.10`:
 SELECT version FROM release WHERE version >= :version ORDER BY version;
 ```
 
-The column has `COLLATE by_number` in the schema, so its index has that order
-too. In Cinch it's a function from two texts to an `Ordering`.
+Because `version` has `COLLATE by_number` in the schema, its index uses that
+order too. In Cinch, a collation has type `String -> String -> Ordering`.
 
 ## Table-valued functions
 
-A function can also give rows, and a statement reads those in its `FROM`:
+A table-valued function returns rows that a query can read in `FROM`:
 
 ```sql
 -- function: split(text TEXT, separator TEXT) TABLE (part TEXT)
@@ -102,13 +105,13 @@ GROUP BY part
 ORDER BY releases DESC, part;
 ```
 
-In Cinch that's a `String -> String -> List String`. If the rows have several
-columns, it gives a list of records.
+Here `split` has Cinch type `String -> String -> List String`; multi-column
+functions return a list of generated row records.
 
 ## Vector search
 
-[examples/vectors](../examples/vectors) searches notes by what they're about,
-which SQLite can't do by itself:
+[examples/vectors](../examples/vectors) adds semantic search over notes, which
+SQLite lacks, using `embed` and cosine `similarity` in Cinch:
 
 ```sql
 SELECT text, similarity(vector, embed(:question)) AS score
@@ -118,18 +121,19 @@ ORDER BY score DESC
 LIMIT :most;
 ```
 
-The question "a trip to the vet" finds "The cat is due for her vaccinations on
-Monday." `embed` makes a vector of a text with
-[blink-8M](https://huggingface.co/minishlab/blink-8M-int8), a table of 8 MB with
-a row of numbers for each piece of a word, so it doesn't need a GPU. In an
-optimised build that takes 0.4 ms for a text of 1,700 characters, and a search
-through 100,000 vectors takes 0.15 s.
+Querying "a trip to the vet" matches "The cat is due for her vaccinations on
+Monday." `embed` computes a vector with
+[blink-8M](https://huggingface.co/minishlab/blink-8M-int8), an 8 MB static
+embedding table with one row per subword token, so it runs without a GPU. In an
+optimised build, embedding a 1,700-character string takes 0.4 ms, and scanning
+100,000 vectors takes 0.15 s.
 
 ## Related words
 
-[examples/related](../examples/related) does the same with words in place of
-vectors. Its function `related` gives the words that a text is about, its own
-and others that go with them, and a trigger keeps those in an ordinary table:
+[examples/related](../examples/related) does semantic search with weighted terms
+instead of vectors. Its `related` table-valued function returns a string's own
+and related terms with weights, and an `AFTER INSERT` trigger stores them in an
+ordinary table:
 
 ```sql
 CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
@@ -138,16 +142,21 @@ CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
 END;
 ```
 
-"My teeth hurt" then finds "The dentist moved to the building next to the bank."
-The words come from [shimmer](https://huggingface.co/minishlab/shimmer), a model
-of 1 MB. A search looks them up by the table's key, so with 100,000 texts it
-takes a few milliseconds.
+Querying "My teeth hurt" matches "The dentist moved to the building next to the
+bank." The terms and weights come from
+[shimmer](https://huggingface.co/minishlab/shimmer), a 1 MB model. Lookups use
+the primary key on `about`, so searching 100,000 strings takes a few
+milliseconds.
 
-## Extensions for other programs
+The folders of these two examples only hold the parts of the models that their
+own texts need.
 
-Other programs with SQLite, such as its shell or Python, can load functions in
-Cinch from a shared library. That of [examples/helpers](../examples/helpers) has
-the collation, a median and the split:
+## Loadable extensions
+
+Cinch functions can be compiled into a shared library for other SQLite hosts
+such as the `sqlite3` shell or Python. The extension in
+[examples/helpers](../examples/helpers) exports the `by_number` collation, a
+`median` aggregate, and `split`:
 
 ```cinch
 -- | SQLite calls this when a connection loads the extension.
@@ -157,22 +166,22 @@ init connection message api = start connection message api (\_ -> Ok (functions 
 foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32
 ```
 
-This builds it and loads it into SQLite's shell:
+Build the shared library and load it in `sqlite3`:
 
 ```sh
 cinch build extension.cinch --shared --no-specialise-arguments -o helpers.so
 sqlite3 :memory: ".load ./helpers" "SELECT part FROM split('a, b', ', ')"
 ```
 
-[The extension of examples/vectors](../examples/vectors/extension.cinch) reads
-the model first, and then Python or the shell can call `embed`.
-[Extensions](sql-support.md#extensions) says how to name one, and what's
-different on macOS.
+[examples/vectors/extension.cinch](../examples/vectors/extension.cinch) loads
+its model at init time so Python or `sqlite3` can call `embed`
+([entry-point naming and macOS notes](sql-support.md#extensions)).
 
-## SQL built at run time
+## Dynamic SQL
 
-`dynamic` makes a statement of any text, with a function that reads a row. The
-compiler can't check that SQL, but each value is still checked when it's read:
+For SQL built at run time, `sqlite/dynamic` takes a SQL string and a row decoder
+function. The compiler can't check dynamic SQL, but every value is still checked
+when read:
 
 ```cinch
 -- | The titles that have all of these words in them.

@@ -1,25 +1,26 @@
 # cinch-sqlite
 
-SQLite for [Cinch](https://cinch.systems/), with SQL that's checked when a
-program is built. You write ordinary SQL in files, a tool checks it with SQLite
-itself, and the compiler then knows the type of each parameter and column.
+SQLite for [Cinch](https://cinch.systems/), with SQL that's checked at build
+time. You write ordinary SQL in `.sql` files, `cinch-sqlite` checks it with
+SQLite itself, and the Cinch compiler then knows the type of every parameter and
+result column.
 
-The compiler also checks that a program closes every connection, that it doesn't
-keep a row whose memory SQLite frees, and that it only writes with a connection
-that's open for writing. [docs/guarantees.md](docs/guarantees.md) lists what is
-checked, when, and what isn't.
+The compiler also makes sure that every connection is closed, that no row is
+used after SQLite has freed its memory, and that writes only run on read-write
+connections. The [guarantees](docs/guarantees.md) list what's checked, when, and
+what isn't.
 
 Three programs run on this library:
-[postie](https://github.com/benswift/postie), a search engine for mail,
-[hansard](https://github.com/benswift/hansard), a search for what you typed to
-coding agents, and [podunk](https://github.com/benswift/podunk), a server for
-the AT Protocol, which also uses the migrations. There's no way yet to write SQL
-inside a Cinch file. [ROADMAP.md](ROADMAP.md) has the plans.
+[postie](https://github.com/benswift/postie), a mail search engine;
+[hansard](https://github.com/benswift/hansard), a search tool for prompts sent
+to coding agents; and [podunk](https://github.com/benswift/podunk), an AT
+Protocol server that also uses migrations. Inline SQL inside Cinch files isn't
+supported yet, and is tracked on the [roadmap](ROADMAP.md).
 
 ## Example
 
-This is [examples/books](examples/books), which the tests run. `schema.sql` has
-the tables:
+This is [examples/books](examples/books), which the test suite runs.
+`schema.sql` defines the tables:
 
 ```sql
 CREATE TABLE author (
@@ -37,7 +38,7 @@ CREATE TABLE book (
 ) STRICT;
 ```
 
-`statements.sql` has the statements, each with a name:
+`statements.sql` defines the named statements and type directives:
 
 ```sql
 -- table: author
@@ -59,17 +60,17 @@ SELECT name, count(book.id) AS books, max(year) AS latest
 FROM author LEFT JOIN book ON book.author = author.id GROUP BY author.id ORDER BY name;
 ```
 
-This makes the tables in an empty database, checks the statements there and
-writes `books.json`:
+Running `cinch-sqlite` loads the schema into an empty in-memory database,
+validates every statement against it, and writes a snapshot to `books.json`:
 
 ```sh
 cinch-sqlite books.json --schema schema.sql --statements statements.sql
 ```
 
-A Cinch module that names `books.json` has a value for each statement, with
-types for what it takes and gives. `-- table: author` asks for the types of that
-table's rows too, and `-- type:` names types that the program has for the
-numbers of authors and books:
+A Cinch module that imports `sqlite/reflect` and declares
+`snapshot books = "books.json"` gets a typed binding for each statement, with
+types for its parameters and rows. `-- table: author` also generates table types
+for `author`, and `-- type:` maps author and book IDs to your own types:
 
 ```cinch
 import sqlite (Conn, Error, ReadWrite, Stored, Text, Unset)
@@ -104,37 +105,38 @@ fill db = sqlite/transaction db (\_ -> do
   sqlite/query db shelf ())
 ```
 
-A `ShelfRow` has a `name` that's a `String`, `books` as an `I64` and `latest` as
-an `Option I64`. The tool has worked that out from the tables: `latest` is NULL
-for an author without books, and `name` never is. Leaving out the check for a
-missing year, or passing the year as text, is a type error.
+`ShelfRow` has fields `name: String`, `books: I64`, and `latest: Option I64`.
+`cinch-sqlite` infers these types and nullability from the schema and query:
+`latest` is `NULL` for an author with no books, whereas `name` is never `NULL`.
+Forgetting to handle a missing year, or passing a year as a string, is a
+compile-time type error.
 
-`book.author` is an `AuthorId` as well, because it references `author`, so the
-compiler finds it if a program passes the number of a book there. `State` is
-made from the `CHECK`, with the constructors `Unread`, `Started` and `Read`. A
-`case` that leaves one out doesn't compile. Conditions such as `EXISTS (…)` are
-a `Bool`, and there are types for dates.
-[Types of the program](docs/sql-support.md#types-of-the-program) has the rest.
+Because `book.author` references `author`, it inherits `AuthorId`, so passing a
+`BookId` there fails to compile. `-- enum: book.state State` generates an enum
+from the `CHECK` constraint with constructors `Unread`, `Started`, and `Read`,
+and an incomplete `case` expression won't compile. Conditions such as
+`EXISTS (…)` are a `Bool`, and dates have types too: see
+[the rules for types](docs/sql-support.md#types-of-the-program).
 
-The type of a statement also says how many rows it can give, so `query-opt`,
-which gives one row or none, doesn't take `shelf`. A mistake in the SQL is an
-error from the tool:
+Each statement's type also encodes how many rows it can return, so passing
+`shelf` to `query-opt` (which expects at most one row) is a type error. SQL
+mistakes fail when you run `cinch-sqlite`:
 
 ```
-statements.sql:7: books-by: no such column: titel
+statements.sql:9: books-by: no such column: titel
 ```
 
-[docs/sql-support.md](docs/sql-support.md) says what the tool can tell by
-itself, what the comments can say, and how names are made.
+The [SQL support reference](docs/sql-support.md) documents type inference,
+comment directives, and Cinch identifier naming.
 
 ## Adding it to a project
 
-The library builds with Cinch's bootstrap compiler, the Rust program in Cinch's
-`seed` folder, at the revision in [tools/cinch-revision](tools/cinch-revision).
-It's tested on Linux (x86-64 and ARM) and on macOS.
+The library builds with Cinch's Rust bootstrap compiler (the `seed` directory)
+at the revision pinned in [tools/cinch-revision](tools/cinch-revision), and is
+tested on Linux (x86-64 and ARM) and macOS.
 
-With a checkout of this repository beside your project, add this to your
-`package.toml`:
+With `cinch-sqlite` checked out beside your project, add the dependency and
+compiler plugin to `package.toml`:
 
 ```toml
 [dependencies]
@@ -145,27 +147,27 @@ module = "sqlite/reflect"
 allow = ["decls", "diagnostics"]
 ```
 
-The second part lets the library add declarations to modules that import
-`sqlite/reflect`. Then build with
+The `[[meta_plugins]]` block lets `sqlite/reflect` generate declarations in
+modules that import it. Build your program with:
 
 ```sh
 cinch build main.cinch --no-specialise-arguments -o program
 ```
 
-One of the compiler's passes can call a statement's functions wrongly, and that
-option turns the pass off.
-[Pull request 400](https://github.com/iand675/cinch/pull/400) fixes it. The
-program links the system's SQLite, which has to be 3.38 or later with its
-development files.
+`--no-specialise-arguments` disables a compiler optimisation pass that can
+miscompile calls to functions stored in statement records
+([upstream PR 400](https://github.com/iand675/cinch/pull/400) has a fix). The
+binary links against the system SQLite, which must be version 3.38 or later with
+its development files installed.
 
-A project without a `package.toml` can have links to the files in `src` beside
-its own, and pass the compiler an object file of SQLite's. postie does that,
-with [a script](https://github.com/benswift/postie/blob/main/tools/setup.sh)
-that fetches this repository at a fixed commit.
+Projects without a `package.toml` can symlink the modules in `src/` beside their
+own sources and pass a SQLite object file to `cinch`.
+[postie's setup script](https://github.com/benswift/postie/blob/main/tools/setup.sh)
+uses this layout and fetches `cinch-sqlite` at a fixed commit.
 
 ### Building the tool
 
-In a checkout of this repository, with [mise](https://mise.jdx.dev/):
+From a checkout of this repository, with [mise](https://mise.jdx.dev/):
 
 ```sh
 mise trust
@@ -174,37 +176,36 @@ mise run setup
 mise run build
 ```
 
-`mise run setup` builds the compiler and SQLite under `.work`, which takes a few
-minutes and 1.5 GB. `mise run build` makes the tool, `.work/cinch-sqlite`.
+`mise run setup` builds the compiler and SQLite under `.work` (a few minutes and
+1.5 GB); `mise run build` compiles the checker to `.work/cinch-sqlite`.
 
-If you have the compiler already, this builds the tool with that and with an
-object file of SQLite's, compiled with `SQLITE_ENABLE_COLUMN_METADATA`:
+If you already have `cinch` installed and a SQLite object file compiled with
+`SQLITE_ENABLE_COLUMN_METADATA`, build the checker directly:
 
 ```sh
 SQLITE=$PWD/sqlite3.o sh ../cinch-sqlite/tools/module.sh build checker/main.cinch "$PWD/cinch-sqlite"
 ```
 
-Commit the JSON file, so that a build needs neither the tool nor a database. In
-CI, run the tool with `--check`, which fails if the file is out of date.
-`cinch-sqlite --dump DATABASE` prints the schema of a database that you have.
+Commit the generated JSON snapshot so builds need neither `cinch-sqlite` nor a
+database. Run `cinch-sqlite` with `--check` in CI to fail if the snapshot is out
+of date, and use `cinch-sqlite --dump DATABASE` to print the schema of an
+existing database.
 
 ## Documentation
 
-- [docs/examples.md](docs/examples.md): functions in Cinch that SQL can call,
-  aggregates, collations, vector search, extensions for other programs, and SQL
-  that's built at run time
-- [docs/migrations.md](docs/migrations.md): numbered files for the changes to a
-  database's tables. The tool checks them against the schema, and `migrate` runs
-  those that a database lacks, in one transaction
-- [docs/sql-support.md](docs/sql-support.md): what the tool can check, what the
-  comments can say, and how names are made
-- [docs/guarantees.md](docs/guarantees.md): what is checked, when, and what
-  isn't
+- [docs/examples.md](docs/examples.md): Cinch scalar and table-valued functions,
+  aggregates, collations, vector search, loadable extensions, and dynamic SQL
+- [docs/migrations.md](docs/migrations.md): numbered SQL migration files checked
+  against the schema and applied in one transaction by `migrate`
+- [docs/sql-support.md](docs/sql-support.md): type inference, comment
+  directives, custom types, and Cinch naming
+- [docs/guarantees.md](docs/guarantees.md): what's checked at compile time,
+  what's checked at run time, and what isn't
 
 ## Working on the library
 
-[docs/architecture.md](docs/architecture.md) explains how it works.
-`mise run lint` and `mise run test` check it.
+Read the [architecture guide](docs/architecture.md) for how the runtime and
+checker work, and run `mise run lint` and `mise run test` to check changes.
 
 ## Licence
 
