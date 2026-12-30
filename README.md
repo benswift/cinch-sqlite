@@ -10,12 +10,12 @@ used after SQLite has freed its memory, and that writes only run on read-write
 connections. The [guarantees](docs/guarantees.md) list what's checked, when, and
 what isn't.
 
-Three programs run on this library:
-[postie](https://github.com/benswift/postie), a mail search engine;
-[hansard](https://github.com/benswift/hansard), a search tool for prompts sent
-to coding agents; and [podunk](https://github.com/benswift/podunk), an AT
-Protocol server that also uses migrations. Inline SQL inside Cinch files isn't
-supported yet, and is tracked on the [roadmap](ROADMAP.md).
+Programs that use it include [postie](https://github.com/benswift/postie), a
+mail search engine, [hansard](https://github.com/benswift/hansard), a search
+tool for prompts sent to coding agents, and
+[podunk](https://github.com/benswift/podunk), an AT Protocol server that also
+uses migrations. Inline SQL inside Cinch files isn't supported yet, and is
+tracked on the [roadmap](ROADMAP.md).
 
 ## Example
 
@@ -119,12 +119,9 @@ and an incomplete `case` expression won't compile. Conditions such as
 [the rules for types](docs/sql-support.md#types-of-the-program).
 
 Each statement's type also encodes how many rows it can return, so passing
-`shelf` to `query-opt` (which expects at most one row) is a type error. SQL
-mistakes fail when you run `cinch-sqlite`:
-
-```
-statements.sql:9: books-by: no such column: titel
-```
+`shelf` to `query-opt` (which expects at most one row) is a type error. An SQL
+mistake is an error when you run `cinch-sqlite`, with the file, the line, the
+name of the statement and SQLite's own message, such as `no such column: titel`.
 
 The [SQL support reference](docs/sql-support.md) documents type inference,
 comment directives, and Cinch identifier naming.
@@ -154,11 +151,10 @@ modules that import it. Build your program with:
 cinch build main.cinch --no-specialise-arguments -o program
 ```
 
-`--no-specialise-arguments` disables a compiler optimisation pass that can
-miscompile calls to functions stored in statement records
-([upstream PR 400](https://github.com/iand675/cinch/pull/400) has a fix). The
-binary links against the system SQLite, which must be version 3.38 or later with
-its development files installed.
+`--no-specialise-arguments` turns off a compiler optimisation that can
+miscompile calls to the functions in a statement. The binary links against the
+system SQLite, which must be version 3.38 or later with its development files
+installed.
 
 Projects without a `package.toml` can symlink the modules in `src/` beside their
 own sources and pass a SQLite object file to `cinch`.
@@ -176,8 +172,9 @@ mise run setup
 mise run build
 ```
 
-`mise run setup` builds the compiler and SQLite under `.work` (a few minutes and
-1.5 GB); `mise run build` compiles the checker to `.work/cinch-sqlite`.
+`mise run setup` builds the compiler and SQLite under `.work`, which takes a few
+minutes and over 1 GB. `mise run build` compiles the checker to
+`.work/cinch-sqlite`.
 
 If you already have `cinch` installed and a SQLite object file compiled with
 `SQLITE_ENABLE_COLUMN_METADATA`, build the checker directly:
