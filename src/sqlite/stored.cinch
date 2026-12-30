@@ -109,16 +109,8 @@ meta wraps-one made-by = case made-by of
     _ -> False)
   _ -> False
 
--- Without `list/elem`, which is always false here on Stage 3.
--- workaround: elem-in-a-rule
 meta is-held: String -> Bool
-meta is-held name = case name of
-  "I64" -> True
-  "F64" -> True
-  "String" -> True
-  "Bytes" -> True
-  "Value" -> True
-  _ -> False
+meta is-held name = list/elem name ["I64", "F64", "String", "Bytes", "Value"]
 
 meta wrapper: MetaTypes -> list/List MetaCtors -> InstanceDeclAst
 meta wrapper ty made-by = quote-instance
