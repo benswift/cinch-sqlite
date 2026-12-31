@@ -19,7 +19,7 @@ export run-script
 -- the whole text: the one that SQLite names, or where the statement begins.
 run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
 run-script connection table sql =
-  if ffi/has-zero sql then Err (Unsuitable (Unfit { sql, reason = "the script has a zero byte in it" })) else do
+  if ffi/has-zero sql then Err (Unsuitable (Unfit { sql, reason = "there is a zero byte in the script" })) else do
     _ <-? check-transaction connection table sql
     let size = string/byte-length-i64 sql
     ffi/with-text sql (\address _ -> run-from connection sql address size 0 size)

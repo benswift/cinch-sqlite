@@ -140,8 +140,8 @@ compared table scope db sql = do
     names = map (\one -> option/from "?" one) described.parameters
     found = types-of scope statement (map (\name -> (name, None)) names)
     used = list/filter-map name-of (option/maybe [] (uses scope) statement)
-    unread = (if option/is-none statement then ["the tool can't read it"] else [])
-      <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["the tool doesn't see ", name])) names
+    unread = (if option/is-none statement then ["it can't be parsed"] else [])
+      <> list/filter-map (\name -> if list/elem name used then None else Some (string/concat-all ["no use was found for ", name])) names
   its <-? each-turn scope statement described db sql names (if list/is-empty names then [0] else [0, 1, 2])
   Ok (Tried { ..its, claims = list/zip-with found-claim names found <> its.claims, wrong = list/nub (unread <> its.wrong) })
 
@@ -163,7 +163,7 @@ each-turn scope statement described db sql names turns = case turns of
       given = map (\(at, (name, held)) -> (name, value-in turn (start + 5 * nat/to-int at) held)) (list/indexed types)
     rows <-? undone db sql (list/length claims) given
     others <-? each-turn scope statement described db sql names rest
-    let miscounted = if is-right count (list/length rows) then [] else [string/concat-all ["it gives ", string/from-int (list/length rows), " rows, and not ", count-name count]]
+    let miscounted = if is-right count (list/length rows) then [] else [string/concat-all ["the number of rows is ", string/from-int (list/length rows), ", and should be ", count-name count]]
     Ok (Tried { claims = map claim claims, rows = count, wrong = miscounted <> list/concat-map (\row -> list/filter-map broken (list/zip claims row)) rows <> others.wrong })
 
 is-right: Count -> Int -> Bool
@@ -259,7 +259,7 @@ values row left column = if left <= 0 then Ok [] else do
 broken: (Known, Value) -> Option String
 broken (one, found) = if not (fits one.value found) then Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
   else case one.value.typed of
-    Some name | found /= Null && not (list/elem found (values-of name)) -> Some (string/concat-all [one.name, " is a ", name, ", and holds ", shown (exact found)])
+    Some name | found /= Null && not (list/elem found (values-of name)) -> Some (string/concat-all [one.name, " should be a value of ", name, ", and is ", shown (exact found)])
     _ -> None
 
 -- | What the checker finds for a parameter. It asks about one with a dash.

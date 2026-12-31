@@ -20,7 +20,7 @@ main = do
   statements <- in-memory "statements" statements
   tables <- in-memory "tables" tables
   keys <- in-memory "keys" keys
-  changed <- in-memory "a database that isn't what the program expects" changed
+  changed <- in-memory "a database with another schema than the program's" changed
   run-cases [kinds, statements, tables, keys, changed]
 
 full: AddThingParams
@@ -43,17 +43,17 @@ kinds db = do
   other <-? sqlite/query-unique db retyped 3
   wrong <- sqlite/query-unique db retyped 1
   Ok [assert-list "the new keys" [1, 2] [one, two]
-     , assert-list "each value comes back"
+     , assert-list "each value as it was stored"
          ["1 1 1.5e0 one 2 any 2 2.5e0 two 3 5e-1"
          , "2 1 1.5e0 one 2 any - - - - NULL"
          , "3 0 0e0 bytes 0 0 - - - - NULL"] (map shown all)
-     , assert-eq "a text from bytes" (Some "bytes") words
-     , assert-list "a text that can be missing" [Some "two", None] [some, none]
+     , assert-eq "a string from bytes" (Some "bytes") words
+     , assert-list "a string that can be NULL" [Some "two", None] [some, none]
      , because "a row that can be missing" "there is no such row" neither
      , assert-eq "a value of any class" 2 count
-     , assert-eq "types that the file gives" "0 0e0 bytes 3 -" (string/join
+     , assert-eq "types that are declared in the file" "0 0e0 bytes 3 -" (string/join
          [string/from-i64 other.anything, fraction other.whole, show other.words, string/from-i64 other.row-number, option/maybe "-" string/from-i64 other.maybe-whole] " ")
-     , because "a value of another type than the file gives" "column anything should hold INTEGER, and holds TEXT" wrong]
+     , because "a value of another type than declared" "column anything should be INTEGER, and is TEXT" wrong]
 
 shown: ThingRow -> String
 shown one = string/join
@@ -101,10 +101,10 @@ statements db = do
      , assert-list "a WITH" ["Ada"] further
      , assert-list "a NULL that stands for any name, on the second page" [3] anybody
      , assert-list "a name" [3] somebody
-     , assert-eq "results that parameters decide" "hey! 3e0 7" (string/join [result.loud, option/maybe "-" fraction result.scaled, string/from-i64 result.digit] " ")
+     , assert-eq "results that depend on parameters" "hey! 3e0 7" (string/join [result.loud, option/maybe "-" fraction result.scaled, string/from-i64 result.digit] " ")
      , assert-list "VALUES" [1, 2, 3] numbers
      , assert-eq "REPLACE" (Some "Deutsch") (option/map (\one -> one.name) german)
-     , assert-list "a column that the file describes" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)
+     , assert-list "a column that's declared in the file" [Some "Bob, Cy", None, Some "Ada"] (map (\one -> one.names) friends)
      , assert-list "a change" [3] (map (\one -> one.id) renamed)
      , assert-eq "a value of any class" (Integer 5) loose.what
      , assert-eq "an average" (Some "7.833333333333333e1") (option/map fraction age)
@@ -131,14 +131,14 @@ tables db = do
   gone-again <-? sqlite/delete db person-table 9
   empty <-? sqlite/insert db note-table (NoteNew { body = Unset, at = Unset })
   full <-? sqlite/insert db note-table (NoteNew { body = Set "text", at = Set None })
-  Ok [assert-eq "a new row, with what SQLite chose" "1 Ada - 1815 home - 1 A" (person ada)
+  Ok [assert-eq "a new row, with values from SQLite" "1 Ada - 1815 home - 1 A" (person ada)
      , assert-eq "a new row, with its own values" "9 Bob B 1970 - two - B" (person bob)
      , because "a key that's taken" "UNIQUE constraint failed: person.id" twice
      , assert-list "whether there was such a row" [True, False, True, False, True, False] [changed, nobody, same, nobody-same, gone, gone-again]
      , assert-eq "a changed row" (Some "9 Robert - 1970 - two 7 R") (option/map person robert)
      , assert-eq "no such row" True (option/is-none nothing)
-     , assert-eq "all of it left to SQLite" ("empty", Some 5) (empty.body, empty.at)
-     , assert-eq "none of it" ("text", None) (full.body, full.at)]
+     , assert-eq "only default values" ("empty", Some 5) (empty.body, empty.at)
+     , assert-eq "no default values" ("text", None) (full.body, full.at)]
 
 person: PersonRow -> String
 person one = string/join
@@ -170,9 +170,9 @@ changed db = do
   one <-? sqlite/query-opt db words-of 1
   twice <- sqlite/query-opt db words-of 2
   each <- sqlite/query-each db words-of [1, 2]
-  Ok [because "a column that has gone" "it has no column \"raw\"" fewer
-     , because "a column of another type" "column id should hold INTEGER, and holds TEXT" other
-     , because "a NULL that shouldn't be there" "column id should hold INTEGER, and holds NULL" missing
+  Ok [because "a missing column" "there is no column \"raw\"" fewer
+     , because "a column of another type" "column id should be INTEGER, and is TEXT" other
+     , because "a NULL that shouldn't be there" "column id should be INTEGER, and is NULL" missing
      , assert-eq "a key that's in it once" (Some "one") one
      , because "a key that's in it twice" "there are several such rows" twice
      , because "one of several keys" "there are several such rows" each]

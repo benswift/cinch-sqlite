@@ -1,2 +1,2 @@
-tests/checker/functions-schema.sql:8: no such function: slug. If the program has it, say so, as in "-- function: slug(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
+tests/checker/functions-schema.sql:8: no such function: slug. If it's a function of the program, declare it, as in "-- function: slug(TEXT) TEXT", or with "-- aggregate:" for one over the rows of a group
 exit 1

@@ -91,7 +91,7 @@ check-transaction connection table sql = do
   begun <- ffi/load (wrapping-add-i64 table 8)
   if begun == 0 then Ok () else do
     committing <- ffi/get-autocommit connection
-    if committing == 0 then Ok () else unfit sql "an earlier error undid the transaction that it's in"
+    if committing == 0 then Ok () else unfit sql "the transaction was rolled back after an earlier error"
 
 -- | Find a statement that isn't in use, or compile it.
 acquire: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Compiled
@@ -199,7 +199,7 @@ mix word =
 -- | Compile one statement. SQLite would ignore a second one, and whatever follows a zero.
 prepare: (connection: I64) -> String -> [IO] Result Error I64
 prepare connection sql =
-  if ffi/has-zero sql then unfit sql "the statement has a zero byte in it" else do
+  if ffi/has-zero sql then unfit sql "there is a zero byte in the statement" else do
     outcome <- ffi/with-text sql (\address length -> compile connection sql address (wrapping-add-i64 address length))
     statement <-? outcome
     if statement == 0 then unfit sql "there is no statement" else Ok statement

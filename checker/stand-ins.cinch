@@ -303,8 +303,8 @@ stood-in all sql =
   let
     names = list/filter-map named (tokens sql)
     (orders, others) = list/partition is-order (list/filter (\one -> list/elem one.name names) all)
-    said used instead = if list/is-empty used then "" else string/concat-all [". The tool can't call ", string/join (map name-of used) " or ", ", and ", instead]
-  in string/concat (said others "made up what it gives") (said orders "compared bytes")
+    said used instead = if list/is-empty used then "" else string/concat-all [". ", string/join (map name-of used) " and ", " can't be called here, so ", instead]
+  in string/concat (said others "made-up results were used") (said orders "bytes were compared")
 
 name-of: Declared -> String
 name-of one = one.name

@@ -235,7 +235,7 @@ in-star position cell = if cell.hidden then None else Some (cell.name, [position
 
 -- | What a column can be, for the queries around a place in a statement.
 value-at: List Level -> Position -> Possible
-value-at levels position = option/from (unknown "the tool lost track of it") (and-then (\level -> value-in level position) (list/find (\one -> one.depth == position.level) levels))
+value-at levels position = option/from (unknown "its origin isn't clear") (and-then (\level -> value-in level position) (list/find (\one -> one.depth == position.level) levels))
 
 -- | The source that a column is from.
 source-at: List Level -> Position -> Option Seen

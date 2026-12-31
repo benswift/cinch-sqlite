@@ -56,7 +56,7 @@ text row column = do
       raw <- ffi/copy-from address (i32-to-i64 size)
       case string/from-bytes raw of
         Some words -> Ok words
-        None -> mismatched row column "TEXT" "text that isn't UTF-8"
+        None -> mismatched row column "TEXT" "TEXT that isn't valid UTF-8"
     else mismatch row column kind "TEXT"
 
 blob: Ref Row -> I32 -> [IO] Result Error Bytes
@@ -189,7 +189,7 @@ name-of row column = case row of
 unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
 unlike row column wanted = do
   kind <- kind-of row column
-  mismatched row column wanted (string/concat (class-name kind) " that isn't one")
+  mismatched row column wanted (string/concat (class-name kind) " that isn't valid for this type")
 
 -- Reading in place
 

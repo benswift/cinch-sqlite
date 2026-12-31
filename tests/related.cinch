@@ -14,7 +14,7 @@ main = do
   other <- read "vectors/model"
   nothing <- read "nowhere"
   run-cases
-    [Case "the words that a text is about" (\_ -> unless-wrong found about)
+    [Case "the words for a text" (\_ -> unless-wrong found about)
     , Case "the words of a question" (\_ -> unless-wrong found of-questions)
     , Case "another model, or none" (\_ ->
         [assert-eq "vectors" "the model isn't a table of related pieces" (reason other)

@@ -37,7 +37,7 @@ start: (connection: I64) -> (into: I64) -> (api: I64) -> (forall (r: Region). Re
 start connection into api make = do
   _ <- use-table api
   number <- version-number
-  if number < 3038000 then failed into "the extension needs SQLite 3.38 or a later version" else do
+  if number < 3038000 then failed into "SQLite 3.38 or later is required for the extension" else do
     calls <- prepare
     on-stack (\_ -> do
       added <- conn/lend connection calls (add make)

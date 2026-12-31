@@ -1,9 +1,9 @@
-tests/checker/migrations/words/0001-words.sql:2: leave this out. Foreign keys aren't enforced while migrations run, and are checked at the end
-tests/checker/migrations/words/0001-words.sql:3: a migration can only set user_version and application_id. Other settings belong to a connection, or don't work in a transaction
-tests/checker/migrations/words/0001-words.sql:4: a migration can't have BEGIN, because they all run in one transaction
-tests/checker/migrations/words/0001-words.sql:11: a migration can't have COMMIT, because they all run in one transaction
-tests/checker/migrations/words/0001-words.sql:12: a migration can't have VACUUM, because they all run in one transaction
-tests/checker/migrations/words/0001-words.sql:12: a migration can only use its own database
-tests/checker/migrations/words/0002-more.sql:1: a migration can't have SAVEPOINT, because they all run in one transaction
-tests/checker/migrations/words/0002-more.sql:2: a migration can't have RELEASE, because they all run in one transaction
+tests/checker/migrations/words/0001-words.sql:2: remove this. Foreign keys aren't enforced while migrations are run, and are checked at the end
+tests/checker/migrations/words/0001-words.sql:3: only user_version and application_id can be set in a migration. Other settings apply to a connection, or have no effect in a transaction
+tests/checker/migrations/words/0001-words.sql:4: BEGIN can't be used in a migration, because all migrations are run in one transaction
+tests/checker/migrations/words/0001-words.sql:11: COMMIT can't be used in a migration, because all migrations are run in one transaction
+tests/checker/migrations/words/0001-words.sql:12: VACUUM can't be used in a migration, because all migrations are run in one transaction
+tests/checker/migrations/words/0001-words.sql:12: another database can't be used in a migration
+tests/checker/migrations/words/0002-more.sql:1: SAVEPOINT can't be used in a migration, because all migrations are run in one transaction
+tests/checker/migrations/words/0002-more.sql:2: RELEASE can't be used in a migration, because all migrations are run in one transaction
 exit 1

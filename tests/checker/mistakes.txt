@@ -1,45 +1,45 @@
 tests/checker/mistakes.sql:2: there's no table "people"
-tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so "what" could hold anything. Say what it holds, as in "-- type: loose.what TEXT"
-tests/checker/mistakes.sql:2: "grown" isn't an ordinary table. Read it with a statement of its own
-tests/checker/mistakes.sql:2: "my_pet" and "MyPet" would have types of the same name
-tests/checker/mistakes.sql:2: "MyPet" and "my_pet" would have types of the same name
+tests/checker/mistakes.sql:2: "loose" isn't a STRICT table, so "what" can have any type. Declare the type, as in "-- type: loose.what TEXT"
+tests/checker/mistakes.sql:2: "grown" isn't an ordinary table. Use a statement to read it
+tests/checker/mistakes.sql:2: the types for "my_pet" and "MyPet" would have the same name
+tests/checker/mistakes.sql:2: the types for "MyPet" and "my_pet" would have the same name
 tests/checker/mistakes.sql:6: unknown-column: no such column: nane
 tests/checker/mistakes.sql:10: unknown-table: no such table: people
 tests/checker/mistakes.sql:13: ambiguous: ambiguous column name: name
 tests/checker/mistakes.sql:16: syntax: near "person": syntax error
-tests/checker/mistakes.sql:18: computed: column "next" can be INTEGER or REAL, because a result that's too large for an INTEGER is a REAL. Say what it holds, as in "-- gives: next INTEGER?"
-tests/checker/mistakes.sql:21: computed-alone: column "coalesce(age, name)" can be INTEGER or TEXT, because it comes from places that hold different types. Say what it holds, as in "-- gives: INTEGER"
-tests/checker/mistakes.sql:24: always-null: column "blank" is always NULL. Say what type it has, as in "-- gives: blank TEXT?"
-tests/checker/mistakes.sql:27: from-json: column "first" can be INTEGER, REAL or TEXT, because a value in JSON can be any of these. Say what it holds, as in "-- gives: first INTEGER?"
-tests/checker/mistakes.sql:30: not-strict: column "what" could hold anything, because loose isn't STRICT. Say what it holds, as in "-- gives: what TEXT?"
-tests/checker/mistakes.sql:33: several-places: column "id" can be INTEGER or TEXT, because it comes from places that hold different types. Say what it holds, as in "-- gives: id INTEGER"
-tests/checker/mistakes.sql:36: wrong-type: column "id" can't be TEXT: person.id holds INTEGER
-tests/checker/mistakes.sql:36: wrong-type: column "name" can't be REAL: person.name holds TEXT
-tests/checker/mistakes.sql:40: impossible-type: column "size" can't be TEXT: it holds INTEGER
-tests/checker/mistakes.sql:40: impossible-type: column "next" can't be TEXT: it holds INTEGER or REAL
+tests/checker/mistakes.sql:18: computed: column "next" can be INTEGER or REAL, because a result that's too large for an INTEGER is a REAL. Declare the type, as in "-- gives: next INTEGER?"
+tests/checker/mistakes.sql:21: computed-alone: column "coalesce(age, name)" can be INTEGER or TEXT, because it's combined from values of different types. Declare the type, as in "-- gives: INTEGER"
+tests/checker/mistakes.sql:24: always-null: column "blank" is always NULL. Declare the type, as in "-- gives: blank TEXT?"
+tests/checker/mistakes.sql:27: from-json: column "first" can be INTEGER, REAL or TEXT, because a value in JSON can be any of these. Declare the type, as in "-- gives: first INTEGER?"
+tests/checker/mistakes.sql:30: not-strict: column "what" can have any type, because loose isn't STRICT. Declare the type, as in "-- gives: what TEXT?"
+tests/checker/mistakes.sql:33: several-places: column "id" can be INTEGER or TEXT, because it's combined from values of different types. Declare the type, as in "-- gives: id INTEGER"
+tests/checker/mistakes.sql:36: wrong-type: column "id" can't be TEXT: person.id is INTEGER
+tests/checker/mistakes.sql:36: wrong-type: column "name" can't be REAL: person.name is TEXT
+tests/checker/mistakes.sql:40: impossible-type: column "size" can't be TEXT: it's INTEGER
+tests/checker/mistakes.sql:40: impossible-type: column "next" can't be TEXT: it's INTEGER or REAL
 tests/checker/mistakes.sql:44: no-such-column: there's no column "nmae" for "gives:"
-tests/checker/mistakes.sql:48: which-column: "gives:" has to name the column, unless there's only one
-tests/checker/mistakes.sql:52: unnamed: column "count(*)" needs a name, as in "count(*) AS total"
+tests/checker/mistakes.sql:48: which-column: a name is required in "gives:", unless there's only one column
+tests/checker/mistakes.sql:52: unnamed: a name is required for column "count(*)", as in "count(*) AS total"
 tests/checker/mistakes.sql:55: same-name: two columns would be the field "id". Give one of them another name
-tests/checker/mistakes.sql:58: unknown-parameter: :factor could hold anything here. Say what it holds, as in "-- takes: factor INTEGER"
-tests/checker/mistakes.sql:61: wrong-parameter: :id can't be TEXT: person.id takes INTEGER
-tests/checker/mistakes.sql:65: two-kinds: :it is used with person.name, which takes TEXT, and with person.age, which takes INTEGER
-tests/checker/mistakes.sql:68: not-null: :name can't be NULL: person.name doesn't take it
+tests/checker/mistakes.sql:58: unknown-parameter: :factor can have any type here. Declare the type, as in "-- takes: factor INTEGER"
+tests/checker/mistakes.sql:61: wrong-parameter: :id can't be TEXT: INTEGER is required with person.id
+tests/checker/mistakes.sql:65: two-kinds: :it is used as TEXT with person.name, and as INTEGER with person.age
+tests/checker/mistakes.sql:68: not-null: :name can't be NULL: it isn't allowed for person.name
 tests/checker/mistakes.sql:72: no-such-parameter: there's no parameter "nmae" for "takes:"
-tests/checker/mistakes.sql:76: numbered: parameter ? needs a name, as in :id, because there are several
-tests/checker/mistakes.sql:79: told-twice: :id is described twice
-tests/checker/mistakes.sql:84: "id NUMBER" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL
-tests/checker/mistakes.sql:88: UTF8 is only for parameters: a column of text is TEXT
-tests/checker/mistakes.sql:91: Not-Kebab: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves
-tests/checker/mistakes.sql:94: where: a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves
-tests/checker/mistakes.sql:97: two-statements has more than one statement
+tests/checker/mistakes.sql:76: numbered: a name is required for parameter ?, as in :id, because there are several
+tests/checker/mistakes.sql:79: told-twice: :id is declared twice
+tests/checker/mistakes.sql:84: "id NUMBER" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL
+tests/checker/mistakes.sql:88: UTF8 is only for parameters. Use TEXT for a column
+tests/checker/mistakes.sql:91: Not-Kebab: a name consists of lower-case letters and digits, with dashes between the words, and can't be a reserved word of Cinch
+tests/checker/mistakes.sql:94: where: a name consists of lower-case letters and digits, with dashes between the words, and can't be a reserved word of Cinch
+tests/checker/mistakes.sql:97: two-statements contains more than one statement
 tests/checker/mistakes.sql:100: a-setting: only statements that read or change rows can be checked
-tests/checker/mistakes.sql:103: nothing has no SQL
-tests/checker/mistakes.sql:105: person-row: its rows aren't like the other rows that are called PersonRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:115: titled-otherwise: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:119: titled-or-not: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:124: titled-by-number: its rows aren't like the other rows that are called TitledRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/mistakes.sql:128: odd-row: "-- row:" takes a name like those of statements and tables
-tests/checker/mistakes.sql:135: once: something else has this name
-tests/checker/mistakes.sql:138: person-table: something else has this name
+tests/checker/mistakes.sql:103: nothing contains no SQL
+tests/checker/mistakes.sql:105: person-row: the columns differ from those of the other rows with the name PersonRow. Select the same columns in the same order, or use another name in "-- row:"
+tests/checker/mistakes.sql:115: titled-otherwise: the columns differ from those of the other rows with the name TitledRow. Select the same columns in the same order, or use another name in "-- row:"
+tests/checker/mistakes.sql:119: titled-or-not: the columns differ from those of the other rows with the name TitledRow. Select the same columns in the same order, or use another name in "-- row:"
+tests/checker/mistakes.sql:124: titled-by-number: the columns differ from those of the other rows with the name TitledRow. Select the same columns in the same order, or use another name in "-- row:"
+tests/checker/mistakes.sql:128: odd-row: the name in "-- row:" has to consist of lower-case letters and digits, with dashes between the words, and can't be a reserved word of Cinch
+tests/checker/mistakes.sql:135: once: this name is already used for something else
+tests/checker/mistakes.sql:138: person-table: this name is already used for something else
 exit 1

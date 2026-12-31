@@ -42,7 +42,7 @@ main = run-cases
              , "rename/person 13 18 [name TEXT, nick TEXT?, age INTEGER, height REAL, photo BLOB?, old name UTF8, extra ANY] [ANY] UPDATE person SET name = ':;' || :name"
              , "last 19 20 [] [] SELECT 1"]
              (map asked source.statements)])
-  , Case "types of the program" (\_ ->
+  , Case "custom types" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- type: person.id PersonId, main_page.\"the size\" integer"
             , "-- type: person.born TEXT AS Date, person.extra any AS Json"
@@ -64,7 +64,7 @@ main = run-cases
              ["born 4 7 [born Date?, id PersonId, the flags INTEGER AS Flags?] [Date] SELECT born FROM person"
              , "named 9 11 [] [BLOB AS Uuid?] SELECT id FROM person"]
              (map asked source.statements)])
-  , Case "functions of the program" (\_ ->
+  , Case "application-defined functions" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- function: slug(TEXT) TEXT"
             , "-- function: Or_Else( the text text? ,other TEXT ) text"
@@ -81,7 +81,7 @@ main = run-cases
              , "later(day Date?, by INTEGER AS Days...) Date? or error 7", "now_ms() [IO] INTEGER 8"]
              (map promised source.functions)
          , assert-eq "the statement" ["one 4 5 [] [] SELECT 1"] (map asked source.statements)])
-  , Case "collations of the program" (\_ ->
+  , Case "collations" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- collation: By_Number"
             , "--collation:loosely "
@@ -91,9 +91,9 @@ main = run-cases
             ] "\n")
       in [assert-eq "found" ["collation by_number(TEXT, TEXT) INTEGER 1", "collation loosely(TEXT, TEXT) INTEGER 2"] (map promised source.functions)
          , assert-eq "problems"
-             ["people.sql:3: \"\" should only be the name of a collation, as in \"by_number\"", "people.sql:4: \"by number\" should only be the name of a collation, as in \"by_number\"", "people.sql:5: \"by_number() TEXT\" should only be the name of a collation, as in \"by_number\""]
+             ["people.sql:3: the name of the collation is missing, as in \"-- collation: by_number\"", "people.sql:4: \"by number\" should only be the name of a collation, as in \"by_number\"", "people.sql:5: \"by_number() TEXT\" should only be the name of a collation, as in \"by_number\""]
              (map shown problems)])
-  , Case "aggregates of the program" (\_ ->
+  , Case "aggregates" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- aggregate: median(REAL) REAL?"
             , "--aggregate: Listed(sign TEXT, day Date, ANY...) TEXT or error"
@@ -110,7 +110,7 @@ main = run-cases
          , assert-eq "what's wrong with the others"
              ["people.sql:6: \"median\" should be an aggregate with its types, as in \"median(REAL) REAL?\"", "people.sql:7: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can't have effects, so leave out the [IO]", "people.sql:8: an aggregate can have five arguments at most"]
              (map shown problems)])
-  , Case "functions that give rows" (\_ ->
+  , Case "table-valued functions" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- function: Split(text TEXT, separator TEXT) TABLE (part TEXT, position INTEGER)"
             , "--function:words(TEXT) table(word TEXT)"
@@ -129,7 +129,7 @@ main = run-cases
             ["split(text TEXT, separator TEXT) TABLE (part TEXT, position INTEGER) 1", "words(TEXT) TABLE (word TEXT) 2", "rated(TEXT AS Mood, REAL?) [IO] TABLE (mood TEXT AS Mood, day Date?, raw ANY) or error 3", "now() TABLE (seconds INTEGER) 4"]
             (map promised source.functions)
          , assert-eq "what's wrong with the others"
-             ["people.sql:5: the rows need a column, as in \"TABLE (word TEXT)\"", "people.sql:6: a function that gives rows takes a certain number of arguments, so it can't have three dots", "people.sql:7: \"TEXT\" should be a column with its type, as in \"word TEXT\"", "people.sql:8: \"untyped(TEXT) TABLE (word)\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:9: I64 is called INTEGER here", "people.sql:9: \"a word TEXT\" should be a column with its type, as in \"word TEXT\"", "people.sql:9: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:10: \"open(TEXT) TABLE (word TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:11: \"more(TEXT) TABLE (word TEXT) TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:12: \"listed(TEXT) TABLE (word TEXT)\" should be an aggregate with its types, as in \"median(REAL) REAL?\""]
+             ["people.sql:5: at least one column is required, as in \"TABLE (word TEXT)\"", "people.sql:6: a function that returns rows has a fixed number of arguments, so three dots aren't allowed", "people.sql:7: \"TEXT\" should be a column with a type, as in \"word TEXT\"", "people.sql:8: \"untyped(TEXT) TABLE (word)\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:9: I64 is called INTEGER here", "people.sql:9: \"a word TEXT\" should be a column with a type, as in \"word TEXT\"", "people.sql:9: UTF8 is only for the parameters of statements. Use TEXT for a function", "people.sql:10: \"open(TEXT) TABLE (word TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:11: \"more(TEXT) TABLE (word TEXT) TEXT\" should be a function with the columns of its rows, as in \"words(text TEXT) TABLE (word TEXT)\"", "people.sql:12: \"listed(TEXT) TABLE (word TEXT)\" should be an aggregate with its types, as in \"median(REAL) REAL?\""]
              (map shown problems)])
   , Case "mistakes in functions" (\_ ->
       let (source, problems) = read "people.sql" (string/join
@@ -148,7 +148,7 @@ main = run-cases
             , "-- function: slug(...) TEXT"
             , "-- function: slug(UTF8, I64) the TEXT"
             ] "\n")
-      in [assert-eq "each is reported" ["people.sql:1: \"slug\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:2: \"slug(TEXT)\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:3: \"slug TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:4: \"slug(TEXT TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:5: \"a slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:6: \"1slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:7: String is called TEXT here", "people.sql:8: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:9: \"slug(TEXT..., TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:10: \"slug(TEXT) [IO]\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:11: \"slug(TEXT) TEXT error\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:12: \"slug(TEXT) [io] TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:13: \"slug(...) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:14: UTF8 is only for the parameters of statements: functions have TEXT", "people.sql:14: I64 is called INTEGER here", "people.sql:14: \"slug(UTF8, I64) the TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\""] (map shown problems), assert-eq "and none is taken" [] (map promised source.functions)])
+      in [assert-eq "each is reported" ["people.sql:1: \"slug\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:2: \"slug(TEXT)\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:3: \"slug TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:4: \"slug(TEXT TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:5: \"a slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:6: \"1slug(TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:7: String is called TEXT here", "people.sql:8: UTF8 is only for the parameters of statements. Use TEXT for a function", "people.sql:9: \"slug(TEXT..., TEXT) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:10: \"slug(TEXT) [IO]\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:11: \"slug(TEXT) TEXT error\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:12: \"slug(TEXT) [io] TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:13: \"slug(...) TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\"", "people.sql:14: UTF8 is only for the parameters of statements. Use TEXT for a function", "people.sql:14: I64 is called INTEGER here", "people.sql:14: \"slug(UTF8, I64) the TEXT\" should be a function with its types, as in \"slug(title TEXT) TEXT\""] (map shown problems), assert-eq "and none is taken" [] (map promised source.functions)])
   , Case "mistakes in types" (\_ ->
       let (source, problems) = read "people.sql" (string/join
             ["-- type: id PersonId"
@@ -166,21 +166,21 @@ main = run-cases
             , "SELECT 1"
             ] "\n")
       in [assert-eq "each is reported"
-             ["people.sql:1: \"id PersonId\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
-             , "people.sql:2: \"person.id\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
-             , "people.sql:3: \"person.id person_id\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
-             , "people.sql:4: \"person.id PersonId?\" can't have a ?, because the table says whether a column can be NULL"
+             ["people.sql:1: \"id PersonId\" should be a column and a type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:2: \"person.id\" should be a column and a type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:3: \"person.id person_id\" should be a column and a type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:4: \"person.id PersonId?\" can't have a ?, because it's declared in the table whether a column can be NULL"
              , "people.sql:5: I64 is called INTEGER here"
              , "people.sql:5: String is called TEXT here"
-             , "people.sql:6: UTF8 is only for parameters: a column of text is TEXT"
-             , "people.sql:7: \"person.state TEXT\" should be a column and the name of its type, as in \"event.kind Kind\""
-             , "people.sql:8: \"person.state TEXT AS State\" should be a column and the name of its type, as in \"event.kind Kind\""
-             , "people.sql:9: \"main.person.id PersonId\" should be a column and its type, as in \"message.flags Flags\" or \"message.size INTEGER\""
+             , "people.sql:6: UTF8 is only for parameters. Use TEXT for a column"
+             , "people.sql:7: \"person.state TEXT\" should be a column and the name of a type, as in \"event.kind Kind\""
+             , "people.sql:8: \"person.state TEXT AS State\" should be a column and the name of a type, as in \"event.kind Kind\""
+             , "people.sql:9: \"main.person.id PersonId\" should be a column and a type, as in \"message.flags Flags\" or \"message.size INTEGER\""
              , "people.sql:11: F64 is called REAL here"
-             , "people.sql:11: \"y INTEGER AS TEXT\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
-             , "people.sql:11: \"z AS Flags\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
-             , "people.sql:12: \"x personId\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
-             , "people.sql:12: \"y INTEGR\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"]
+             , "people.sql:11: \"y INTEGER AS TEXT\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"
+             , "people.sql:11: \"z AS Flags\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"
+             , "people.sql:12: \"x personId\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"
+             , "people.sql:12: \"y INTEGR\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"]
              (map shown problems)
          , assert-eq "what can be read is" ["one 10 13 [] [] SELECT 1"] (map asked source.statements)])
   , Case "mistakes in one" (\_ ->
@@ -195,13 +195,13 @@ main = run-cases
             , "-- gives: INTEGER"
             ] "\n")
       in [assert-eq "each is reported"
-             ["people.sql:1: a statement needs a name before it, as in \"-- name: person-by-id\""
-             , "people.sql:2: \"takes:\" has to come between the name of a statement and its SQL"
-             , "people.sql:4: \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"
-             , "people.sql:5: UTF8 is only for parameters: a column of text is TEXT"
-             , "people.sql:3: one has no SQL"
-             , "people.sql:8: \"gives:\" has to come between the name of a statement and its SQL"
-             , "people.sql:6: two has more than one statement"]
+             ["people.sql:1: there's no name before this statement. Add one, as in \"-- name: person-by-id\""
+             , "people.sql:2: \"takes:\" has to be between the name and the SQL of a statement"
+             , "people.sql:4: \"id NUMBER\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"
+             , "people.sql:5: UTF8 is only for parameters. Use TEXT for a column"
+             , "people.sql:3: one contains no SQL"
+             , "people.sql:8: \"gives:\" has to be between the name and the SQL of a statement"
+             , "people.sql:6: two contains more than one statement"]
              (map shown problems)
          , assert-eq "what can be read is" ["two 6 7 [] [] SELECT 1"] (map asked source.statements)])
   ]

@@ -625,7 +625,7 @@ meta rule report-missing-snapshot = do
   i <- meta/imports { to_module = module-path "sqlite/reflect" }
   guard (none? (SqliteSnapshotFact { snapshot_module = i.from_module }))
   insert compiler/Diagnostic (
-    diag/error "E-SQLITE-NO-SNAPSHOT" current-span ("there's no SQLite snapshot for the module " <> reflect/module-path-name i.from_module <> ", which imports sqlite/reflect. Write one with cinch-sqlite, beside the module, and name it in the module, as in: snapshot people = \"people.json\""))
+    diag/error "E-SQLITE-NO-SNAPSHOT" current-span ("there's no SQLite snapshot for the module " <> reflect/module-path-name i.from_module <> ", in which sqlite/reflect is imported. Write one with cinch-sqlite, beside the module, and declare it in the module, as in: snapshot people = \"people.json\""))
 
 -- | For a type that nothing defines, the compiler only gives its name.
 meta rule report-missing-type = do
@@ -637,10 +637,10 @@ meta rule report-missing-type = do
   guard (none? (meta/source-decls { name = t.type_name }))
   guard (none? (meta/types { name = t.type_name }))
   insert compiler/Diagnostic (
-    diag/error "E-SQLITE-TYPE" current-span ("the program has no type " <> t.type_name <> ", which the SQL files name for " <> t.named_for <> ". Define it in the module " <> reflect/module-path-name t.snapshot_module <> " or import it there, with an instance of Stored"))
+    diag/error "E-SQLITE-TYPE" current-span ("the type " <> t.type_name <> " isn't defined. It's declared for " <> t.named_for <> " in the SQL files. Define it in the module " <> reflect/module-path-name t.snapshot_module <> " or import it there, with an instance of Stored"))
 
 meta rule report-other-format = do
   s <- SqliteSnapshotFact
   guard (s.format /= 3)
   insert compiler/Diagnostic (
-    diag/error "E-SQLITE-FORMAT" current-span ("another version of cinch-sqlite wrote the snapshot of the module " <> reflect/module-path-name s.snapshot_module <> ". Write it again"))
+    diag/error "E-SQLITE-FORMAT" current-span ("the snapshot of the module " <> reflect/module-path-name s.snapshot_module <> " was written with another version of cinch-sqlite. Write it again"))

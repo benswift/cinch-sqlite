@@ -1,34 +1,34 @@
 tests/checker/types.sql:3: there's no table "people"
 tests/checker/types.sql:3: there's no column "nane" in "person"
-tests/checker/types.sql:3: "grown" is a view, whose columns have the types of those that it reads
-tests/checker/types.sql:7: person.id is described twice
-tests/checker/types.sql:10: person.name can't be INTEGER: it holds TEXT
-tests/checker/types.sql:10: loose.size can't be Date, which SQLite holds as TEXT: it holds INTEGER or REAL
-tests/checker/types.sql:11: SQLite holds a Bool as INTEGER. Give another name to a type that it holds as TEXT
-tests/checker/types.sql:11: SQLite holds a Date as TEXT. Give another name to a type that it holds as INTEGER
-tests/checker/types.sql:11: person.age can't be Weight, which SQLite holds as REAL: it holds INTEGER
-tests/checker/types.sql:14: loose.what could hold anything, because loose isn't STRICT. Say what SQLite holds there, as in "-- type: loose.what TEXT AS Thing"
-tests/checker/types.sql:14: loose.at could hold anything, because loose isn't STRICT. Say what SQLite holds there, as in "-- type: loose.at INTEGER AS Moment"
-tests/checker/types.sql:14: loose.is_new can be INTEGER or REAL, because loose isn't STRICT, and its CHECK lets in -0.0. Say what SQLite holds there, as in "-- type: loose.is_new INTEGER AS Newness"
-tests/checker/types.sql:17: pet.owner holds INTEGER, and only texts can be made into a type
-tests/checker/types.sql:17: pet.name can be any TEXT. To make a type of it, list its texts in the table, as in CHECK (name IN ('open', 'closed'))
-tests/checker/types.sql:17: told.what could hold anything. To make a type of it, list its texts in the table, as in CHECK (what IN ('open', 'closed'))
-tests/checker/types.sql:17: Cinch has something else that's called Type. Give the type of told.is_new another name
-tests/checker/types.sql:17: Cinch has something else that's called Date. Give the type of told.id another name
-tests/checker/types.sql:17: folded.state can be any TEXT, because COLLATE NOCASE lets more past a CHECK than the texts that it lists
-tests/checker/types.sql:19: person.before can be 'other', which isn't in person.state and so not in State
-tests/checker/types.sql:21: "grown" isn't an ordinary table. Read it with a statement of its own
-tests/checker/types.sql:21: "page" isn't an ordinary table. Read it with a statement of its own
-tests/checker/types.sql:21: "loose" isn't a STRICT table, so "what" could hold anything. Say what it holds, as in "-- type: loose.what TEXT"
-tests/checker/types.sql:21: "told" isn't a STRICT table, so "what" could hold anything. Say what it holds, as in "-- type: told.what TEXT"
-tests/checker/types.sql:24: Kind: something else has this name
-tests/checker/types.sql:24: TwinsRow: something else has this name
-tests/checker/types.sql:27: two-types: :id is used with pet.id, which takes PetId, and with pet.owner, which takes PersonId. Say what it is, as in "-- takes: id PetId"
-tests/checker/types.sql:34: wrong-parameters: :name can't be Bool, which SQLite holds as INTEGER: person.name takes TEXT
-tests/checker/types.sql:34: wrong-parameters: :other could hold anything here. Say what SQLite gets for it, as in "-- takes: other TEXT AS Thing"
-tests/checker/types.sql:38: wrong-columns: column "name" can't be Bool, which SQLite holds as INTEGER: person.name holds TEXT
-tests/checker/types.sql:38: wrong-columns: column "what" could hold anything. Say what SQLite holds there, as in "-- gives: what TEXT AS Thing?"
-tests/checker/types.sql:38: wrong-columns: column "size" can't be Size, which SQLite holds as TEXT: loose.size holds INTEGER or REAL
-tests/checker/types.sql:46: pet-one: its rows aren't like the other rows that are called OneRow. Give the same columns in the same order, or name them differently with "-- row:"
-tests/checker/types.sql:50: number-one: its rows aren't like the other rows that are called OneRow. Give the same columns in the same order, or name them differently with "-- row:"
+tests/checker/types.sql:3: "grown" is a view. Its columns have the types of the columns in its query
+tests/checker/types.sql:7: person.id is declared twice
+tests/checker/types.sql:10: person.name can't be INTEGER: it's TEXT
+tests/checker/types.sql:10: loose.size can't be Date, which is stored as TEXT: it's INTEGER or REAL
+tests/checker/types.sql:11: a Bool is stored as INTEGER. Use another name for a type that's stored as TEXT
+tests/checker/types.sql:11: a Date is stored as TEXT. Use another name for a type that's stored as INTEGER
+tests/checker/types.sql:11: person.age can't be Weight, which is stored as REAL: it's INTEGER
+tests/checker/types.sql:14: loose.what can have any type, because loose isn't STRICT. Declare the storage class as well, as in "-- type: loose.what TEXT AS Thing"
+tests/checker/types.sql:14: loose.at can have any type, because loose isn't STRICT. Declare the storage class as well, as in "-- type: loose.at INTEGER AS Moment"
+tests/checker/types.sql:14: loose.is_new can be INTEGER or REAL, because loose isn't STRICT, and -0.0 is allowed by the CHECK constraint. Declare the storage class as well, as in "-- type: loose.is_new INTEGER AS Newness"
+tests/checker/types.sql:17: pet.owner is INTEGER, and an enum can only be generated from TEXT
+tests/checker/types.sql:17: pet.name can be any TEXT. To generate an enum, list the strings in the table, as in CHECK (name IN ('open', 'closed'))
+tests/checker/types.sql:17: told.what can have any type. To generate an enum, list the strings in the table, as in CHECK (what IN ('open', 'closed'))
+tests/checker/types.sql:17: Type is already the name of something else in Cinch. Use another name for the type of told.is_new
+tests/checker/types.sql:17: Date is already the name of something else in Cinch. Use another name for the type of told.id
+tests/checker/types.sql:17: folded.state can be any TEXT, because with COLLATE NOCASE, a CHECK constraint also allows strings that aren't in the list
+tests/checker/types.sql:19: person.before can be 'other', which isn't one of the strings of person.state, so the type can't be State
+tests/checker/types.sql:21: "grown" isn't an ordinary table. Use a statement to read it
+tests/checker/types.sql:21: "page" isn't an ordinary table. Use a statement to read it
+tests/checker/types.sql:21: "loose" isn't a STRICT table, so "what" can have any type. Declare the type, as in "-- type: loose.what TEXT"
+tests/checker/types.sql:21: "told" isn't a STRICT table, so "what" can have any type. Declare the type, as in "-- type: told.what TEXT"
+tests/checker/types.sql:24: Kind: this name is already used for something else
+tests/checker/types.sql:24: TwinsRow: this name is already used for something else
+tests/checker/types.sql:27: two-types: :id is used as PetId with pet.id, and as PersonId with pet.owner. Declare the type, as in "-- takes: id PetId"
+tests/checker/types.sql:34: wrong-parameters: :name can't be Bool, which is stored as INTEGER: TEXT is required with person.name
+tests/checker/types.sql:34: wrong-parameters: :other can have any storage class here. Declare it as well, as in "-- takes: other TEXT AS Thing"
+tests/checker/types.sql:38: wrong-columns: column "name" can't be Bool, which is stored as INTEGER: person.name is TEXT
+tests/checker/types.sql:38: wrong-columns: column "what" can have any type. Declare the storage class as well, as in "-- gives: what TEXT AS Thing?"
+tests/checker/types.sql:38: wrong-columns: column "size" can't be Size, which is stored as TEXT: loose.size is INTEGER or REAL
+tests/checker/types.sql:46: pet-one: the columns differ from those of the other rows with the name OneRow. Select the same columns in the same order, or use another name in "-- row:"
+tests/checker/types.sql:50: number-one: the columns differ from those of the other rows with the name OneRow. Select the same columns in the same order, or use another name in "-- row:"
 exit 1

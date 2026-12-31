@@ -120,7 +120,7 @@ catch-up conn wanted = do
   nested <- in-transaction conn
   -- SQLite would ignore the setting there, and dropping a table would delete the rows that
   -- refer to it
-  if nested then Err (Unsuitable (Unfit { sql = "", reason = "migrations can't run inside a transaction" })) else do
+  if nested then Err (Unsuitable (Unfit { sql = "", reason = "migrations can't be run inside a transaction" })) else do
     enforced <-? query-one conn (dynamic "PRAGMA foreign_keys" (\each -> row/integer each 0)) []
     _ <-? settle conn "PRAGMA foreign_keys = OFF"
     outcome <- transaction conn (\_ -> run-all conn wanted (enforced /= 0))
@@ -253,7 +253,7 @@ conforms conn wanted = do
       differences <-? query conn (dynamic (string/concat-all ["WITH ", lines, difference]) (\each -> row/text each 0)) [Text known]
       if list/is-empty differences then Ok () else Err (Incompatible (Changed differences))
     None -> case list/last wanted.steps of
-      Some step | step.fingerprint /= fingerprint found -> Err (Incompatible (Changed [string/concat "its tables aren't those after " step.name]))
+      Some step | step.fingerprint /= fingerprint found -> Err (Incompatible (Changed [string/concat "the tables differ from those after " step.name]))
       _ -> Ok ()
 
 difference: String
@@ -261,6 +261,6 @@ difference = """,
   known (object, says) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?))
   SELECT 'there is no ' || object FROM (SELECT DISTINCT object FROM known) WHERE object NOT IN (SELECT object FROM line)
   UNION ALL
-  SELECT object || ' lacks "' || says || '"' FROM (SELECT object, says FROM known EXCEPT SELECT object, says FROM line) WHERE object IN (SELECT object FROM line)
+  SELECT object || ': "' || says || '" is missing' FROM (SELECT object, says FROM known EXCEPT SELECT object, says FROM line) WHERE object IN (SELECT object FROM line)
   UNION ALL
-  SELECT object || ' has "' || says || '"' FROM (SELECT object, says FROM line EXCEPT SELECT object, says FROM known) WHERE object IN (SELECT object FROM known)"""
+  SELECT object || ': "' || says || '" is unexpected' FROM (SELECT object, says FROM line EXCEPT SELECT object, says FROM known) WHERE object IN (SELECT object FROM known)"""

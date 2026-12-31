@@ -126,7 +126,7 @@ compared-values =
   , ("SELECT 1 FROM person WHERE CASE WHEN age > 1 THEN 'a' ELSE 'b' END = :x", ":x TEXT a CASE")
   , ("SELECT name FROM person GROUP BY name HAVING count(*) > :least AND max(age) < :most", ":least INTEGER count(…), :most INTEGER person.age")
   , ("SELECT 1 FROM person WHERE age = 1 = :is", ":is Bool a condition")
-  , ("SELECT 1 FROM person WHERE :a = 1 AND :b = 'x' AND :c = x'00' AND :d = 1.5 AND :e = NULL", ":a INTEGER 1, :b TEXT a text, :c BLOB a blob, :d REAL 1.5, :e -")
+  , ("SELECT 1 FROM person WHERE :a = 1 AND :b = 'x' AND :c = x'00' AND :d = 1.5 AND :e = NULL", ":a INTEGER 1, :b TEXT a string, :c BLOB a blob, :d REAL 1.5, :e -")
   , ("SELECT 1 FROM person WHERE :a = :b", ":a -, :b -")
   , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND name = :name", ":name Bool a condition")
   , ("SELECT 1 FROM person WHERE id BETWEEN 1 AND 2 AND name = :name", ":name TEXT person.name")
@@ -195,15 +195,15 @@ operators =
 branches: List (String, String)
 branches =
   [("SELECT CASE WHEN :a THEN :b ELSE age END FROM person", ":a Bool a condition, :b INTEGER person.age")
-  , ("SELECT CASE age WHEN :a THEN 1 WHEN 2 THEN :b END, CASE :c WHEN 1 THEN 'x' WHEN 2 THEN :d END FROM person", ":a INTEGER person.age, :b INTEGER 1, :c INTEGER 1, :d TEXT a text")
+  , ("SELECT CASE age WHEN :a THEN 1 WHEN 2 THEN :b END, CASE :c WHEN 1 THEN 'x' WHEN 2 THEN :d END FROM person", ":a INTEGER person.age, :b INTEGER 1, :c INTEGER 1, :d TEXT a string")
   , ("SELECT CASE WHEN 1 THEN :a WHEN 2 THEN 1 ELSE 'x' END FROM person", ":a -")
-  , ("SELECT iif(:a, :b, 'x'), nullif(:c, ''), nullif(name, :d), max(age, :e), min(:f, 1, 2.5) FROM person", ":a Bool a condition, :b TEXT a text, :c TEXT a text, :d TEXT person.name, :e INTEGER person.age, :f -")]
+  , ("SELECT iif(:a, :b, 'x'), nullif(:c, ''), nullif(name, :d), max(age, :e), min(:f, 1, 2.5) FROM person", ":a Bool a condition, :b TEXT a string, :c TEXT a string, :d TEXT person.name, :e INTEGER person.age, :f -")]
 
 -- Functions
 
 functions: List (String, String)
 functions =
-  [("SELECT lower(:a), substr(:b, :c, :d), replace(name, :e, :f), instr(name, :g), instr(:h, 'x'), round(:i, :j), char(:k), length(:l) FROM person", ":a TEXT lower(…), :b -, :c INTEGER substr(…), :d INTEGER substr(…), :e TEXT replace(…), :f TEXT replace(…), :g TEXT person.name, :h TEXT a text, :i REAL round(…), :j INTEGER round(…), :k INTEGER char(…), :l -")
+  [("SELECT lower(:a), substr(:b, :c, :d), replace(name, :e, :f), instr(name, :g), instr(:h, 'x'), round(:i, :j), char(:k), length(:l) FROM person", ":a TEXT lower(…), :b -, :c INTEGER substr(…), :d INTEGER substr(…), :e TEXT replace(…), :f TEXT replace(…), :g TEXT person.name, :h TEXT a string, :i REAL round(…), :j INTEGER round(…), :k INTEGER char(…), :l -")
   , ("SELECT date(:a), date(:b, 'unixepoch', :c), datetime(:d, 'julianday'), strftime(:e, :f), strftime(:g, :h, 'unixepoch'), unixepoch(:i)", ":a -, :b INTEGER date(…), :c TEXT date(…), :d REAL datetime(…), :e TEXT strftime(…), :f -, :g TEXT strftime(…), :h INTEGER strftime(…), :i -")
   , ("SELECT json_extract(:a, :b), json_set(name, :c, :d, :e, :f), json_object(:g, :h), json_valid(:i, :j), printf(:k, :l), quote(:m) FROM person", ":a TEXT json_extract(…), :b TEXT json_extract(…), :c TEXT json_set(…), :d -, :e TEXT json_set(…), :f -, :g TEXT json_object(…), :h -, :i TEXT json_valid(…), :j INTEGER json_valid(…), :k TEXT printf(…), :l -, :m -")
   , ("SELECT group_concat(name, :a), count(:b), max(:c), sum(age) FILTER (WHERE age > :d), count(*) FILTER (WHERE :e) FROM person", ":a TEXT group_concat(…), :b -, :c -, :d INTEGER person.age, :e Bool a condition")
@@ -292,40 +292,40 @@ decisions =
     by-both = "SELECT 1 FROM person WHERE age = :x AND name = :x"
     store-name = "UPDATE person SET name = :x"
     store-age = "UPDATE person SET age = :x"
-  in [is "nothing to go by" "SELECT :x" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER\""
-    , is "nothing to go by for a column that can be NULL" "UPDATE loose SET born = :x" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER?\""
-    , is "nothing to go by, but looked for" "SELECT :x IS NULL" None ":x could hold anything here. Say what it holds, as in \"-- takes: x INTEGER?\""
-    , is "nothing to go by, but said" "SELECT :x" (said Words True) "TEXT?"
-    , is "two kinds" by-both None ":x is used with person.age, which takes INTEGER, and with person.name, which takes TEXT"
-    , is "two kinds, but said" by-both (said Whole False) ":x can't be INTEGER: person.name takes TEXT"
-    , is "two kinds, for anything" by-both (said Anything False) "ANY"
-    , is "two kinds that SQLite can turn into each other" "SELECT lower(:x), char(:x)" None ":x is used with lower(…), which takes TEXT, and with char(…), which takes INTEGER"
-    , is "a column says more than a function" "SELECT lower(:x) FROM person WHERE age = :x" None "INTEGER"
-    , is "a column of anything" "SELECT 1 FROM person WHERE extra = :x" None "ANY"
-    , is "a column says more than one of anything" "SELECT 1 FROM person WHERE extra = :x AND id = :x" None "INTEGER"
+  in [is "nothing to go by" "SELECT :x" None ":x can have any type here. Declare the type, as in \"-- takes: x INTEGER\""
+    , is "nothing to go by for a column that can be NULL" "UPDATE loose SET born = :x" None ":x can have any type here. Declare the type, as in \"-- takes: x INTEGER?\""
+    , is "nothing to go by, but tested for NULL" "SELECT :x IS NULL" None ":x can have any type here. Declare the type, as in \"-- takes: x INTEGER?\""
+    , is "nothing to go by, but declared" "SELECT :x" (said Words True) "TEXT?"
+    , is "two types" by-both None ":x is used as INTEGER with person.age, and as TEXT with person.name"
+    , is "two types, but declared" by-both (said Whole False) ":x can't be INTEGER: TEXT is required with person.name"
+    , is "two types, but declared as ANY" by-both (said Anything False) "ANY"
+    , is "two types that can be converted to each other" "SELECT lower(:x), char(:x)" None ":x is used as TEXT with lower(…), and as INTEGER with char(…)"
+    , is "a column has priority over a function" "SELECT lower(:x) FROM person WHERE age = :x" None "INTEGER"
+    , is "an ANY column" "SELECT 1 FROM person WHERE extra = :x" None "ANY"
+    , is "a column has priority over an ANY column" "SELECT 1 FROM person WHERE extra = :x AND id = :x" None "INTEGER"
     , is "can be NULL" store-age None "INTEGER?"
     , is "can't be NULL everywhere" "UPDATE person SET age = :x WHERE id = :x" None "INTEGER"
     , is "can be NULL, but isn't" store-age (said Whole False) "INTEGER"
-    , is "looked for as a NULL" "SELECT 1 FROM person WHERE :x IS NULL OR name = :x" None "TEXT?"
+    , is "tested for NULL" "SELECT 1 FROM person WHERE :x IS NULL OR name = :x" None "TEXT?"
     , is "another value for a NULL" "UPDATE person SET name = coalesce(:x, name)" None "TEXT?"
-    , is "looked for as a NULL that can't be stored" "UPDATE person SET name = :x WHERE :x IS NOT NULL" None "TEXT"
+    , is "tested for NULL, which can't be stored" "UPDATE person SET name = :x WHERE :x IS NOT NULL" None "TEXT"
     , is "NULL where it's compared" by-age (said Whole True) "INTEGER?"
-    , is "NULL where it can't be stored" store-name (said Words True) ":x can't be NULL: person.name doesn't take it"
-    , is "NULL in a CAST that can't be stored" "UPDATE person SET name = CAST(:x AS TEXT)" (said Words True) ":x can't be NULL: person.name doesn't take it"
-    , is "NULL where SQLite puts a number" "INSERT INTO person (id, name) VALUES (:x, 'a')" (said Whole True) "INTEGER?"
-    , is "NULL where SQLite can put the default" "INSERT OR REPLACE INTO sized VALUES ('a', :x)" (said Fraction True) "REAL?"
+    , is "NULL where it can't be stored" store-name (said Words True) ":x can't be NULL: it isn't allowed for person.name"
+    , is "NULL in a CAST that can't be stored" "UPDATE person SET name = CAST(:x AS TEXT)" (said Words True) ":x can't be NULL: it isn't allowed for person.name"
+    , is "NULL for the next rowid" "INSERT INTO person (id, name) VALUES (:x, 'a')" (said Whole True) "INTEGER?"
+    , is "NULL that can be replaced with the default" "INSERT OR REPLACE INTO sized VALUES ('a', :x)" (said Fraction True) "REAL?"
     , is "NULL that matches nothing" "SELECT 1 FROM person WHERE name LIKE :x" (said Words True) "TEXT?"
-    , is "NULL as a limit" "SELECT 1 FROM person LIMIT :x" (said Whole True) ":x can't be NULL: LIMIT doesn't take it"
-    , is "a text as a limit" "SELECT 1 FROM person LIMIT :x" (said Words False) ":x can't be TEXT: LIMIT takes INTEGER"
-    , is "bytes as text" store-name (said RawWords False) "UTF8"
-    , is "a text to compare with a number" by-age (said Words False) ":x can't be TEXT: person.age takes INTEGER"
+    , is "NULL as a limit" "SELECT 1 FROM person LIMIT :x" (said Whole True) ":x can't be NULL: it isn't allowed for LIMIT"
+    , is "a string as a limit" "SELECT 1 FROM person LIMIT :x" (said Words False) ":x can't be TEXT: INTEGER is required with LIMIT"
+    , is "a string as bytes" store-name (said RawWords False) "UTF8"
+    , is "a string to compare with a number" by-age (said Words False) ":x can't be TEXT: INTEGER is required with person.age"
     , is "a whole number to compare with a fraction" by-height (said Whole False) "INTEGER"
-    , is "a text to compare with a fraction" by-height (said Words False) ":x can't be TEXT: person.height takes REAL"
+    , is "a string to compare with a fraction" by-height (said Words False) ":x can't be TEXT: REAL is required with person.height"
     , is "a fraction to compare with" by-age (said Fraction False) "REAL"
-    , is "a fraction to store" store-age (said Fraction False) ":x can't be REAL: person.age takes INTEGER"
-    , is "a number that a function turns into a text" "SELECT lower(:x)" (said Whole False) "INTEGER"
-    , is "a text for a column of anything" "SELECT 1 FROM person WHERE extra = :x" (said Words False) "TEXT"
-    , is "a text to store in a table that isn't STRICT" "UPDATE loose SET size = :x" (said Words False) "TEXT"
-    , is "a text to compare with a number in such a table" "SELECT 1 FROM loose WHERE size = :x" (said Words False) "TEXT"
-    , is "what the file says of another one" "SELECT :x = :y" None "REAL"
+    , is "a fraction to store" store-age (said Fraction False) ":x can't be REAL: INTEGER is required with person.age"
+    , is "a number that's converted to a string by a function" "SELECT lower(:x)" (said Whole False) "INTEGER"
+    , is "a string for an ANY column" "SELECT 1 FROM person WHERE extra = :x" (said Words False) "TEXT"
+    , is "a string to store in a table that isn't STRICT" "UPDATE loose SET size = :x" (said Words False) "TEXT"
+    , is "a string to compare with a number in such a table" "SELECT 1 FROM loose WHERE size = :x" (said Words False) "TEXT"
+    , is "the declared type of another one" "SELECT :x = :y" None "REAL"
     , is "a number beside another one" "SELECT :x * :y" None "REAL"]

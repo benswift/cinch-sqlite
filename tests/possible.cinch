@@ -42,7 +42,7 @@ calculated db sql act = do
     lost = list/concat-map (\(one, more) -> list/filter-map (\other ->
       if covers (act (either one more) other) (act one other) && covers (act other (either one more)) (act other one) then None
         else Some (string/concat-all [shown one, " or ", shown more, " with ", shown other])) known) pairs
-  Ok [assert-eq "what SQLite makes of two values" "" (some-of wrong), assert-eq "what's lost if less is known" "" (some-of lost)]
+  Ok [assert-eq "calculations with two values in SQLite" "" (some-of wrong), assert-eq "values that are no longer possible if less is known" "" (some-of lost)]
 
 every-third: forall a. List a -> List a
 every-third all = case all of
@@ -81,4 +81,4 @@ misfits db sql claims = case claims of
     found <-? sqlite/query-one db (sqlite/dynamic ("SELECT " <> sql) (\row -> sqlite/value row 0)) (map (\(one, _) -> one) given)
     more <-? misfits db sql rest
     Ok (if fits claim found then more
-      else string/concat-all [string/join (map (\one -> shown (known-of one)) given) " and ", " gave ", shown (exact found), " and not ", shown claim] : more)
+      else string/concat-all [string/join (map (\one -> shown (known-of one)) given) " and ", ": the result is ", shown (exact found), ", and only this is possible: ", shown claim] : more)

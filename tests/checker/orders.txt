@@ -1,4 +1,4 @@
-tests/checker/orders.sql:2: SQL has another meaning for the word natural. Give this collation another name
-tests/checker/orders.sql:5: SQL has another meaning for the word order. Give this function another name
-tests/checker/orders.sql:6: SQL has another meaning for the word values. Give this function another name
+tests/checker/orders.sql:2: the word natural has another meaning in SQL. Use another name for this collation
+tests/checker/orders.sql:5: the word order has another meaning in SQL. Use another name for this function
+tests/checker/orders.sql:6: the word values has another meaning in SQL. Use another name for this function
 exit 1

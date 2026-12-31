@@ -53,9 +53,9 @@ main = do
   tables <- in-memory "tables" tables
   statements <- in-memory "statements" statements
   others <- in-memory "values that aren't of a type" others
-  dates <- in-memory "dates that SQLite writes" dates
-  times <- in-memory "times that SQLite writes" times
-  run-cases [tables, statements, others, dates, times, Case "texts that aren't dates" (\_ -> not-dates)]
+  dates <- in-memory "dates from SQLite" dates
+  times <- in-memory "times from SQLite" times
+  run-cases [tables, statements, others, dates, times, Case "strings that aren't dates" (\_ -> not-dates)]
 
 first-id: BookId
 first-id = BookId (uuid/from-words (wrapping-i64-to-u64 1) (wrapping-i64-to-u64 2))
@@ -100,16 +100,16 @@ tables db = do
   feelings <-? sqlite/query db how-they-feel ursula.id
   held <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(typeof(id) || ' ' || hex(id) || ' ' || state || ' ' || is_read || ' ' || genres || ' ' || coalesce(rating, '-') || ' ' || coalesce(extra, '-'), '; ' ORDER BY title DESC) FROM book" (\row -> sqlite/text row 0)) []
   days <-? sqlite/query-one db (sqlite/dynamic "SELECT born || ' ' || joined || ' ' || (SELECT since FROM loan) || ' ' || (SELECT day || ' ' || mood || ' ' || was_late FROM visit) FROM author WHERE id = 1" (\row -> sqlite/text row 0)) []
-  Ok [assert "a key that SQLite chose" (ursula.id == AuthorId 1)
+  Ok [assert "a key from SQLite" (ursula.id == AuthorId 1)
      , assert-list "whole rows" ["Kindred, StateLost, unread, , no stars", "The Dispossessed, OnShelf, read, science fiction, 4.5e0"] (map book-text all)
      , assert-eq "a row by its key" (Some "Kindred, StateLost, unread, , no stars") (option/map book-text found)
      , assert-eq "a key of two columns" (Some 27) (option/map (\one -> date/day one.since) loan)
      , assert-list "types by way of foreign keys" [True] (map (\one -> one.who == octavia.id && id-text one.about == id-text first-id) reminded)
      , assert-eq "a table that isn't STRICT" "1 2026-12-25 late 1st came by" (visit-text visit)
      , assert-list "its columns in a statement" ["Mood1st late"] (map (\one -> string/concat-all [mood-text one.surely, if one.was-late == Some True then " late" else ""]) feelings)
-     , assert-eq "what SQLite has of the books" "blob 00000000000000010000000000000002 on shelf 1 2 4.5 signed; blob 00000000000000030000000000000004 lost 0 0 - -" held
-     , assert-eq "what SQLite has of the days" "1929-10-21 2026-12-25 00:00:00 2026-12-27 2026-12-25 1st 1" days
-     , assert "a default that SQLite writes" (date-time/year octavia.joined > 2025)]
+     , assert-eq "the books as they are stored" "blob 00000000000000010000000000000002 on shelf 1 2 4.5 signed; blob 00000000000000030000000000000004 lost 0 0 - -" held
+     , assert-eq "the days as they are stored" "1929-10-21 2026-12-25 00:00:00 2026-12-27 2026-12-25 1st 1" days
+     , assert "a default from SQLite" (date-time/year octavia.joined > 2025)]
 
 book-text: BookRow -> String
 book-text one = string/join
@@ -170,14 +170,14 @@ statements db = do
            Some (Extra value) -> value == Integer 5
            None -> False)
          None -> False)
-     , assert-eq "what SQLite calculates" "4.5e0 3 2026-12-25 Ursula" (string/join
+     , assert-eq "calculations in SQLite" "4.5e0 3 2026-12-25 Ursula" (string/join
          [option/maybe "-" (\(Stars number) -> sqlite-number number) best.best, option/maybe "-" string/from-i64 best.bits, option/maybe "-" (\day -> sqlite/to-stored day) best.first-day, best.name] " ")
      , assert "an ID that can be NULL" (best.author == Some ursula.id)
      , assert-list "a date that can be NULL" ["Ursula"] young
      , assert-list "and one that is" ["Octavia"] unknown
      , assert-eq "a calculated time" "2026-12-26 12:00:00" (sqlite/to-stored day-after)
      , assert-list "a foreign key of another class" ["1"] notes
-     , assert-list "a number that needn't be 0 or 1" [3] holds]
+     , assert-list "a number that can be other than 0 or 1" [3] holds]
 
 others: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 others db = do
@@ -190,13 +190,13 @@ others db = do
   flags <- after db "UPDATE book SET genres = 4" (\r -> sqlite/query r books ())
   id <- after db "UPDATE book SET id = x'0102'" (\r -> sqlite/query r books ())
   loose <- after db "INSERT INTO visit VALUES (1, NULL, '2026-12-25', 'x', NULL, NULL)" (\r -> sqlite/find r visit-table 1)
-  Ok [because "a date" "column born should hold Date, and holds TEXT that isn't one" date-one
-     , because "a time" "column joined should hold DateTime, and holds TEXT that isn't one" time-one
-     , because "an enumeration" "column state should hold State, and holds TEXT that isn't one" state
-     , because "a Bool" "column is_read should hold Bool, and holds INTEGER that isn't one" read
-     , because "an instance of the program" "column genres should hold Genres, and holds INTEGER that isn't one" flags
-     , because "an ID" "column id should hold BookId, and holds BLOB that isn't one" id
-     , because "another class" "column was_late should hold INTEGER, and holds TEXT" loose]
+  Ok [because "a date" "column born should be Date, and is TEXT that isn't valid for this type" date-one
+     , because "a time" "column joined should be DateTime, and is TEXT that isn't valid for this type" time-one
+     , because "an enumeration" "column state should be State, and is TEXT that isn't valid for this type" state
+     , because "a Bool" "column is_read should be Bool, and is INTEGER that isn't valid for this type" read
+     , because "a type with an instance of its own" "column genres should be Genres, and is INTEGER that isn't valid for this type" flags
+     , because "an ID" "column id should be BookId, and is BLOB that isn't valid for this type" id
+     , because "another class" "column was_late should be INTEGER, and is TEXT" loose]
 
 -- | What a call gives after a change, which is undone.
 after: forall a. Ref (Conn ReadWrite) -> String -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Result Error a

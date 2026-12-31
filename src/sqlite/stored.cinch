@@ -99,7 +99,7 @@ scoped meta rule report-not-derived = do
   made-by <- sort-by (.index) (ctors-of package ty.symbol)
   guard (not (wraps-one made-by))
   insert compiler/Diagnostic (
-    diag/error "E-SQLITE-DERIVE" req.span ("only a type with one constructor and one field can derive Stored, and the field has to be an I64, an F64, a String, a Bytes or a Value. Write an instance for " <> ty.name)
+    diag/error "E-SQLITE-DERIVE" req.span ("Stored can only be derived for a type with one constructor and one field, which has to be an I64, an F64, a String, a Bytes or a Value. Write an instance for " <> ty.name)
       |> diag/for-symbol req.target)
 
 meta wraps-one: list/List MetaCtors -> Bool

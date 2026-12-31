@@ -50,15 +50,15 @@ told all before typing =
   let
     wrong parts = Err (Problem { place = typing.place, why = string/concat-all parts })
     type-of = option/from "" typing.typed
-  in if typing.is-made && is-taken type-of then wrong ["Cinch has something else that's called ", type-of, ". Give the type of ", typing.table, ".", typing.column, " another name"]
+  in if typing.is-made && is-taken type-of then wrong [type-of, " is already the name of something else in Cinch. Use another name for the type of ", typing.table, ".", typing.column]
     else case schema/table-named all typing.table of
     None -> wrong ["there's no table \"", typing.table, "\""]
-    Some table | table.shape == View -> wrong ["\"", table.name, "\" is a view, whose columns have the types of those that it reads"]
+    Some table | table.shape == View -> wrong ["\"", table.name, "\" is a view. Its columns have the types of the columns in its query"]
     Some table -> case schema/column-named table typing.column of
       None -> wrong ["there's no column \"", typing.column, "\" in \"", table.name, "\""]
       Some column ->
         let name = string/concat-all [table.name, ".", column.name]
-        in if list/any (\one -> schema/is-same one.table typing.table && schema/is-same one.column typing.column) before then wrong [name, " is described twice"]
+        in if list/any (\one -> schema/is-same one.table typing.table && schema/is-same one.column typing.column) before then wrong [name, " is declared twice"]
           else case if typing.is-made then listed name column else class-of name typing table column of
             Ok holds -> Ok (Told { typing, table, column, value = held-as holds typing.typed column.value })
             Err why -> wrong [why]
@@ -68,20 +68,20 @@ class-of name typing table column =
   let value = column.value
   in case class-for typing.typed typing.holds (option/map (\(holds, _) -> holds) (claimed value)) of
     Some holds -> if value.any || holds == Anything || list/elem holds (classes value) then Ok holds
-      else Err (string/concat-all [name, " can't be ", type-name holds typing.typed, ": it holds ", described value])
+      else Err (string/concat-all [name, " can't be ", type-name holds typing.typed, ": it's ", described value])
     None -> Err (string/concat-all
       [name, " ", could-be value, ", because ", value.why
-      , ". Say what SQLite holds there, as in \"-- type: ", name, " ", class-name (option/from Whole (schema/meant-for table column)), " AS ", option/from "" typing.typed, "\""])
+      , ". Declare the storage class as well, as in \"-- type: ", name, " ", class-name (option/from Whole (schema/meant-for table column)), " AS ", option/from "" typing.typed, "\""])
 
 -- | A type is only made for a column whose texts are known.
 listed: String -> Column -> Result String Class
 listed name column = case (classes column.value, column.value.texts) of
   ([Words], Some (_ : _)) -> Ok Words
-  (known, _) | not (list/elem Words known) -> Err (string/concat-all [name, " holds ", described column.value, ", and only texts can be made into a type"])
+  (known, _) | not (list/elem Words known) -> Err (string/concat-all [name, " is ", described column.value, ", and an enum can only be generated from TEXT"])
   _ | scan/string-upcase-ascii column.collation /= "BINARY" -> Err (string/concat-all
-    [name, " can be any TEXT, because COLLATE ", column.collation, " lets more past a CHECK than the texts that it lists"])
+    [name, " can be any TEXT, because with COLLATE ", column.collation, ", a CHECK constraint also allows strings that aren't in the list"])
   _ -> Err (string/concat-all
-    [name, " ", if classes column.value == [Words] then "can be any TEXT" else could-be column.value, ". To make a type of it, list its texts in the table, as in CHECK (", column.name, " IN ('open', 'closed'))"])
+    [name, " ", if classes column.value == [Words] then "can be any TEXT" else could-be column.value, ". To generate an enum, list the strings in the table, as in CHECK (", column.name, " IN ('open', 'closed'))"])
 
 -- | A value of which a file says what it holds, and which of the program's types it is.
 held-as: Class -> Option String -> Possible -> Possible
@@ -146,6 +146,6 @@ made-type one = Made-type
 unlike: List Made-type -> Told -> Option Problem
 unlike made one = case (list/find (\its -> Some its.name == one.typing.typed) made, one.column.value.texts) of
   (Some its, Some texts) | not one.typing.is-made -> option/map (\text -> Problem
-    { place = one.typing.place, why = string/concat-all [one.table.name, ".", one.column.name, " can be '", text, "', which isn't in ", its.table, ".", its.column, " and so not in ", its.name] })
+    { place = one.typing.place, why = string/concat-all [one.table.name, ".", one.column.name, " can be '", text, "', which isn't one of the strings of ", its.table, ".", its.column, ", so the type can't be ", its.name] })
     (list/find (\text -> not (list/elem text its.texts)) texts)
   _ -> None

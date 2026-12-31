@@ -79,23 +79,23 @@ message: Error -> String
 message failed = case failed of
   Failed known -> known.message
   Unsuitable known -> known.reason
-  Mismatched known -> string/concat-all ["column ", known.column, " should hold ", known.wanted, ", and holds ", known.found]
+  Mismatched known -> string/concat-all ["column ", known.column, " should be ", known.wanted, ", and is ", known.found]
   NoRow -> "there is no such row"
   SeveralRows -> "there are several such rows"
   Incompatible reason -> case reason of
-    Newer name -> string/concat-all ["a newer version of this program has used the database, and it has run the migration ", name]
+    Newer name -> string/concat-all ["the database was used with a newer version of this program, and the migration ", name, " was run on it"]
     Replaced before after ->
-      if before == after then string/concat-all ["the database has run a migration ", before, " with other SQL than this program's"]
-        else string/concat-all ["the database has run the migration ", before, " where this program has ", after]
-    Unknown -> "the database has no record of migrations, and its tables aren't those that any of this program's migrations leaves"
-    Changed differences -> string/concat "the schema of the database isn't what this program's migrations make: " (string/join differences "; ")
-    Dangling broken -> string/concat "the migrations would break references: " (string/join broken "; ")
+      if before == after then string/concat-all ["the migration ", before, " was run on the database with other SQL than in this program"]
+        else string/concat-all ["the migration ", before, " was run on the database in place of ", after]
+    Unknown -> "there is no record of migrations in the database, and its tables aren't the result of any of this program's migrations"
+    Changed differences -> string/concat "the schema of the database differs from the result of this program's migrations: " (string/join differences "; ")
+    Dangling broken -> string/concat "references would be broken by the migrations: " (string/join broken "; ")
 
 -- | The same with the result code and the statement, for whoever wrote the program. A
 -- statement that a program assembled can have data in it.
 explain: Error -> String
 explain failed = case failed of
-  Failed known -> string/concat-all [known.message, " (SQLite's error ", string/from-i64 (i32-to-i64 known.extended), ")", place known.sql known.offset]
+  Failed known -> string/concat-all [known.message, " (SQLite error ", string/from-i64 (i32-to-i64 known.extended), ")", place known.sql known.offset]
   Unsuitable known -> string/concat-all [known.reason, place known.sql None]
   _ -> message failed
 
@@ -165,7 +165,7 @@ failure connection sql = do
   let code = bit-and-i32 extended 255
   -- 10 is an error of the file system, and 14 a file that can't be opened. 1550 is a link
   -- that a connection may not follow, which the system has no error for.
-  reason <- (if extended == 1550 then Some "there's a symbolic link in its path"
+  reason <- (if extended == 1550 then Some "there is a symbolic link in the path"
     else if number /= 0 && (code == 10 || code == 14) then do
       why <- ffi/strerror number
       ffi/text-at why

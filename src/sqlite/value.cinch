@@ -37,7 +37,7 @@ instance Show Value
     Real number -> option/from "" (string/from-bytes (f64-to-decimal number))
     Text words -> show words
     Blob raw -> string/concat-all ["a blob of ", show (bytes/len raw), " bytes"]
-    Utf8 raw -> string/concat-all ["a text of ", show (bytes/len raw), " bytes"]
+    Utf8 raw -> string/concat-all ["a string of ", show (bytes/len raw), " bytes"]
 
 -- | A value that can be missing, as in `or-null Text person.nick`.
 or-null: forall a. (a -> Value) -> Option a -> Value

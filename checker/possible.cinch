@@ -127,7 +127,7 @@ literal kind written = case kind of
   Decimal -> fraction-literal written
   Text -> { ..text, texts = Some [written] }
   Blob -> blob
-  _ -> unknown "it can't be read"
+  _ -> unknown "the literal isn't recognised"
 
 -- | A literal with a minus sign. The least INTEGER has no literal without one.
 negative: String -> Possible
@@ -187,12 +187,12 @@ described one = case map class-name (classes one) of
   [class] -> class
   [class, other] -> string/concat-all [class, " or ", other]
   [class, other, third] -> string/concat-all [class, ", ", other, " or ", third]
-  _ -> "anything"
+  _ -> "any type"
 
 -- | The same after a name.
 could-be: Possible -> String
 could-be one = case described one of
-  "anything" -> "could hold anything"
+  "any type" -> "can have any type"
   what -> string/concat "can be " what
 
 -- Together
@@ -200,7 +200,7 @@ could-be one = case described one of
 -- | What one or the other can be.
 either: Possible -> Possible -> Possible
 either one other =
-  because "it comes from places that hold different types" (Possible
+  because "it's combined from values of different types" (Possible
     { whole = case (one.whole, other.whole) of
         (Some (low, high), Some (least-other, greatest-other)) -> Some (smaller low least-other, larger high greatest-other)
         (None, found) -> found
@@ -295,7 +295,7 @@ within low high one = case one.whole of
 
 -- | What a calculation makes of a value. SQLite reads a number from a text.
 as-number: Possible -> Possible
-as-number one = if one.words || one.raw then because "the number in a text can be either" ({ ..fraction, whole = number.whole, null = one.null, why = one.why })
+as-number one = if one.words || one.raw then because "a number in a TEXT can be either" ({ ..fraction, whole = number.whole, null = one.null, why = one.why })
   else { ..one, typed = None, any = False, origin = None }
 
 is-number: Possible -> Bool
@@ -316,7 +316,7 @@ calculated is-undefined bounds one other =
       _ -> None
     overflows = option/maybe False (\(low, high) -> low < least || high > greatest) exact
     has-fraction = (a.fraction && is-number b) || (b.fraction && is-number a)
-  in because (if overflows then "a result that's too large for an INTEGER is a REAL" else "a REAL in a calculation makes one") (Possible
+  in because (if overflows then "a result that's too large for an INTEGER is a REAL" else "the result of a calculation with a REAL is a REAL") (Possible
     { whole = and-then in-range exact
     , fraction = has-fraction || overflows, grown = if has-fraction then only-grown a b else overflows, zero = has-fraction, infinite = has-fraction
     , words = False, texts = None, raw = False, null = a.null || b.null || is-undefined a b, typed = None, any = False, origin = None

@@ -1,6 +1,6 @@
-tests/checker/migrations/schema.sql:1: the migrations make another person, with "(age >= 0)) STRICT" where this has "(age > 0) ) STRICT"
-tests/checker/migrations/schema.sql:7: the migrations don't make the index person_name
-tests/checker/migrations/different/0001-first.sql:2: the migrations make the table old_name, and the schema hasn't got it
-tests/checker/migrations/different/0001-first.sql:3: the migrations make the index old_name_person, and the schema hasn't got it
-tests/checker/migrations/different/0002-second.sql:3: the migrations make the trigger person_new, and the schema hasn't got it
+tests/checker/migrations/schema.sql:1: the SQL of person differs: "(age > 0) ) STRICT" in the schema, and "(age >= 0)) STRICT" in the migrations
+tests/checker/migrations/schema.sql:7: the index person_name isn't created by the migrations
+tests/checker/migrations/different/0001-first.sql:2: the table old_name is created by the migrations, and missing in the schema
+tests/checker/migrations/different/0001-first.sql:3: the index old_name_person is created by the migrations, and missing in the schema
+tests/checker/migrations/different/0002-second.sql:3: the trigger person_new is created by the migrations, and missing in the schema
 exit 1

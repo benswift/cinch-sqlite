@@ -1,5 +1,5 @@
-tests/checker/views-schema.sql:3: no such function: Slug. If the program has it, say so, as in "-- function: Slug(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
-tests/checker/views-schema.sql:7: no such collation sequence: By_Number. If the program has it, say so, as in "-- collation: By_Number"
+tests/checker/views-schema.sql:3: no such function: Slug. If it's a function of the program, declare it, as in "-- function: Slug(TEXT) TEXT", or with "-- aggregate:" for one over the rows of a group
+tests/checker/views-schema.sql:7: no such collation sequence: By_Number. If it's a collation of the program, declare it, as in "-- collation: By_Number"
 tests/checker/views-schema.sql:9: misspelt can't be read: no such column: tilte
 tests/checker/views-schema.sql:11: of nothing can't be read: no such table: main.posts
 exit 1

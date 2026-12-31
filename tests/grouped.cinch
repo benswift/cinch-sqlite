@@ -141,7 +141,7 @@ without-rows db = do
   all <-? sqlite/query-unique db overall ()
   Ok [assert "no group" (list/is-empty each)
      , assert "one row all the same" (option/is-none all.middle && option/is-none all.last && not all.manual)
-     , assert-list "what it starts with" [0, 0] [all.days, all.weight]]
+     , assert-list "the initial state" [0, 0] [all.days, all.weight]]
 
 -- | SQL that no file has can give a function anything.
 unfit: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
@@ -156,10 +156,10 @@ unfit db = do
   alone <-? gives db "listed(',')"
   none <-? gives db "listed()"
   moving <- gives db "max(one) FROM (SELECT median(value) OVER (ORDER BY id ROWS 1 PRECEDING) AS one FROM reading) CROSS JOIN reading"
-  Ok [because "a text" "median() takes REAL as its argument 1, and got TEXT" class
-     , because "the second of two" "weighted() takes INTEGER as its argument 2, and got TEXT" second
-     , because "no day" "streak() takes Date as its argument 1, and got TEXT that isn't one" day
-     , because "no kind" "any_manual() takes Kind as its argument 1, and got TEXT that isn't one" kind
+  Ok [because "a string" "argument 1 of median() should be REAL, and is TEXT" class
+     , because "the second of two" "argument 2 of weighted() should be INTEGER, and is TEXT" second
+     , because "no day" "argument 1 of streak() should be Date, and is TEXT that isn't valid for this type" day
+     , because "no kind" "argument 1 of any_manual() should be Kind, and is TEXT that isn't valid for this type" kind
      , because "an error of its own" "the weights are less than nothing" failed
      , assert "whole numbers for fractions" (whole == Real 1.0)
      , assert-list "only the first of several, or none" [Text "[][][][][][]", Text ""] [alone, none]

@@ -95,16 +95,16 @@ checked db sql given claim needs = do
     (Ok found, None) -> Some "there's no rule for it"
     (Ok found, Some one) ->
       let
-        told = string/concat-all [string/join (list/map (\value -> shown (exact value)) given) " and ", " gave ", shown (exact found)]
+        told = string/concat-all [string/join (list/map (\value -> shown (exact value)) given) " and ", ": the result is ", shown (exact found)]
         is-null = (exact found).null
-      in Some (if not (fits one found) then string/concat-all [told, " and not ", shown one]
-          else if not is-null && list/any (\need -> need.null) needs then told <> " though it needs what's NULL"
+      in Some (if not (fits one found) then string/concat-all [told, ", and only this is possible: ", shown one]
+          else if not is-null && list/any (\need -> need.null) needs then told <> ", although an argument is NULL that must not be"
           else "")
 
 summary: List (Option String) -> List Check
 summary outcomes =
   let found = list/filter-map (\one -> one) outcomes
-  in [assert "it never worked" (not (list/is-empty found)), assert-eq "what it gave" "" (string/join (list/take 5 (list/filter (\one -> one /= "") found)) "; ")]
+  in [assert "no call was successful" (not (list/is-empty found)), assert-eq "wrong results" "" (string/join (list/take 5 (list/filter (\one -> one /= "") found)) "; ")]
 
 -- | An aggregate of two values, of one, and of none.
 taken-together: String -> [IO] Case

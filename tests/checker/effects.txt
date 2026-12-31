@@ -1,6 +1,6 @@
-tests/checker/effects-schema.sql:4: loud() has effects, so only a statement can call it, and nothing in a schema
-tests/checker/effects-schema.sql:5: loud() has effects, so only a statement can call it, and nothing in a schema
-tests/checker/effects-schema.sql:10: loud() has effects, so only a statement can call it, and nothing in a schema
-tests/checker/effects-schema.sql:13: loud() has effects, so only a statement can call it, and nothing in a schema
-tests/checker/effects-schema.sql:16: lines_at() has effects, so only a statement can call it, and nothing in a schema
+tests/checker/effects-schema.sql:4: loud() has effects, so it can only be called in a statement, and not in a schema
+tests/checker/effects-schema.sql:5: loud() has effects, so it can only be called in a statement, and not in a schema
+tests/checker/effects-schema.sql:10: loud() has effects, so it can only be called in a statement, and not in a schema
+tests/checker/effects-schema.sql:13: loud() has effects, so it can only be called in a statement, and not in a schema
+tests/checker/effects-schema.sql:16: lines_at() has effects, so it can only be called in a statement, and not in a schema
 exit 1

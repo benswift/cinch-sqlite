@@ -70,7 +70,7 @@ library-class name = case name of
 -- | A type for a message.
 type-name: Class -> Option String -> String
 type-name holds type-of = case type-of of
-  Some name -> string/concat-all [name, ", which SQLite holds as ", class-name holds]
+  Some name -> string/concat-all [name, ", which is stored as ", class-name holds]
   None -> class-name holds
 
 -- | What SQLite makes of any name for a type, by some letters in it. There's nothing for one

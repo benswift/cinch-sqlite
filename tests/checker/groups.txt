@@ -1,13 +1,13 @@
-tests/checker/groups.sql:9: moving: middle() would have to take rows back, because the start of a window moves. Declare it with "-- window:", and give the program a way to do that
-tests/checker/groups.sql:12: moving-in-a-view: middle() would have to take rows back, because the start of a window moves. Declare it with "-- window:", and give the program a way to do that
-tests/checker/groups.sql:15: moving-in-a-trigger: middle() would have to take rows back, because the start of a window moves. Declare it with "-- window:", and give the program a way to do that
-tests/checker/groups.sql:18: to-the-end: joined() would have to take rows back, because the start of a window moves. Declare it with "-- window:", and give the program a way to do that
+tests/checker/groups.sql:9: moving: middle() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with "-- window:", and define a function that removes a row
+tests/checker/groups.sql:12: moving-in-a-view: middle() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with "-- window:", and define a function that removes a row
+tests/checker/groups.sql:15: moving-in-a-trigger: middle() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with "-- window:", and define a function that removes a row
+tests/checker/groups.sql:18: to-the-end: joined() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with "-- window:", and define a function that removes a row
 tests/checker/groups.sql:22: a-window-of-a-function: slug() may not be used as a window function
 tests/checker/groups.sql:25: in-a-condition: misuse of aggregate function middle()
-tests/checker/groups.sql:27: of-a-text: middle(…) takes REAL, and title is TEXT
+tests/checker/groups.sql:27: of-a-text: an argument of middle(…) should be REAL, and title is TEXT
 tests/checker/groups.sql:30: without-its-first-argument: wrong number of arguments to function joined()
 tests/checker/groups.sql:34: too-many: wrong number of arguments to function middle()
-tests/checker/groups.sql:36: a-type-that-it-does-not-give: column "middle(size)" can't be TEXT: it holds REAL
-tests/checker/groups.sql:40: a-parameter-of-another-type: :size can't be TEXT: middle(…) takes REAL
-tests/checker/groups.sql:45: unknown: no such function: most_common. If the program has it, say so, as in "-- function: most_common(TEXT) TEXT", or "-- aggregate:" for one over the rows of a group
+tests/checker/groups.sql:36: a-type-that-it-does-not-give: column "middle(size)" can't be TEXT: it's REAL
+tests/checker/groups.sql:40: a-parameter-of-another-type: :size can't be TEXT: REAL is required with middle(…)
+tests/checker/groups.sql:45: unknown: no such function: most_common. If it's a function of the program, declare it, as in "-- function: most_common(TEXT) TEXT", or with "-- aggregate:" for one over the rows of a group
 exit 1

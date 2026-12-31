@@ -237,7 +237,7 @@ explained: (name: String) -> Error -> Option (I32, String)
 explained name failed = case failed of
   Mismatched known ->
     if is-null failed then None
-      else Some (1, string/concat-all [name, "() takes ", known.wanted, " as its argument ", known.column, ", and got ", known.found])
+      else Some (1, string/concat-all ["argument ", known.column, " of ", name, "() should be ", known.wanted, ", and is ", known.found])
   Failed known -> Some (known.extended, known.message)
   _ -> Some (1, message failed)
 
@@ -252,7 +252,7 @@ give context name value = case value of
   Null -> ffi/result-null context
   Integer whole -> ffi/result-int64 context whole
   Real fraction ->
-    if fne-f64 fraction fraction then fail context 1 (string/concat name "() gave NaN, which SQLite would take for NULL")
+    if fne-f64 fraction fraction then fail context 1 (string/concat name "() returned NaN, which would be NULL in SQLite")
       else ffi/result-double context fraction
   Text words -> give-text context (string/to-bytes words)
   Utf8 raw -> give-text context raw

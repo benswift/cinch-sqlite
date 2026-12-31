@@ -17,7 +17,7 @@ snapshot sorted = "sorted.json"
 
 main: [IO] Int
 main = do
-  used <- in-memory "each sorts and compares" used
+  used <- in-memory "sorting and comparing" used
   stored <- in-memory "in the schema" in-schema
   missing <- in-memory "a connection without them" without
   run-cases [used, stored, missing]

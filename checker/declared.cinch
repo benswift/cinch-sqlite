@@ -70,7 +70,7 @@ one-declared made one =
       { name = one.name, kind = one.kind, arguments, repeats = one.repeats, gives, columns, is-pure = one.is-pure, can-fail = one.can-fail })
     (Some given, _) ->
       let type-of = type-name given
-      in Err (Problem { place = one.place, why = string/concat-all [one.name, ": say what SQLite holds for ", type-of, ", as in \"INTEGER AS ", type-of, "\""] })
+      in Err (Problem { place = one.place, why = string/concat-all [one.name, ": declare the storage class of ", type-of, " as well, as in \"INTEGER AS ", type-of, "\""] })
     _ -> Err (Problem { place = one.place, why = one.name })
 
 argument-in: List String -> Given -> Option Argument
@@ -97,7 +97,7 @@ clash known before one =
     wrong parts = Some (Problem { place = one.place, why = string/concat-all parts })
     called = string/concat-all [sort-of one.kind, " ", one.name]
     fields = list/filter-map field-of one.columns
-  in if list/elem called known then wrong ["SQLite has a ", called, " of its own. Give this one another name"]
+  in if list/elem called known then wrong ["there's already a ", called, " in SQLite. Use another name"]
     else if list/elem one.name names then wrong [one.name, " is declared twice"]
     else case (alike, list/find (\field -> list/length (list/filter (\other -> other == field) fields) > 1) fields) of
       (other : _, _) -> wrong [one.name, " and ", other, " would both be ", field-name one.name, " in Cinch. Give one of them another name"]
@@ -126,7 +126,7 @@ unusable db all = case all of
     others <- unusable db rest
     case compiled of
       Err failed | string/has-suffix ": syntax error" (sqlite/message failed) ->
-        Problem { place = one.place, why = string/concat-all ["SQL has another meaning for the word ", one.name, ". Give this ", sort-of one.kind, " another name"] } : others
+        Problem { place = one.place, why = string/concat-all ["the word ", one.name, " has another meaning in SQL. Use another name for this ", sort-of one.kind] } : others
       _ -> others
 
 -- | Where a file of a schema calls functions that only a statement can call. In a view or a
@@ -136,7 +136,7 @@ unsafe all (file, sql) =
   let names = list/filter-map (\one -> if one.is-pure then None else Some one.name) all
   in map (\(name, one) -> Problem
     { place = Place { file, line = line-in sql one }
-    , why = name <> "() has effects, so only a statement can call it, and nothing in a schema"
+    , why = name <> "() has effects, so it can only be called in a statement, and not in a schema"
     }) (calls-of names (tokens sql))
 
 -- | The calls of some functions, with their names.
@@ -175,12 +175,12 @@ with-hint all failed = case (unknown failed, failed) of
 hint: List Declared -> Unknown -> String
 hint all one = case one of
   NoFunction name ->
-    if option/is-some (declared-in-from all (scan/string-downcase-ascii name)) then ". It gives rows, so call it in a FROM"
-      else string/concat-all [". If the program has it, say so, as in \"-- function: ", name, "(TEXT) TEXT\", or \"-- aggregate:\" for one over the rows of a group"]
+    if option/is-some (declared-in-from all (scan/string-downcase-ascii name)) then ". It returns rows, so call it in a FROM clause"
+      else string/concat-all [". If it's a function of the program, declare it, as in \"-- function: ", name, "(TEXT) TEXT\", or with \"-- aggregate:\" for one over the rows of a group"]
   NoTable name ->
-    if option/is-some (declared-as all (scan/string-downcase-ascii name)) then ". The function of that name gives one value, so it can't be in a FROM"
-      else string/concat-all [". If the program has a function for it, say so, as in \"-- function: ", name, "(TEXT) TABLE (word TEXT)\""]
-  NoCollation name -> string/concat-all [". If the program has it, say so, as in \"-- collation: ", name, "\""]
+    if option/is-some (declared-as all (scan/string-downcase-ascii name)) then ". The function with this name returns a single value, so it can't be used in a FROM clause"
+      else string/concat-all [". If it's a function of the program, declare it, as in \"-- function: ", name, "(TEXT) TABLE (word TEXT)\""]
+  NoCollation name -> string/concat-all [". If it's a collation of the program, declare it, as in \"-- collation: ", name, "\""]
 
 -- | Where the files of a schema use the function or the collation that an error is about.
 -- SQLite takes a view with one that it doesn't know, and only has an error once something

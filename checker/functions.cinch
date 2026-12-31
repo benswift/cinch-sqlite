@@ -169,7 +169,7 @@ with-texts name arguments =
     is-subsec = \one -> list/elem (scan/string-downcase-ascii one) ["subsec", "subsecond"]
     seconds = if list/any (\(_, one) -> option/maybe False is-subsec one) arguments then Possible { ..fraction, infinite = False }
       else if list/any (\(value, one) -> option/is-none one && (value.words || value.raw)) arguments then
-        because "with 'subsec' as an argument it has a fraction" (Possible { ..number, fraction = True, zero = True })
+        because "the result has a fraction with the argument 'subsec'" (Possible { ..number, fraction = True, zero = True })
       else number
     found = if name == "unixepoch" then Some (or-null seconds, list/length-nat arguments) else scalar name (map (\(value, _) -> value) arguments)
   in if is-now && has-format then option/map (\(value, count) -> (never-null value, count)) found else found
@@ -189,7 +189,7 @@ is-format format = case format of
 
 -- | A part of a BLOB is one too, and a part of anything else is a text.
 part-of: Possible -> Possible
-part-of one = because "a part of a BLOB is one too" ({ ..nothing
+part-of one = because "a part of a BLOB is a BLOB too" ({ ..nothing
   , words = option/is-some one.whole || one.fraction || one.words, raw = one.raw })
 
 -- | The values that JSON has. A list or an object in it comes as a text.
@@ -200,7 +200,7 @@ from-json = because "a value in JSON can be any of these" ({ ..fraction, whole =
 absolute: Possible -> Possible
 absolute one =
   let from-text = one.words || one.raw
-  in because (if from-text then "the absolute value of a text is a REAL" else one.why) ({ ..nothing
+  in because (if from-text then "the absolute value of a TEXT is a REAL" else one.why) ({ ..nothing
     , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text, grown = one.grown && not from-text
     , zero = one.zero || from-text, infinite = one.infinite || from-text })
 
@@ -218,7 +218,7 @@ aggregate is-empty name arguments =
     "count" -> Some counted
     "max" -> empty (never-null first)
     "min" -> empty (never-null first)
-    "sum" -> empty (because (if is-text then "a sum of texts can be either" else first.why) ({ ..nothing
+    "sum" -> empty (because (if is-text then "a sum of TEXT values can be either" else first.why) ({ ..nothing
       , whole = if option/is-some first.whole || is-text then number.whole else None
       , fraction = can-be-fraction, zero = can-be-fraction, infinite = can-be-fraction, null = is-undefined }))
     "total" -> Some (Possible { ..fraction, null = is-undefined })
@@ -252,7 +252,7 @@ table-columns: String -> Option (List (String, Possible))
 table-columns name =
   let
     is names = list/elem name (scan/string-words names)
-    label = because "a list has numbers for keys, and an object texts" ({ ..number, words = True, null = True })
+    label = because "the keys are numbers in an array, and strings in an object" ({ ..number, words = True, null = True })
     value = if is "jsonb_each jsonb_tree" then Possible { ..from-json, raw = True } else from-json
   in if is "json_each json_tree jsonb_each jsonb_tree" then Some
       [("key", label), ("value", or-null value), ("type", text), ("atom", or-null from-json), ("id", number), ("parent", or-null number)

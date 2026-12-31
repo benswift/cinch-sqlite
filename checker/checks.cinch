@@ -50,7 +50,7 @@ limited said column =
     value = list/foldl narrower column.value (about (key-of column) said)
     is-nearly-whole = option/is-some value.whole && value.fraction && not value.infinite
   in if list/is-empty (classes value) then column
-    else Column { ..column, value = if is-nearly-whole then Possible { ..value, why = value.why <> ", and its CHECK lets in -0.0" } else value }
+    else Column { ..column, value = if is-nearly-whole then Possible { ..value, why = value.why <> ", and -0.0 is allowed by the CHECK constraint" } else value }
 
 about: String -> Said -> List Possible
 about name said = list/filter-map (\(other, value) -> if other == name then Some value else None) said

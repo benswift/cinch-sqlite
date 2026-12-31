@@ -238,14 +238,14 @@ same-columns: I64 -> String -> List String -> I32 -> [IO] Result Error Unit
 same-columns compiled sql expected at = case expected of
   [] -> do
     count <- ffi/column-count compiled
-    if at == 0 || at == count then Ok () else unfit sql (string/concat-all ["it gives ", number count, " columns, and the program expects ", number at])
+    if at == 0 || at == count then Ok () else unfit sql (string/concat-all ["the number of columns should be ", number at, ", and is ", number count])
   name : rest -> do
     address <- ffi/column-name compiled at
     found <- ffi/text-at address
     case found of
       Some known | known == name || name == "" -> same-columns compiled sql rest (wrapping-add-i32 at 1)
-      Some known -> unfit sql (string/concat-all ["its column ", number at, " is \"", known, "\", and the program expects \"", name, "\""])
-      None -> unfit sql (string/concat-all ["it has no column \"", name, "\""])
+      Some known -> unfit sql (string/concat-all ["column ", number at, " should be \"", name, "\", and is \"", known, "\""])
+      None -> unfit sql (string/concat-all ["there is no column \"", name, "\""])
 
 number: I32 -> String
 number count = string/from-i64 (i32-to-i64 count)
@@ -307,17 +307,17 @@ bind-by-name compiled sql lends values = case values of
   [] -> Ok ()
   (name, value) : rest -> do
     index <- ffi/with-text name (\address _ -> ffi/bind-parameter-index compiled address)
-    if index == 0 then unfit sql (string/concat-all ["it has no parameter ", name]) else do
+    if index == 0 then unfit sql (string/concat-all ["there is no parameter ", name]) else do
       _ <-? bound compiled sql index lends value
       bind-by-name compiled sql lends rest
 
 miscounted: String -> I32 -> I32 -> [IO] Result Error Unit
-miscounted sql wanted given = unfit sql (string/concat-all ["it has ", number wanted, " parameters, and got ", number given, " values"])
+miscounted sql wanted given = unfit sql (string/concat-all ["the number of values for the parameters should be ", number wanted, ", and is ", number given])
 
 -- | SQLite would take NaN for NULL, and the type of a parameter says whether it can be that.
 bound: I64 -> String -> I32 -> (lends: Bool) -> Value -> [IO] Result Error Unit
 bound compiled sql index lends value = case value of
-  Real fraction | fne-f64 fraction fraction -> unfit sql (string/concat-all ["its parameter ", number index, " is NaN, which SQLite would take for NULL"])
+  Real fraction | fne-f64 fraction fraction -> unfit sql (string/concat-all ["parameter ", number index, " is NaN, which would be NULL in SQLite"])
   _ -> do
     code <- bind-one compiled index lends value
     checked code compiled sql

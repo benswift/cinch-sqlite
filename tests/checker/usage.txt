@@ -4,16 +4,17 @@ usage:
   cinch-sqlite SNAPSHOT.json --try DATABASE
   cinch-sqlite --dump DATABASE
 
-The first makes a database in memory from the schema, checks the statements with it, and
-writes the snapshot. The files are used in the order given. Only an extension has no schema:
-its statements say which functions it has. Migrations are numbered, as in 0001-first.sql, and
-together they have to make the same schema. With --released, those of an older snapshot can't
-have changed. With --check it writes nothing, and fails if the snapshot isn't what it would
-write.
+Use the first form to check the statements against the schema, in an in-memory database, and to
+write the snapshot. The files are used in the given order. A schema isn't required for an
+extension, whose functions are declared in the statements. Migrations are numbered, as in
+0001-first.sql, and their result has to be the same as the schema. With --released, it's an
+error if a migration in an older snapshot has changed. With --check, nothing is written, and
+it's an error if the snapshot is out of date.
 
-The second copies a database, runs the migrations of the snapshot that it lacks on the
-copy, and says which ones they are. It also says where the SQL of the copy's tables, indexes,
-views and triggers then differs from what the migrations make, which migrate doesn't notice.
+Use the second form to test the migrations of a snapshot on a copy of a database. Those that
+are missing in the database are run on the copy, and every migration is listed. If the SQL of
+a table, an index, a view or a trigger then differs from the result of the migrations, the
+difference is printed too, because it isn't noticed by migrate.
 
-The third prints the schema of a database, without its rows.
+Use the third form to print the schema of a database, without the rows.
 exit 2

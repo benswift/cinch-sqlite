@@ -165,7 +165,7 @@ with-line number line reading = case directive line of
       if list/is-empty draft.body && is-silent line then reading
         else { ..reading, draft = Some ({ ..draft, body = line : draft.body, first = if list/is-empty draft.body then number else draft.first }) }
     None ->
-      if is-silent line then reading else problem number "a statement needs a name before it, as in \"-- name: person-by-id\"" reading
+      if is-silent line then reading else problem number "there's no name before this statement. Add one, as in \"-- name: person-by-id\"" reading
 
 -- | A comment that says something of the statement below it.
 about: Nat -> String -> String -> Reading -> Reading
@@ -177,7 +177,7 @@ about number word rest reading = case reading.draft of
       (_, _ : _) -> list/foldl (\so-far why -> problem number why so-far) reading wrong
       ("takes", []) -> { ..reading, draft = Some ({ ..draft, takes = list/append draft.takes all }) }
       (_, []) -> { ..reading, draft = Some ({ ..draft, gives = list/append draft.gives all }) }
-  _ -> problem number (string/concat-all ["\"", word, ":\" has to come between the name of a statement and its SQL"]) reading
+  _ -> problem number (string/concat-all ["\"", word, ":\" has to be between the name and the SQL of a statement"]) reading
 
 -- | A comment that gives columns their types.
 typed-columns: Nat -> Bool -> String -> Reading -> Reading
@@ -187,13 +187,13 @@ typed-columns number is-made rest reading = list/foldl (\so-far one -> case typi
 
 typing: Place -> Bool -> String -> Result String Typing
 typing place is-made text =
-  let wrong = string/concat-all ["\"", text, "\" should be a column and ", if is-made then "the name of its type, as in \"event.kind Kind\"" else "its type, as in \"message.flags Flags\" or \"message.size INTEGER\""]
+  let wrong = string/concat-all ["\"", text, "\" should be a column and ", if is-made then "the name of a type, as in \"event.kind Kind\"" else "a type, as in \"message.flags Flags\" or \"message.size INTEGER\""]
   in case type-in wrong text of
     Err why -> Err why
-    Ok its | its.nullable -> Err (string/concat-all ["\"", text, "\" can't have a ?, because the table says whether a column can be NULL"])
+    Ok its | its.nullable -> Err (string/concat-all ["\"", text, "\" can't have a ?, because it's declared in the table whether a column can be NULL"])
     Ok its -> case (map (\one -> (named one, is-sign "." one)) (tokens (scan/string-unwords its.before)), its.holds) of
       ([(Some table, _), (_, True), (Some column, _)], holds) | not is-made || (holds == None && option/is-some its.typed) ->
-        if holds == Some RawWords then Err "UTF8 is only for parameters: a column of text is TEXT"
+        if holds == Some RawWords then Err "UTF8 is only for parameters. Use TEXT for a column"
           else Ok (Typing { table, column, holds, typed = its.typed, is-made, place })
       _ -> Err wrong
 
@@ -212,6 +212,7 @@ order place name =
   in if is-name name then Ok (Promised
       { name = scan/string-downcase-ascii name, kind = OfPair, takes = [one-text, one-text], repeats = False
       , gives = Given { ..one-text, holds = Some Whole }, columns = [], is-pure = True, can-fail = False, place })
+    else if name == "" then Err ["the name of the collation is missing, as in \"-- collation: by_number\""]
     else Err [string/concat-all ["\"", name, "\" should only be the name of a collation, as in \"by_number\""]]
 
 -- | A comment such as `-- function: slug(title TEXT) TEXT`.
@@ -256,12 +257,12 @@ columns-in text = case cut "(" text of
 
 column: String -> String -> Result String Given
 column wrong text = case argument wrong text of
-  Ok its | not (option/maybe False is-name its.name) -> Err (string/concat-all ["\"", text, "\" should be a column with its type, as in \"word TEXT\""])
+  Ok its | not (option/maybe False is-name its.name) -> Err (string/concat-all ["\"", text, "\" should be a column with a type, as in \"word TEXT\""])
   other -> other
 
 unfit-for-rows: (repeats: Bool) -> (columns: List String) -> List String
 unfit-for-rows repeats columns = list/filter-map (\(is-wrong, why) -> if is-wrong then Some why else None)
-  [(repeats, "a function that gives rows takes a certain number of arguments, so it can't have three dots"), (list/is-empty columns, "the rows need a column, as in \"TABLE (word TEXT)\"")]
+  [(repeats, "a function that returns rows has a fixed number of arguments, so three dots aren't allowed"), (list/is-empty columns, "at least one column is required, as in \"TABLE (word TEXT)\"")]
 
 -- | What an aggregate can't have. In Cinch it takes all that a row has in one tuple.
 unfit-for-groups: Bool -> Nat -> List String
@@ -292,7 +293,7 @@ without-dots all = case all of
 
 argument: String -> String -> Result String Given
 argument wrong text = case type-in wrong text of
-  Ok its | its.holds == Some RawWords -> Err "UTF8 is only for the parameters of statements: functions have TEXT"
+  Ok its | its.holds == Some RawWords -> Err "UTF8 is only for the parameters of statements. Use TEXT for a function"
   Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
   Err why -> Err why
 
@@ -338,8 +339,8 @@ each-given act all =
     Err why -> Some why) read-all)
 
 given: String -> String -> Result String Given
-given word text = case type-in (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or one of the program's, with ? if it can be NULL"]) text of
-  Ok its | its.holds == Some RawWords && word == "gives" -> Err "UTF8 is only for parameters: a column of text is TEXT"
+given word text = case type-in (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"]) text of
+  Ok its | its.holds == Some RawWords && word == "gives" -> Err "UTF8 is only for parameters. Use TEXT for a column"
   Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
   Err why -> Err why
 
@@ -359,7 +360,7 @@ type-in complaint text =
     is-as = \word -> scan/string-upcase-ascii word == "AS"
   in case (list/reverse before, class-of name) of
     (sign : held : _, _) | is-as sign && is-other (library-class name) (class-of held) -> Err (string/concat-all
-      ["SQLite holds a ", name, " as ", option/maybe "" class-name (library-class name), ". Give another name to a type that it holds as ", scan/string-upcase-ascii held])
+      ["a ", name, " is stored as ", option/maybe "" class-name (library-class name), ". Use another name for a type that's stored as ", scan/string-upcase-ascii held])
     (sign : held : more, None) | is-as sign && option/is-some (class-of held) && is-type-name name ->
       Ok (Ending { before = list/reverse more, holds = class-of held, typed = Some name, nullable })
     (sign : _ : _, _) | is-as sign -> Err complaint
@@ -403,8 +404,8 @@ finished reading = case reading.draft of
             }
           added = { ..closed, statements = asked : closed.statements }
         in if list/all (is-sign ";") others then added
-          else problem draft.line (string/concat-all [draft.name, " has more than one statement"]) added
-      _ -> problem draft.line (string/concat-all [draft.name, " has no SQL"]) closed
+          else problem draft.line (string/concat-all [draft.name, " contains more than one statement"]) added
+      _ -> problem draft.line (string/concat-all [draft.name, " contains no SQL"]) closed
 
 newlines: String -> Nat
 newlines text = list/foldl (\total c -> if c == '\n' then total + 1 else total) 0 (string/unpack text)

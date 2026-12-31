@@ -88,14 +88,14 @@ called db = do
      , assert-list "counted, unless it's NULL" [Some 2, None] (map (\row -> row.words) each)
      , assert-list "true or not" [True, False] (map (\row -> row.long) each)
      , assert "a type from a CHECK" (list/all (\row -> row.other == Live) each)
-     , assert "a type of the program" (map (\row -> row.next) each == [Some (PostId 2), None])
+     , assert "a custom type" (map (\row -> row.next) each == [Some (PostId 2), None])
      , assert "with an effect" (list/all (\row -> row.number == 1) each)
      , assert "a date" (day == Some (date/constrain 2027 1 1))
      , assert-list "any number of arguments" ["Hello There World 1 one two ?", "Second 2 - ?"] joined
      , assert-eq "no error" "a" text
      , because "an error" "there's no text" empty
      , assert-eq "NULL with an effect" None nowhere
-     , assert-eq "a text with an effect" (Some "/a") somewhere
+     , assert-eq "a string with an effect" (Some "/a") somewhere
      , because "an error with an effect" "no address" no-address
      , assert-eq "NULL as a value" Null nothing
      , assert-eq "any value" (Integer 5) something
@@ -129,13 +129,13 @@ unfit db = do
   alone <-? gives db "joined('-')"
   with-nulls <-? gives db "joined('-', 1, NULL, 'a')"
   none <-? gives db "joined()"
-  Ok [because "a number" "slug() takes TEXT as its argument 1, and got INTEGER" class
-     , because "bytes" "slug() takes TEXT as its argument 1, and got BLOB" raw
-     , because "a text that isn't UTF-8" "slug() takes TEXT as its argument 1, and got text that isn't UTF-8" broken
-     , because "a fraction" "is_long() takes INTEGER as its argument 2, and got REAL" fraction
-     , because "no day" "next_day() takes Date as its argument 1, and got TEXT that isn't one" day
-     , because "no state" "other_state() takes State as its argument 1, and got TEXT that isn't one" state
-     , because "the first of several" "joined() takes TEXT as its argument 1, and got INTEGER" later
+  Ok [because "a number" "argument 1 of slug() should be TEXT, and is INTEGER" class
+     , because "bytes" "argument 1 of slug() should be TEXT, and is BLOB" raw
+     , because "a string that isn't UTF-8" "argument 1 of slug() should be TEXT, and is TEXT that isn't valid UTF-8" broken
+     , because "a fraction" "argument 2 of is_long() should be INTEGER, and is REAL" fraction
+     , because "no day" "argument 1 of next_day() should be Date, and is TEXT that isn't valid for this type" day
+     , because "no state" "argument 1 of other_state() should be State, and is TEXT that isn't valid for this type" state
+     , because "the first of several" "argument 1 of joined() should be TEXT, and is INTEGER" later
      , assert "a whole number for a fraction" (whole == Real 1.5)
      , assert-list "NULL without a call" [Null, Null, Null] [one-null, other-null, first-null]
      , assert-list "NULL where it can be" [Text "other", Text "1---a"] [taken, with-nulls]

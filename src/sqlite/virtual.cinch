@@ -43,7 +43,7 @@ described name columns arguments is-pure word = do
   let
     count = i32-to-i64 arguments
     hidden = argument-names count 0
-  usage <- ffi/owned-text (string/concat-all [name, "() takes ", string/from-i64 count, if count == 1 then " argument" else " arguments"])
+  usage <- ffi/owned-text (string/concat-all ["the number of arguments of ", name, "() should be ", string/from-i64 count])
   table <- ffi/owned-text (string/concat-all ["CREATE TABLE x (", string/join (list/append columns hidden) ", ", ")"])
   block <- ffi/zeroed 48
   if block == 0 || usage == 0 || table == 0 then do

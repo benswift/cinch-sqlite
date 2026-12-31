@@ -14,9 +14,9 @@ import support/check (assert-list, because, failing, in-memory, run-cases)
 
 main: [IO] Int
 main = do
-  same <- in-memory "SQLite's own orders again" same
-  strange <- in-memory "texts that aren't UTF-8" strange
-  broken <- in-memory "an order that isn't one" broken
+  same <- in-memory "the same orders as SQLite's own" same
+  strange <- in-memory "strings that aren't UTF-8" strange
+  broken <- in-memory "an inconsistent order" broken
   stored <- in-memory "orders in a schema" schema
   wide <- in-memory "a database in UTF-16" wide
   replaced <- in-memory "one order in place of another" replaced
@@ -80,7 +80,7 @@ alike db one other = do
      , assert-eq (string/concat one ": the least and the greatest") 1 least
      , assert-eq (string/concat one ": groups") 1 groups
      , assert-eq (string/concat one ": different ones") 1 distinct
-     , assert-eq (string/concat one ": equal to a text") 1 found
+     , assert-eq (string/concat one ": equal to a string") 1 found
      , assert (string/concat-all [one, ": an index: ", plan]) (string/has-prefix "SEARCH word" plan && scan/string-contains "word_w" plan)]
 
 strange: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
@@ -97,7 +97,7 @@ broken db = do
   itself <-? count db "SELECT 'a' = 'a' COLLATE always_later"
   sorted <-? count db "SELECT count(*) FROM (SELECT value FROM json_each('[\"c\", \"a\", \"b\"]') ORDER BY value COLLATE always_later LIMIT 9)"
   one-group <-? count db "SELECT count(DISTINCT value COLLATE always_equal) FROM json_each('[\"c\", \"a\", \"b\"]')"
-  Ok [assert-eq "a text is equal to itself" 1 itself, assert-eq "all are there" 3 sorted, assert-eq "all are equal" 1 one-group]
+  Ok [assert-eq "a string is equal to itself" 1 itself, assert-eq "all are there" 3 sorted, assert-eq "all are equal" 1 one-group]
 
 schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 schema db = do

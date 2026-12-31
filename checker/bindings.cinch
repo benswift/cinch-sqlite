@@ -177,10 +177,10 @@ table-problem schema all wanted =
       let
         others = list/filter-map (\one -> schema/table-named schema one.table) all
         twins = list/filter (\one -> one.name /= table.name && type-name one.name == type-name table.name) others
-      in if table.shape /= Ordinary then problem ["\"", table.name, "\" isn't an ordinary table. Read it with a statement of its own"]
+      in if table.shape /= Ordinary then problem ["\"", table.name, "\" isn't an ordinary table. Use a statement to read it"]
         else case (list/find (\one -> option/is-none (schema/holds one)) table.columns, twins) of
-          (Some column, _) -> problem ["\"", table.name, "\" isn't a STRICT table, so \"", column.name, "\" ", could-be column.value, ". Say what it holds, as in \"-- type: ", table.name, ".", column.name, " ", class-name (option/from Whole (schema/meant-for table column)), "\""]
-          (_, twin : _) -> problem ["\"", table.name, "\" and \"", twin.name, "\" would have types of the same name"]
+          (Some column, _) -> problem ["\"", table.name, "\" isn't a STRICT table, so \"", column.name, "\" ", could-be column.value, ". Declare the type, as in \"-- type: ", table.name, ".", column.name, " ", class-name (option/from Whole (schema/meant-for table column)), "\""]
+          (_, twin : _) -> problem ["the types for \"", table.name, "\" and \"", twin.name, "\" would have the same name"]
           _ -> None
 
 table-binding: List Wanted -> Table -> Table-binding
@@ -212,8 +212,8 @@ statement-binding db syntax scope asked =
   let
     words = tokens asked.sql
     wrong why = Problem { place = asked.place, why = string/concat-all [asked.name, ": ", why] }
-  in if not (is-value-name asked.name) then Err [wrong "a name has small letters and digits, with dashes between the words, and isn't a word that Cinch reserves"]
-    else if not (option/maybe True is-value-name asked.row) then Err [wrong "\"-- row:\" takes a name like those of statements and tables"]
+  in if not (is-value-name asked.name) then Err [wrong "a name consists of lower-case letters and digits, with dashes between the words, and can't be a reserved word of Cinch"]
+    else if not (option/maybe True is-value-name asked.row) then Err [wrong "the name in \"-- row:\" has to consist of lower-case letters and digits, with dashes between the words, and can't be a reserved word of Cinch"]
     else if not (list/any (any-word ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE"]) (list/take 1 words)) then Err [wrong "only statements that read or change rows can be checked"]
     else do
       described <- describe db asked.sql
@@ -243,7 +243,7 @@ statement-binding db syntax scope asked =
             else Err (map wrong (list/nub problems))
 
 left-behind: String -> String
-left-behind name = name <> "() would have to take rows back, because the start of a window moves. Declare it with \"-- window:\", and give the program a way to do that"
+left-behind name = name <> "() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with \"-- window:\", and define a function that removes a row"
 
 -- | The line that SQLite's error is about.
 error-line: Asked -> Error -> Nat
@@ -272,7 +272,7 @@ parameters scope statement given names =
     outcomes = list/zip-with (\name one -> parameter-field is-one (said name) name one) named found
     strangers = list/filter-map (\one -> case one.name of
       Some name -> if list/any (\its -> bare its == name) named then None else Some (string/concat-all ["there's no parameter \"", name, "\" for \"takes:\""])
-      None -> if is-one then None else Some "\"takes:\" has to name the parameter, unless there's only one") given
+      None -> if is-one then None else Some "a name is required in \"takes:\", unless there's only one parameter") given
     fields = result/results outcomes
     problems = result/errors outcomes
   in Taken
@@ -281,15 +281,15 @@ parameters scope statement given names =
 
 parameter-field: Bool -> List Given -> String -> Result String Held -> Result String Field
 parameter-field is-one given name found = case (given, found) of
-  (_ : _ : _, _) -> Err (name <> " is described twice")
-  _ | not is-one && not (is-plain (bare name)) -> Err (string/concat-all ["parameter ", name, " needs a name, as in :id, because there are several"])
+  (_ : _ : _, _) -> Err (name <> " is declared twice")
+  _ | not is-one && not (is-plain (bare name)) -> Err (string/concat-all ["a name is required for parameter ", name, ", as in :id, because there are several"])
   (_, Ok held) -> Ok (Field { sql = name, field = field-name (bare name), held })
   (_, Err why) -> Err why
 
 -- | Columns whose names are the texts of expressions. SQLite doesn't promise to keep those.
 unnamed: List Field -> List String
 unnamed fields = if list/length fields < 2 then [] else list/filter-map (\one ->
-  if is-plain one.sql then None else Some (string/concat-all ["column \"", one.sql, "\" needs a name, as in \"", one.sql, " AS total\""])) fields
+  if is-plain one.sql then None else Some (string/concat-all ["a name is required for column \"", one.sql, "\", as in \"", one.sql, " AS total\""])) fields
 
 same-field: String -> List Field -> List String
 same-field what fields = case fields of
@@ -310,7 +310,7 @@ share taken statements = case statements of
       Some fields ->
         let
           (others, problems) = share taken rest
-          why = string/concat-all [one.name, ": its rows aren't like the other rows that are called ", row, ". Give the same columns in the same order, or name them differently with \"-- row:\""]
+          why = string/concat-all [one.name, ": the columns differ from those of the other rows with the name ", row, ". Select the same columns in the same order, or use another name in \"-- row:\""]
         in ({ ..one, makes-row = False } : others, if alike fields one.gives then problems else Problem { place = one.place, why } : problems)
 
 alike: List Field -> List Field -> Bool
@@ -337,4 +337,4 @@ statement-records statements = list/concat-map (\one -> option/to-list one.param
 repeated-after: List String -> List (String, Place) -> List Problem
 repeated-after taken names = case names of
   [] -> []
-  (name, place) : rest -> (if list/elem name taken then [Problem { place, why = name <> ": something else has this name" }] else []) <> repeated-after (name : taken) rest
+  (name, place) : rest -> (if list/elem name taken then [Problem { place, why = name <> ": this name is already used for something else" }] else []) <> repeated-after (name : taken) rest

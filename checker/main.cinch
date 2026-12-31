@@ -31,18 +31,19 @@ usage = """usage:
   cinch-sqlite SNAPSHOT.json --try DATABASE
   cinch-sqlite --dump DATABASE
 
-The first makes a database in memory from the schema, checks the statements with it, and
-writes the snapshot. The files are used in the order given. Only an extension has no schema:
-its statements say which functions it has. Migrations are numbered, as in 0001-first.sql, and
-together they have to make the same schema. With --released, those of an older snapshot can't
-have changed. With --check it writes nothing, and fails if the snapshot isn't what it would
-write.
+Use the first form to check the statements against the schema, in an in-memory database, and to
+write the snapshot. The files are used in the given order. A schema isn't required for an
+extension, whose functions are declared in the statements. Migrations are numbered, as in
+0001-first.sql, and their result has to be the same as the schema. With --released, it's an
+error if a migration in an older snapshot has changed. With --check, nothing is written, and
+it's an error if the snapshot is out of date.
 
-The second copies a database, runs the migrations of the snapshot that it lacks on the
-copy, and says which ones they are. It also says where the SQL of the copy's tables, indexes,
-views and triggers then differs from what the migrations make, which migrate doesn't notice.
+Use the second form to test the migrations of a snapshot on a copy of a database. Those that
+are missing in the database are run on the copy, and every migration is listed. If the SQL of
+a table, an index, a view or a trigger then differs from the result of the migrations, the
+difference is printed too, because it isn't noticed by migrate.
 
-The third prints the schema of a database, without its rows.
+Use the third form to print the schema of a database, without the rows.
 """
 
 data Command
@@ -74,7 +75,7 @@ main = do
         write 2 (usage <> "\n")
         2
     Err _ -> do
-      write 2 "the arguments aren't UTF-8\n"
+      write 2 "the arguments aren't valid UTF-8\n"
       2
 
 command: List String -> Option Command
@@ -143,7 +144,7 @@ read-all files = case files of
       Err failed -> (others, string/concat-all [file, ": ", file-error failed] : unread)
       Ok found -> case string/from-bytes found of
         Some text -> ((file, text) : others, unread)
-        None -> (others, (file <> ": it isn't UTF-8") : unread)
+        None -> (others, (file <> ": it isn't valid UTF-8") : unread)
 
 -- | `fs/read` runs out of memory on a folder.
 read-file: String -> [IO] Result fs/Error Bytes
@@ -270,8 +271,8 @@ compare-with file version text = do
     Ok raw -> case string/from-bytes raw of
       Some found | found == text -> 0
       Some found | not (string-contains (made-with version) found) ->
-        complain [string/concat-all [file, ": it's from another version of SQLite. This is ", version, ". Compare with the same version, or run the same command without --check"]]
-      _ -> complain [file <> ": it's out of date. Run the same command without --check"]
+        complain [string/concat-all [file, ": the snapshot was written with another version of SQLite. This is ", version, ". Use the same version, or run the command again without --check"]]
+      _ -> complain [file <> ": the snapshot is out of date. Run the command again without --check"]
 
 save: String -> String -> [IO] Int
 save file text = do

@@ -18,19 +18,19 @@ import support/check (assert-list, because, failing, in-memory, run-cases)
 
 main: [IO] Int
 main = do
-  values <- in-memory "values keep their storage class" storage
-  strict <- in-memory "a column has to hold what the program says" classes
-  counted <- in-memory "every parameter gets a value" parameters
-  shapes <- in-memory "a statement has to be what the program says" shape
+  values <- in-memory "the storage class of values" storage
+  strict <- in-memory "columns of another type than in the program" classes
+  counted <- in-memory "a value for every parameter" parameters
+  shapes <- in-memory "statements that aren't as described in the program" shape
   results <- in-memory "how many rows" results
   nested <- in-memory "a statement inside itself" nesting
-  many <- in-memory "more statements than the cache holds" crowd
+  many <- in-memory "more statements than there's room for in the cache" crowd
   again <- in-memory "a statement after an error" recovery
   cursors <- in-memory "cursors" cursors
   views <- in-memory "reading in place" views
   large <- in-memory "large values" large
   kept <- in-memory "transactions" transactions
-  lost <- in-memory "a transaction that SQLite has undone" gone
+  lost <- in-memory "a transaction that was rolled back by SQLite" gone
   late <- in-memory "a transaction that can't be committed" late-failure
   stopped <- in-memory "interrupting" interruption
   files <- in-file
@@ -79,24 +79,24 @@ classes db = do
   some <- ask db "SELECT 7" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
   none <- ask db "SELECT NULL" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
   wrong <- ask db "SELECT 'x' AS n" (\row -> sqlite/nullable (\each at -> sqlite/integer each at) row 0)
-  Ok [because "text for a number" "column n should hold INTEGER, and holds TEXT" words
-     , because "NULL for text" "column n should hold TEXT, and holds NULL" nothing
-     , because "a fraction for a number" "column n should hold INTEGER, and holds REAL" fraction
-     , because "bytes that aren't UTF-8" "column n should hold TEXT, and holds text that isn't UTF-8" broken
-     , because "a number for text" "column n should hold TEXT, and holds INTEGER" digits
-     , because "text for a blob" "column n should hold BLOB, and holds TEXT" letters
+  Ok [because "text for a number" "column n should be INTEGER, and is TEXT" words
+     , because "NULL for text" "column n should be TEXT, and is NULL" nothing
+     , because "a fraction for a number" "column n should be INTEGER, and is REAL" fraction
+     , because "bytes that aren't UTF-8" "column n should be TEXT, and is TEXT that isn't valid UTF-8" broken
+     , because "a number for text" "column n should be TEXT, and is INTEGER" digits
+     , because "text for a blob" "column n should be BLOB, and is TEXT" letters
      , assert "a whole number for a fraction" (case whole of
          Ok found -> feq-f64 found 3.0
          Err _ -> False)
-     , because "one that a fraction can't hold" "column n should hold REAL, and holds INTEGER" huge
-     , because "a column that isn't there" "column 4 should hold INTEGER, and holds NULL" missing
+     , because "one that isn't exactly the same as a REAL" "column n should be REAL, and is INTEGER" huge
+     , because "a column that isn't there" "column 4 should be INTEGER, and is NULL" missing
      , assert "a value that could be missing" (case some of
          Ok (Some 7) -> True
          _ -> False)
      , assert "a missing one" (case none of
          Ok None -> True
          _ -> False)
-     , because "another class where NULL is allowed" "column n should hold INTEGER, and holds TEXT" wrong]
+     , because "another class where NULL is allowed" "column n should be INTEGER, and is TEXT" wrong]
 
 parameters: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 parameters db = do
@@ -112,14 +112,14 @@ parameters db = do
   joined <-? sqlite/query-one db named [("$other", Text "-"), (":one", Text "x")]
   forgotten <- sqlite/query-one db named [(":one", Text "x")]
   unknown <- sqlite/query-one db named [(":one", Text "x"), (":two", Text "y")]
-  Ok [because "too few" "it has 2 parameters, and got 1 values" few
-     , because "too many" "it has 2 parameters, and got 4 values" many
+  Ok [because "too few" "the number of values for the parameters should be 2, and is 1" few
+     , because "too many" "the number of values for the parameters should be 2, and is 4" many
      , assert-eq "enough" "ab" right
      , assert-eq "by name, in any order" "x-x" joined
-     , because "a name left out" "it has 2 parameters, and got 1 values" forgotten
-     , because "a name that isn't there" "it has no parameter :two" unknown
-     , because "NaN" "its parameter 2 is NaN, which SQLite would take for NULL" strange
-     , because "NaN by name" "its parameter 1 is NaN, which SQLite would take for NULL" odd]
+     , because "a name left out" "the number of values for the parameters should be 2, and is 1" forgotten
+     , because "a name that isn't there" "there is no parameter :two" unknown
+     , because "NaN" "parameter 2 is NaN, which would be NULL in SQLite" strange
+     , because "NaN by name" "parameter 1 is NaN, which would be NULL in SQLite" odd]
 
 shape: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 shape db = do
@@ -140,13 +140,13 @@ shape db = do
   fewer <- sqlite/query db ({ ..(expecting ["id", "name", "nick", "age"]), sql = "SELECT * FROM person WHERE 3" }) ()
   Ok [because "two statements" "there is more than one statement" two
      , because "none" "there is no statement" none
-     , because "a zero byte" "the statement has a zero byte in it" zero
+     , because "a zero byte" "there is a zero byte in the statement" zero
      , assert "a comment after the end" (ended == ())
      , because "a table that isn't there" "no such table: persons" mistaken
      , assert-eq "none of them ran by halves" 0 left
-     , because "another column" "it gives 3 columns, and the program expects 2" more
-     , because "columns in another order" "its column 1 is \"name\", and the program expects \"nick\"" other
-     , because "a column too few" "it has no column \"age\"" fewer]
+     , because "another column" "the number of columns should be 2, and is 3" more
+     , because "columns in another order" "column 1 should be \"nick\", and is \"name\"" other
+     , because "a column too few" "there is no column \"age\"" fewer]
 
 results: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 results db = do
@@ -220,7 +220,7 @@ crowd: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 crowd db = do
   first <-? sums db 0 0
   second <-? sums db 0 0
-  Ok [assert-eq "each gives its own number" (124750, 124750) (first, second)]
+  Ok [assert-eq "the number from each" (124750, 124750) (first, second)]
 
 sums: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error I64
 sums db at total = if at < 500 then do
@@ -247,12 +247,12 @@ recovery db = do
   Ok [failing "the same name twice" (\failed -> sqlite/is-unique failed && sqlite/is-constraint failed) twice
      , assert-eq "where a script has an error" (Some 21) (offset-of unknown)
      , assert-eq "where a statement of a script failed" (Some 13) (offset-of broken)
-     , because "a script with a zero in it" "the script has a zero byte in it" cut
-     , assert-eq "a line of a long script" "no such column: nope (SQLite's error 1)\n  in line 3: SELECT nope; -- here" (option/maybe "" sqlite/explain (error-of long))
+     , because "a script with a zero in it" "there is a zero byte in the script" cut
+     , assert-eq "a line of a long script" "no such column: nope (SQLite error 1)\n  in line 3: SELECT nope; -- here" (option/maybe "" sqlite/explain (error-of long))
      , failing "an empty name" (\failed -> sqlite/is-constraint failed && not (sqlite/is-unique failed)) empty
      , failing "one of several" (\failed -> sqlite/is-unique failed) halfway
      , assert-eq "those that were added" ["Ada", "Grace", "Kay"] names
-     , because "a row that can't be read" "column name should hold INTEGER, and holds TEXT" unread
+     , because "a row that can't be read" "column name should be INTEGER, and is TEXT" unread
      , assert-eq "the same statement afterwards" names again]
 
 offset-of: forall a. Result Error a -> Option Nat
@@ -346,8 +346,8 @@ views db = do
       Ok _ -> "read"
       Err failed -> sqlite/message failed), Blob copy))) []
   let (first, second, copy) = found
-  Ok [assert-eq "a text's length and a byte" (6, Some 175) first
-     , assert-eq "beyond the end, and another class" (None, "column 7 should hold TEXT, and holds INTEGER") second
+  Ok [assert-eq "the length of a string, and a byte" (6, Some 175) first
+     , assert-eq "beyond the end, and another class" (None, "column 7 should be TEXT, and is INTEGER") second
      , assert-eq "a copy" (Blob (string/to-bytes "\u{1}\u{2}")) copy]
 
 -- | A statement that runs in one go reads a large blob in the program's memory. That may not
@@ -391,9 +391,9 @@ large db = do
     sqlite/blob row 0)) [Integer 8, Blob given]
   kept <-? sqlite/query-one db (sqlite/dynamic "SELECT body FROM big WHERE at = 8" (\row -> sqlite/blob row 0)) []
   Ok [assert "what was stored" (list/map (\pair -> case pair of (body, _) -> body) stored == [many-of 1, many-of 3, many-of 4, many-of 6])
-     , assert "long texts beside them" (list/map (\pair -> case pair of (_, note) -> note) stored == [Text long, Text long, Null, Text "short"])
+     , assert "long strings beside them" (list/map (\pair -> case pair of (_, note) -> note) stored == [Text long, Text long, Null, Text "short"])
      , failing "the same one again" (\failed -> sqlite/is-unique failed) again
-     , assert "one that a statement gives back" (back == many-of 6)
+     , assert "one that's returned by a statement" (back == many-of 6)
      , assert-eq "looking for several" [Some 4, None, Some 3] each
      , assert-eq "by name" 3 named
      , assert-eq "one that changes while the rows are read" [True, True, True, True, True] rows
@@ -436,7 +436,7 @@ transactions db = do
   numbers <-? sqlite/query db (sqlite/dynamic "SELECT i FROM n ORDER BY i" (\row -> sqlite/integer row 0)) []
   ended <- sqlite/in-transaction db
   Ok [assert-list "only inside" [False, True, False, False] [before, during, after, ended]
-     , failing "undone" (\failed -> sqlite/is-unique failed) undone
+     , failing "rolled back" (\failed -> sqlite/is-unique failed) undone
      , because "one inside another" "cannot start a transaction within a transaction" nested
      , failing "a savepoint alone" (\failed -> sqlite/is-unique failed) alone
      , assert-list "what stayed" [1, 4, 6] numbers]
@@ -446,7 +446,7 @@ transactions db = do
 gone: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 gone db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1)"
-  let reason = "an earlier error undid the transaction that it's in"
+  let reason = "the transaction was rolled back after an earlier error"
   statement <- sqlite/transaction db (\_ -> do
     _ <-? add db 2
     part <- sqlite/savepoint db (\_ -> undo-all db)
@@ -494,7 +494,7 @@ late-failure db = do
   added <-? sqlite/query-opt db adding [Integer 5]
   Ok [failing "a pet without an owner" (\failed -> sqlite/is-constraint failed) orphan
      , assert-eq "nothing stays open" False open
-     , failing "one that gives its row" (\failed -> sqlite/is-constraint failed) one
+     , failing "one that returns a row" (\failed -> sqlite/is-constraint failed) one
      , failing "one of several" (\failed -> sqlite/is-constraint failed) each
      , failing "a cursor that's closed after its row" (\failed -> sqlite/is-constraint failed) closed
      , assert-eq "nothing stays" 0 pets
@@ -560,8 +560,8 @@ through-links file = do
   [assert "two links" made
   , assert-eq "a link" "opened" followed
   , assert-eq "a file, without links" "opened" direct
-  , assert-eq "a link, without links" "unable to open database file: there's a symbolic link in its path" linked
-  , assert-eq "a link to nothing, without links" "unable to open database file: there's a symbolic link in its path" loose
+  , assert-eq "a link, without links" "unable to open database file: there is a symbolic link in the path" linked
+  , assert-eq "a link to nothing, without links" "unable to open database file: there is a symbolic link in the path" loose
   , assert "nothing was made there" (nowhere /= "opened")]
 
 is-ok: forall e a. Result e a -> Bool

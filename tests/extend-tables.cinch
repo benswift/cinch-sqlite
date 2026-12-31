@@ -81,7 +81,7 @@ joined db = do
      , assert-list "for each row" ["1a", "1b", "3c"] inner, assert-list "before the table" ["1a", "1b", "3c"] swapped
      , assert-list "a LEFT JOIN" ["1b", "2-", "3-", "4-"] outer, assert-list "one inside the other" ["1.21", "1.22", "31"] nested
      , assert-list "in a subquery" ["a/b"] inside, assert-list "after IN" ["1"] among, assert-list "a lookup for each row" ["33", "11"] looked-up
-     , assert-eq "the numbers of rows" 6 numbers, assert-eq "the columns that a * gives" 2 star]
+     , assert-eq "the numbers of rows" 6 numbers, assert-eq "the columns for a *" 2 star]
 
 numbers: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 numbers db = do
@@ -120,13 +120,13 @@ arguments db = do
   by-name <- one-row "SELECT 1 FROM note"
   as-value <- one-row "SELECT split('a', 'b')"
   kept <-? count db "SELECT count(*) FROM echoed(NULL, 1)"
-  Ok [because "one too few" "split() takes 2 arguments" few, because "without any" "split() takes 2 arguments" none
-     , because "without the only one" "counted() takes 1 argument" one-of
+  Ok [because "one too few" "the number of arguments of split() should be 2" few, because "without any" "the number of arguments of split() should be 2" none
+     , because "without the only one" "the number of arguments of counted() should be 1" one-of
      , because "one too many" "too many arguments on split() - max 2" many
-     , because "of another class" "split() takes TEXT as its argument 2, and got INTEGER" wrong
+     , because "of another class" "argument 2 of split() should be TEXT, and is INTEGER" wrong
      , because "no function at all" "no such table: note" by-name
-     , because "outside of a FROM" "split() gives rows, so it can only be in a FROM" as-value
-     , assert-eq "no rows for a NULL" 0 missing, assert-eq "unless the function takes it" 2 kept]
+     , because "outside of a FROM" "split() returns rows, so it can only be used in a FROM clause" as-value
+     , assert-eq "no rows for a NULL" 0 missing, assert-eq "unless it's allowed for the argument" 2 kept]
 
 -- | SQLite passes on an argument as a condition on a hidden column, and can ask for that.
 conditions: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
@@ -152,7 +152,7 @@ errors db = do
   twice <- count db "SELECT count(*) FROM bad()"
   any-number <- add-functions db [sqlite/table-function "any" ["a"] (-1) (\_ -> Ok ()) (\_ -> Ok [])]
   Ok [because "its own" "counted() can't count backwards" at-once, because "for a later row" "counted() can't count backwards" later
-     , assert-eq "it works after that" 3 after, because "columns that SQLite doesn't take" "duplicate column name: a" twice
+     , assert-eq "it works after that" 3 after, because "columns that aren't allowed in SQLite" "duplicate column name: a" twice
      , failing "any number of arguments" (\_ -> True) any-number]
 
 halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)

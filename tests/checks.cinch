@@ -20,9 +20,9 @@ import support/edges (each, exact, fits, numbers, others, shown, words)
 
 main: [IO] Int
 main = do
-  loose <- in-memory "columns that hold anything" (\db -> tried db "" (map (\(name, type-of) -> (name, type-of)) loose-types))
+  loose <- in-memory "columns without a fixed type" (\db -> tried db "" (map (\(name, type-of) -> (name, type-of)) loose-types))
   strict <- in-memory "columns of a STRICT table" (\db -> tried db " STRICT" strict-types)
-  examples <- in-memory "what a column can hold" examples
+  examples <- in-memory "the possible values of a column" examples
   run-cases [loose, strict, examples]
 
 loose-types: List (String, String)
@@ -70,9 +70,9 @@ tried db option types = do
   let known = checked (grammar ()) found
   wrong <- each (\(name, type-of, condition) -> misfits db known name (string/concat-all [type-of, " CHECK (", condition, ")"])) tables
   let narrowed = list/length (list/filter (\one -> is-narrowed one found) known.tables)
-  Ok [assert-eq "what SQLite lets in that the tool rules out" "" (string/join (list/take 12 (list/concat wrong)) "\n")
+  Ok [assert-eq "stored values that aren't possible according to the checker" "" (string/join (list/take 12 (list/concat wrong)) "\n")
      -- Otherwise this would test nothing
-     , assert (string/concat "too few conditions say something: " (string/from-int narrowed)) (5 * narrowed > list/length tables)]
+     , assert (string/concat "too few conditions with an effect: " (string/from-int narrowed)) (5 * narrowed > list/length tables)]
 
 -- | A condition that names its table.
 with-table: String -> String -> String
@@ -100,9 +100,9 @@ misfits db known name label = do
   held <- sqlite/query db (sqlite/dynamic (string/concat "SELECT x FROM " name) (\row -> sqlite/value row 0)) []
   case (held, found) of
     (Ok all, Some column) -> list/filter-map (\one -> if fits column.value one then None
-      else Some (string/concat-all [label, " holds ", shown (exact one), ", and the tool says ", shown column.value])) all
+      else Some (string/concat-all [label, " contains ", shown (exact one), ", and only this is possible: ", shown column.value])) all
     (Err failed, _) -> [string/concat-all [label, ": ", sqlite/message failed]]
-    _ -> [label <> ": the tool lost the table"]
+    _ -> [label <> ": the table isn't in the result"]
 
 is-computed: Column -> Bool
 is-computed column = column.generated

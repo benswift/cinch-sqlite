@@ -112,7 +112,7 @@ about scope expr = case expr of
       -- `a REGEXP b` calls `regexp(b, a)`
       else case declared-as scope.schema.functions how of
         Some its -> let found = own-call its [wanted, value] parts in if negated then unary "not" expr found else found
-        None -> plain (unknown "only the module of a virtual table knows what it gives") parts
+        None -> plain (unknown "the result depends on the module of a virtual table") parts
   Between negated one low high -> flipped-if negated (between (one, about scope one) (about scope low) (about scope high))
   In negated one all -> flipped-if negated (among (about scope one) (list/map (\each -> about scope each) all))
   InRows negated one select ->
@@ -140,7 +140,7 @@ about scope expr = case expr of
   Vector all ->
     let parts = list/map (\one -> about scope one) all
     in About { ..strict (Possible { ..nothing, null = list/any (\one -> one.value.null) parts }) parts, parts }
-  Strange -> About { ..plain (unknown "the tool can't read all of it") [], steady = False, reads = [somewhere], owners = 0 : list/map (\one -> one.depth) scope.levels }
+  Strange -> About { ..plain (unknown "part of the expression isn't recognised") [], steady = False, reads = [somewhere], owners = 0 : list/map (\one -> one.depth) scope.levels }
 
 -- | A source that can't be told.
 somewhere: (Nat, Nat)
@@ -157,7 +157,7 @@ from-rows found = case found of
 first-value: Shown -> Possible
 first-value found = case found.columns of
   [(_, value)] -> Possible { ..value, null = value.null || not found.some }
-  _ -> if found.complete then Possible { ..nothing, null = True } else unknown "it isn't clear where it's from"
+  _ -> if found.complete then Possible { ..nothing, null = True } else unknown "its origin isn't clear"
 
 named: Scope -> List String -> About
 named scope name = case meaning scope.levels name of
@@ -170,7 +170,7 @@ named scope name = case meaning scope.levels name of
     _ -> lost
 
 lost: About
-lost = About { ..plain (unknown "it isn't clear where it's from") [], reads = [somewhere] }
+lost = About { ..plain (unknown "its origin isn't clear") [], reads = [somewhere] }
 
 -- | The first of some columns that isn't NULL, which is usually the only one.
 from-positions: Scope -> List Position -> About
@@ -208,7 +208,7 @@ unary sign expr one = case (sign, expr) of
   ("+", _) -> About { ..one, value = Possible { ..one.value, origin = None }, side = Side { ..one.side, column = None, numeric = False } }
   ("not", _) -> About { ..plain (compared [one.value]) [one], needs = one.needs, yes = one.no, no = one.yes }
   ("~", _) -> strict (bits "~" one.value one.value) [one]
-  _ -> plain (unknown "the tool doesn't know this operator") [one]
+  _ -> plain (unknown "the result type of this operator isn't known") [one]
 
 binary: String -> (Expr, About) -> (Expr, About) -> About
 binary sign one other =
@@ -236,7 +236,7 @@ binary sign one other =
     "||" -> together joined-text
     "->" -> together (\x y -> option/maybe (unknown "") (\(value, _) -> value) (scalar "->" [x, y]))
     "->>" -> together (\x y -> option/maybe (unknown "") (\(value, _) -> value) (scalar "->>" [x, y]))
-    _ -> if list/elem sign ["&", "|", "<<", ">>"] then together (bits sign) else plain (unknown "the tool doesn't know this operator") [a, b]
+    _ -> if list/elem sign ["&", "|", "<<", ">>"] then together (bits sign) else plain (unknown "the result type of this operator isn't known") [a, b]
 
 -- | `a = b`, which says that neither is NULL. If they're rows, then one that differs can
 -- still have a NULL somewhere else.
@@ -362,7 +362,7 @@ called scope call =
     filter = list/map (\one -> about inside one) call.filter
     others = list/map (\one -> about inside one) call.order <> list/concat-map (\one -> window-parts scope one) call.over
     parts = arguments <> filter <> others
-    strange = unknown (string/concat-all ["the tool doesn't know what ", call.function, " gives"])
+    strange = unknown (string/concat-all ["the result type of ", call.function, " isn't known"])
   in if is-together then together scope call.function (list/is-empty filter) arguments parts
     else if not (list/is-empty call.over) then
       let is-empty = not (list/is-empty filter) || list/any (is-framed scope.levels) call.over
@@ -402,7 +402,7 @@ together scope name is-whole arguments parts =
     is-empty = case scope.levels of
       level : _ | owners == [level.depth] -> level.empty || not is-whole
       _ -> True
-  in About { ..found, value = option/from (unknown (string/concat-all ["the tool doesn't know what ", name, " gives"])) (of-group scope is-empty name arguments), owners = list/nub (owners <> found.owners) }
+  in About { ..found, value = option/from (unknown (string/concat-all ["the result type of ", name, " isn't known"])) (of-group scope is-empty name arguments), owners = list/nub (owners <> found.owners) }
 
 -- | What an aggregate gives, SQLite's or the program's, with whether there can be no row.
 of-group: Scope -> Bool -> String -> List About -> Option Possible
@@ -595,7 +595,7 @@ opened scope arm =
     certain = found.some && list/is-empty arm.filter
     level = Level
       { depth, sources = found.sources, star = found.star, clear = found.clear, groups = found.groups
-      , aliases = map (\name -> (name, unknown "it's the name of a result")) (list/filter-map alias-of arm.items)
+      , aliases = map (\name -> (name, unknown "it's the alias of a result column")) (list/filter-map alias-of arm.items)
       , empty = list/is-empty arm.groups && not certain, absent = None, framed = list/any has-frame arm.windows }
     open = Scope { ..scope, levels = level : scope.levels }
     filter = list/map (\one -> about open one) arm.filter
@@ -751,7 +751,7 @@ function-for scope name = case (list/lookup name scope.tables, declared-in-from 
   (_, _, Some columns) ->
     let
       cell = \is-hidden (column, value) -> Cell { name = Some column, value, hidden = is-hidden }
-      given = unknown "it's what the function was given"
+      given = unknown "it's an argument of the function"
     in Relation { ..no-relation, cells = map (cell False) columns <> map (cell True) [("json", given), ("root", given)], number = Some number, complete = True, steady = True }
   _ -> no-relation
 
@@ -951,7 +951,7 @@ returning scope change is-read =
     target = target-of scope change
     -- What's put into a table has to fit its columns, and nothing checks that for a view
     row = if target.shape == Some schema/Ordinary then target
-      else Relation { ..target, cells = map (\cell -> Cell { ..cell, value = unknown (name <> " isn't a table of its own") }) target.cells }
+      else Relation { ..target, cells = map (\cell -> Cell { ..cell, value = unknown (name <> " isn't an ordinary table") }) target.cells }
   in Scope { ..scope, levels = [level-of (alone 1 0 name (Some (if is-read then row else Relation { ..row, cells = map passed-on row.cells })))] }
 
 target-of: Scope -> Change -> Relation
@@ -988,4 +988,4 @@ is-column one = case one of
 -- INTEGER, and gives it back as one if an expression such as `coalesce` passes it on.
 passed-on: Cell -> Cell
 passed-on cell = if not cell.value.fraction || cell.value.any then cell else
-  Cell { ..cell, value = Possible { ..either cell.value number, why = "SQLite can give back a whole number of a REAL column as an INTEGER" } }
+  Cell { ..cell, value = Possible { ..either cell.value number, why = "a whole number from a REAL column can be returned as an INTEGER by SQLite" } }

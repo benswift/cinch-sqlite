@@ -239,7 +239,7 @@ unfit: String -> Held -> String -> Possible -> Option String
 unfit name held what value =
   let
     known = classes value
-    wrong found = Some (string/concat-all [name, "(…) takes ", type-name held.holds held.typed, ", and ", what, " is ", found])
+    wrong found = Some (string/concat-all ["an argument of ", name, "(…) should be ", type-name held.holds held.typed, ", and ", what, " is ", found])
   in case (held.typed, value.typed) of
     _ | list/is-empty known || value.any || held.holds == Anything -> None
     _ | not (list/any (\one -> one == held.holds || (one == Whole && held.holds == Fraction)) known) -> wrong (described value)
@@ -403,7 +403,7 @@ called: Expr -> String
 called expr = case expr of
   Named path -> string/join path "."
   Literal kind written -> case kind of
-    Text -> "a text"
+    Text -> "a string"
     Blob -> "a blob"
     _ -> written
   Placeholder parameter -> parameter
@@ -484,7 +484,7 @@ held-in slots = case slots of
 -- | What the file says of a parameter, if that fits each of the slots.
 as-said: String -> List Slot -> Option Class -> Given -> Result String Held
 as-said name slots known said = case class-for said.typed said.holds known of
-  None -> Err (string/concat-all [name, " could hold anything here. Say what SQLite gets for it, as in \"-- takes: ", bare name, " TEXT AS ", option/from "" said.typed, "\""])
+  None -> Err (string/concat-all [name, " can have any storage class here. Declare it as well, as in \"-- takes: ", bare name, " TEXT AS ", option/from "" said.typed, "\""])
   Some holds ->
     let its = Held { holds, typed = said.typed, nullable = said.nullable }
     in case list/find-map (against name its) slots of
@@ -494,12 +494,12 @@ as-said name slots known said = case class-for said.typed said.holds known of
 -- | What a parameter is by where it's used.
 as-used: String -> List Slot -> (nullable: Bool) -> Result String Held
 as-used name slots nullable = case slots of
-  [] -> Err (string/concat-all [name, " could hold anything here. Say what it holds, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
+  [] -> Err (string/concat-all [name, " can have any type here. Declare the type, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
   first : rest -> case (list/find (\one -> one.holds /= first.holds) rest, types-in slots) of
-    (Some other, _) -> Err (string/concat-all [name, " is used with ", what-it-takes first, ", and with ", what-it-takes other])
+    (Some other, _) -> Err (string/concat-all [name, " is used ", used-as first, ", and ", used-as other])
     (None, one : _ : _) -> Err (string/concat-all
-      [name, " is used with ", string/join (map what-it-takes (each-type slots)) ", and with "
-      , ". Say what it is, as in \"-- takes: ", bare name, " ", one, "\""])
+      [name, " is used ", string/join (map used-as (each-type slots)) ", and "
+      , ". Declare the type, as in \"-- takes: ", bare name, " ", one, "\""])
     (None, types) -> Ok (Held { holds = option/from Anything first.holds, typed = only types, nullable })
 
 -- | Those that something is true of, or all if there are none.
@@ -526,14 +526,14 @@ is-stored slot = case slot.nulls of
   Stored -> True
   _ -> False
 
-what-it-takes: Slot -> String
-what-it-takes slot = string/concat-all [slot.beside, ", which takes ", option/from (option/maybe "anything" class-name slot.holds) slot.typed]
+used-as: Slot -> String
+used-as slot = string/concat-all ["as ", option/from (option/maybe "any type" class-name slot.holds) slot.typed, " with ", slot.beside]
 
 -- | Why what the file says of a parameter doesn't fit a slot where it's used.
 against: String -> Held -> Slot -> Option String
 against name said slot = case (slot.holds, slot.nulls) of
-  (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", type-name said.holds said.typed, ": ", slot.beside, " takes ", class-name holds])
-  (_, Wrong what) | said.nullable -> Some (string/concat-all [name, " can't be NULL: ", what, " doesn't take it"])
+  (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", type-name said.holds said.typed, ": ", class-name holds, " is required with ", slot.beside])
+  (_, Wrong what) | said.nullable -> Some (string/concat-all [name, " can't be NULL: it isn't allowed for ", what])
   _ -> None
 
 suits: Class -> Bool -> Class -> Bool

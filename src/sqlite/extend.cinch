@@ -88,7 +88,7 @@ add-row connection calls one = do
   ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word rows 0 0 drops)
 
 elsewhere: (name: String) -> Function
-elsewhere name = Function { name, arguments = -1, is-pure = True, run = EachRow (\_ -> Err (refused (string/concat name "() gives rows, so it can only be in a FROM"))) }
+elsewhere name = Function { name, arguments = -1, is-pure = True, run = EachRow (\_ -> Err (refused (string/concat name "() returns rows, so it can only be used in a FROM clause"))) }
 
 add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> [IO] I32
 add-table connection calls one columns = do

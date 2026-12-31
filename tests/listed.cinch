@@ -33,7 +33,7 @@ instance Stored Mood String
 
 main: [IO] Int
 main = do
-  used <- in-memory "each gives rows" used
+  used <- in-memory "each returns rows" used
   typed <- in-memory "types and errors" typed
   acting <- in-memory "effects" acting
   missing <- in-memory "a connection without them" without
@@ -97,12 +97,12 @@ typed db = do
   found <-? sqlite/query db as-rated (AsRatedParams { mood = Good, since = Some 0.5 })
   refused <- sqlite/query db as-rated (AsRatedParams { mood = Good, since = None })
   wrong <- sqlite/query db (sqlite/dynamic "SELECT 1 FROM rated('fine', 1.0)" (\_ -> Ok ())) []
-  Ok [assert-list "a type of the program" [True, False] (map (\row -> row.mood == Good) found)
+  Ok [assert-list "a custom type" [True, False] (map (\row -> row.mood == Good) found)
      , assert-list "a day" [None, Some 20814] (map (\row -> option/map date/to-epoch-days row.day) found)
      , assert-list "truth" [True, False] (map (\row -> row.done) found)
      , assert-list "any value" [Integer 5, Text "x"] (map (\row -> row.raw) found)
      , because "its message" "a mood needs a score of 0 or more" refused
-     , because "a value of another type" "rated() takes Mood as its argument 1, and got TEXT that isn't one" wrong]
+     , because "a value of another type" "argument 1 of rated() should be Mood, and is TEXT that isn't valid for this type" wrong]
 
 acting: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 acting db = do

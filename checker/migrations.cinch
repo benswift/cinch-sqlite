@@ -103,7 +103,7 @@ named-file path sql =
     number = scan/string-drop-while (\c -> c == '0') digits
   in if number /= "" && (string/has-prefix "-" rest || string/has-prefix "_" rest) && string/length rest > 1 then
       Ok (File { path, name, number, sql, pieces = pieces-of sql })
-    else Err (Problem { place = Place { file = path, line = 1 }, why = "the name of a migration is a number and a word or more, as in 0001-first.sql" })
+    else Err (Problem { place = Place { file = path, line = 1 }, why = "the name of a migration has to be a number and one or more words, as in 0001-first.sql" })
 
 before-end: Nat -> Nat -> Nat
 before-end size count = if size >= count then size - count else 0
@@ -131,8 +131,8 @@ misplaced-in: File -> Piece -> Option Problem
 misplaced-in file one = case one.tokens of
   first : rest ->
     if any-word ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "VACUUM"] first then
-        Some (at file one.line (string/concat-all ["a migration can't have ", scan/string-upcase-ascii first.text, ", because they all run in one transaction"]))
-      else if any-word ["ATTACH", "DETACH"] first then Some (at file one.line "a migration can only use its own database")
+        Some (at file one.line (string/concat-all [scan/string-upcase-ascii first.text, " can't be used in a migration, because all migrations are run in one transaction"]))
+      else if any-word ["ATTACH", "DETACH"] first then Some (at file one.line "another database can't be used in a migration")
       else if is-word "PRAGMA" first then setting file one.line rest
       else None
   [] -> None
@@ -140,8 +140,8 @@ misplaced-in file one = case one.tokens of
 setting: File -> Nat -> List Token -> Option Problem
 setting file line words = case list/filter-map named words of
   name : _ | list/elem name ["user_version", "application_id"] -> None
-  "foreign_keys" : _ -> Some (at file line "leave this out. Foreign keys aren't enforced while migrations run, and are checked at the end")
-  _ -> Some (at file line "a migration can only set user_version and application_id. Other settings belong to a connection, or don't work in a transaction")
+  "foreign_keys" : _ -> Some (at file line "remove this. Foreign keys aren't enforced while migrations are run, and are checked at the end")
+  _ -> Some (at file line "only user_version and application_id can be set in a migration. Other settings apply to a connection, or have no effect in a transaction")
 
 -- | A number that stays the same if only comments, spaces or the case of keywords change.
 checksum: File -> String
@@ -209,7 +209,7 @@ with-rows db functions file = do
   found <- trial db functions file.sql
   case found of
     Ok all -> map (\(line, why) -> at file line why) all
-    Err failed -> [at file 1 (string/concat "it can't be tried with rows: " (sqlite/message failed))]
+    Err failed -> [at file 1 (string/concat "it can't be tested with rows: " (sqlite/message failed))]
 
 run: Ref (Conn ReadWrite) -> List Declared -> File -> [IO] Result Problem Migration
 run db functions file = do
@@ -220,9 +220,9 @@ run db functions file = do
   shape <- migration/shape db
   case (run, (broken, shape)) of
     (Err failed, _) -> Err (at file (error-line file.sql failed) (with-hint functions failed))
-    (_, (Err failed, _)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
-    (_, (_, Err failed)) -> Err (at file 1 (string/concat "after it, " (sqlite/message failed)))
-    (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "it leaves rows in " one))
+    (_, (Err failed, _)) -> Err (at file 1 (string/concat "after this migration: " (sqlite/message failed)))
+    (_, (_, Err failed)) -> Err (at file 1 (string/concat "after this migration: " (sqlite/message failed)))
+    (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "after this migration, there are rows in " one))
     (Ok _, (Ok [], Ok shape)) -> Ok (Migration { name = file.name, checksum = checksum file, fingerprint = migration/fingerprint shape, sql = file.sql })
 
 -- Other snapshots
@@ -246,14 +246,14 @@ data Words = { changed: String, missing: String -> String }
 
 here: Words
 here = Words
-  { changed = "the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again"
-  , missing = \name -> string/concat-all ["the snapshot has a migration ", name, " after this one. If no database has run that yet, delete the snapshot and run this again"]
+  { changed = "the SQL of this migration differs from the snapshot. A migration is only run once on a database, so put the change in a new one. If this migration hasn't been run on any database yet, delete the snapshot and run the command again"
+  , missing = \name -> string/concat-all ["the next migration in the snapshot, ", name, ", is missing. If it hasn't been run on any database yet, delete the snapshot and run the command again"]
   }
 
 released-as: String -> Words
 released-as snapshot = Words
-  { changed = string/concat snapshot " has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration"
-  , missing = \name -> string/concat-all [snapshot, " has a migration ", name, " after this one, and this program can't use a database that has run it"]
+  { changed = string/concat-all ["the SQL of this migration differs from ", snapshot, ". A migration is only run once on a database, so put the change in a new one"]
+  , missing = \name -> string/concat-all ["the next migration in ", snapshot, ", ", name, ", is missing. A database on which it was run couldn't be used with this program"]
   }
 
 -- | The first file that isn't what a snapshot has.
@@ -294,7 +294,7 @@ rehearse db snapshot = do
           case run of
             Ok known -> Ok known
             Err failed -> Err (sqlite/message failed <> stood-in functions (string/join (map sql-of all) ";"))
-        _ -> Err "the snapshot has no migrations")
+        _ -> Err "there are no migrations in the snapshot")
       sqlite/close copy
       outcome
 
@@ -324,7 +324,7 @@ unlike-in: List Made -> Made -> Option String
 unlike-in reached one = do
   other <-? list/find (is-one one) reached
   (theirs, ours) <-? apart other one
-  Some (string/concat-all [one.name, " has \"", theirs, "\" where the migrations make \"", ours, "\""])
+  Some (string/concat-all ["the SQL of ", one.name, " differs: \"", theirs, "\" in the database, and \"", ours, "\" in the migrations"])
 
 -- What they make
 
@@ -333,13 +333,13 @@ differing schemas files goal reached = list/append
   (list/filter-map (\one ->
     let place = place-of one schemas
     in case list/find (is-one one) reached of
-      None -> Some (Problem { place, why = string/concat-all ["the migrations don't make the ", one.kind, " ", one.name] })
+      None -> Some (Problem { place, why = string/concat-all ["the ", one.kind, " ", one.name, " isn't created by the migrations"] })
       Some other -> case apart one other of
         None -> None
-        Some (here, there) -> Some (Problem { place, why = string/concat-all ["the migrations make another ", one.name, ", with \"", there, "\" where this has \"", here, "\""] })) goal)
+        Some (here, there) -> Some (Problem { place, why = string/concat-all ["the SQL of ", one.name, " differs: \"", here, "\" in the schema, and \"", there, "\" in the migrations"] })) goal)
   (list/filter-map (\one ->
     if list/any (is-one one) goal then None
-      else Some (Problem { place = place-of one (list/reverse (map (\file -> (file.path, file.sql)) files)), why = string/concat-all ["the migrations make the ", one.kind, " ", one.name, ", and the schema hasn't got it"] })) reached)
+      else Some (Problem { place = place-of one (list/reverse (map (\file -> (file.path, file.sql)) files)), why = string/concat-all ["the ", one.kind, " ", one.name, " is created by the migrations, and missing in the schema"] })) reached)
 
 is-one: Made -> Made -> Bool
 is-one one other = one.kind == other.kind && is-same one.name other.name

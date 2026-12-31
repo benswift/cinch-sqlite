@@ -2,11 +2,11 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Load extensions into SQLite's shell and into Python, which each have a SQLite of their own.
+"""Load extensions in SQLite's shell and in Python, which each have a SQLite of their own.
 
-Two are those of examples/helpers and examples/vectors, and tests/loaded has one with each kind
-of function. LEVEL works as in tools/module.sh. The Python that macOS comes with can't load
-extensions, so this takes one of uv's.
+Two are those in examples/helpers and examples/vectors, and the one in tests/loaded contains each
+kind of function. LEVEL is the same as in tools/module.sh. Extensions can't be loaded in the Python
+of macOS, so one of uv's is used.
 """
 
 import ctypes
@@ -40,7 +40,7 @@ def check(what: str, got: object, wanted: object) -> None:
 
 
 def build(source: str, folder: Path) -> Path:
-    """The path without its suffix, which SQLite adds."""
+    """The path without its suffix, which is added by SQLite."""
     path = folder / Path(source).parent.name
     subprocess.run(
         ["sh", "tools/module.sh", "extension", source, f"{path}{SUFFIX}"],
@@ -59,7 +59,7 @@ def connect(*extensions: Path) -> sqlite3.Connection:
 
 
 def first(db: sqlite3.Connection, sql: str, *values: object) -> object:
-    """The first value that a statement gives, or its error."""
+    """The first value that's returned by a statement, or its error."""
     try:
         return db.execute(sql, values).fetchone()[0]
     except sqlite3.Error as error:
@@ -95,7 +95,7 @@ def in_the_shell(helpers: Path) -> None:
 def each_kind(loaded: Path) -> None:
     db = connect(loaded)
     check(
-        "it runs statements",
+        "statements when it's loaded",
         first(db, "SELECT version FROM loaded"),
         sqlite3.sqlite_version,
     )
@@ -132,12 +132,12 @@ def each_kind(loaded: Path) -> None:
     check(
         "another type",
         first(db, "SELECT sorted_count('5')"),
-        "sorted_count() takes INTEGER as its argument 1, and got TEXT",
+        "argument 1 of sorted_count() should be INTEGER, and is TEXT",
     )
     check(
         "outside of a FROM",
         first(db, "SELECT letters('a')"),
-        "letters() gives rows, so it can only be in a FROM",
+        "letters() returns rows, so it can only be used in a FROM clause",
     )
     try:
         db.load_extension(str(loaded))
@@ -166,7 +166,7 @@ def two_in_one(helpers: Path, loaded: Path) -> None:
 
 
 def with_a_file(vectors: Path) -> None:
-    """This one reads a model when a connection loads it."""
+    """A model is read when the extension of examples/vectors is loaded."""
     os.environ["EMBEDDING_MODEL"] = "nowhere"
     try:
         connect(vectors)
@@ -174,7 +174,7 @@ def with_a_file(vectors: Path) -> None:
     except sqlite3.Error as error:
         why = str(error)
     check(
-        "a file that isn't there",
+        "a missing file",
         why.removeprefix("error during initialization: "),
         "there's no model to read in the folder nowhere",
     )
@@ -192,7 +192,7 @@ def with_a_file(vectors: Path) -> None:
 
 
 def deep(helpers: Path, loaded: Path) -> None:
-    """A list of a million needs far more than the stack of a thread."""
+    """For a list of a million, far more is required than the stack of a thread."""
     size = 1_000_000
     db = connect(helpers, loaded)
 
@@ -205,7 +205,7 @@ def deep(helpers: Path, loaded: Path) -> None:
 
     wanted = [size + 1, size, (size - 1) / 2]
     check("deep calls", act(), wanted)
-    # As small as Python lets a thread be on any system
+    # The smallest size that's allowed in Python on every system
     threading.stack_size(256 * 1024)
     with ThreadPoolExecutor(1) as other:
         check("deep calls on another thread", other.submit(act).result(), wanted)
@@ -214,7 +214,7 @@ def deep(helpers: Path, loaded: Path) -> None:
 
 
 def by_number(text: str) -> list[object]:
-    """What sorts texts like by_number, if they have small letters and no zeros."""
+    """A key with the same order as by_number, for strings with lower-case letters and no zeros."""
     parts, digits = [], ""
     for letter in [*text, ""]:
         if letter.isdigit():
@@ -227,7 +227,7 @@ def by_number(text: str) -> list[object]:
 
 
 def from_threads(helpers: Path, loaded: Path) -> None:
-    """Many threads at once, each with a connection that another one has opened."""
+    """Many threads at once, each with a connection that was opened in another one."""
 
     def act(db: sqlite3.Connection, seed: int) -> int:
         chance = random.Random(seed)
@@ -271,8 +271,8 @@ def memory(helpers: Path, loaded: Path) -> None:
         return int(said.stdout)
 
     def left(kind: str, limit: int, act: Callable[[], object]) -> str:
-        """What five rounds leave behind, if each of them does. A single one can also get more
-        from the system for another reason, such as its large pages."""
+        """The memory that isn't released after each of five rounds, if there's some in all of them.
+        After a single round, there can be some for another reason, such as large pages."""
         rounds = []
         for _ in range(5):
             before = used(kind)
@@ -298,13 +298,13 @@ def memory(helpers: Path, loaded: Path) -> None:
             thread.join()
 
     connections()
-    check("what 500 connections leave", left("rss", 50, connections), "nothing")
-    check("what 10 threads leave", left("vsz", 2**20, threads), "nothing")
+    check("left after 500 connections", left("rss", 50, connections), "nothing")
+    check("left after 10 threads", left("vsz", 2**20, threads), "nothing")
 
 
 def fails_first(loaded: Path) -> list[object]:
-    """What a program gets if its first load fails, on a thread that then ends. SQLite closes the
-    library then, and the thread still has a stack from it."""
+    """The results if the first load fails, on a thread that then ends. The library is closed by
+    SQLite at that point, and the thread still has a stack from it."""
 
     def act(before: str) -> object:
         db = connect()
@@ -332,15 +332,15 @@ def exported(loaded: Path) -> None:
     ]
     here = [name for name in names if hasattr(library, name)]
     check(
-        "names that others can see",
+        "names that aren't hidden",
         [name for name in here if name != "sqlite3_step"],
         names[:1],
     )
 
 
 def too_old(loaded: Path) -> None:
-    """An older SQLite, which is only a table of functions here. The library keeps that one, so
-    this comes last."""
+    """An older SQLite, which is only a table of functions here. The library is then left with this
+    table, so this has to be the last test."""
     library = ctypes.CDLL(f"{loaded}{SUFFIX}")
     allocate = ctypes.CDLL(None).malloc
     allocate.restype, allocate.argtypes = ctypes.c_void_p, [ctypes.c_size_t]
@@ -357,7 +357,7 @@ def too_old(loaded: Path) -> None:
     check(
         "a SQLite that's too old",
         (code, message.value),
-        (1, b"the extension needs SQLite 3.38 or a later version"),
+        (1, b"SQLite 3.38 or later is required for the extension"),
     )
 
 
@@ -377,7 +377,7 @@ def main() -> int:
         each_kind(loaded)
         two_in_one(helpers, loaded)
         with_a_file(vectors)
-        # This setting keeps the memory of whatever is freed
+        # With this setting, freed memory isn't released
         if "CINCH_RC_DEBUG" not in os.environ:
             memory(helpers, loaded)
         deep(helpers, loaded)

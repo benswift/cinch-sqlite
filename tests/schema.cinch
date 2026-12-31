@@ -44,11 +44,11 @@ columns db = do
   Ok [assert-eq "a STRICT table"
          ["id INTEGER not-null key-1 numbers-rows", "a INTEGER not-null default 5", "b TEXT default upper('x')", "c REAL generated", "d BLOB", "e ANY not-null"] (of-table found "s")
      , assert-eq "a key of two columns" ["p TEXT not-null key-2", "q INTEGER not-null key-1", "x INTEGER"] (of-table found "k")
-     , assert-eq "a key that isn't the row's number" ["id INTEGER not-null key-1"] (of-table found "down")
+     , assert-eq "a key that isn't the rowid" ["id INTEGER not-null key-1"] (of-table found "down")
      , assert-eq "a table that isn't STRICT" ["id INTEGER not-null key-1 numbers-rows", "n - not-null", "t -"] (of-table found "loose")
      , assert-eq "a key that can be NULL" ["id - key-1"] (of-table found "text_key")
      , assert-eq "a virtual table" ["words -", "w - hidden", "rank - hidden"] (of-table found "w")
-     , assert-eq "how texts are compared" ["a TEXT NOCASE", "b TEXT"] (of-table found "folded")
+     , assert-eq "collations" ["a TEXT NOCASE", "b TEXT"] (of-table found "folded")
      , assert-eq "a view" ["a - ?"] (of-table found "seen")]
 
 of-table: Schema -> String -> List String

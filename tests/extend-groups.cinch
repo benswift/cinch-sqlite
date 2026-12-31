@@ -154,7 +154,7 @@ nulls db = do
   no-groups <-? all-of db "SELECT total_of(value) FROM json_each('[]') GROUP BY value"
   Ok [assert-eq "left out" (Real 1.5) left-out
      , assert-eq "in one of two arguments" (Text "a-c.") one-of-two
-     , assert-eq "if the function wants them" (Text "2 of 4") wanted
+     , assert-eq "if they are allowed for the argument" (Text "2 of 4") wanted
      , assert-eq "nothing else" Null only-nulls
      , assert-eq "no row" Null empty
      , assert-eq "no row for a number" (Integer 0) zero
@@ -207,7 +207,7 @@ errors db = do
   growing <-? all-of db "SELECT listed(value, ',') OVER (ORDER BY key) FROM json_each('[\"a\", \"b\", \"c\"]')"
   no-window <- all-of db "SELECT total_of(1, 2)"
   after <-? ask db "SELECT total_of(value) FROM json_each('[1, 2]')"
-  Ok [because "a text for a number" "total_of() takes INTEGER as its argument 1, and got TEXT" wrong
+  Ok [because "a string for a number" "argument 1 of total_of() should be INTEGER, and is TEXT" wrong
      , because "an error of its own" "there are 2 of them" several
      , assert-eq "no error" (Text "a") single
      , because "a window that moves" "listed() can't be used in a window whose start moves" moving

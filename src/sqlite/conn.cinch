@@ -71,7 +71,7 @@ no-links (MkMode flags) = MkMode (bit-or-i32 flags 16777216)
 -- | Open a file in a mode, as in `open-with (no-links existing) path`.
 open-with: forall access. Mode access -> String -> [IO] Result Error (Conn access)
 open-with (MkMode flags) path = if ffi/has-zero path then
-    Err (Failed (Failure { code = 14, extended = 14, message = "a file's name can't have a zero byte in it", sql = "", offset = None }))
+    Err (Failed (Failure { code = 14, extended = 14, message = "there can't be a zero byte in the name of a file", sql = "", offset = None }))
   else do
     let slot = bytes/new 8
     -- 64 lets a name be a URI

@@ -82,9 +82,9 @@ changes triggers one sets =
   let
     first event = list/find (\trigger -> trigger.event == event && trigger.table == scan/string-downcase-ascii one.name) triggers
     change event sql = case first event of
-      Some trigger -> Some (Use { sql, sort = "TRIGGER", name = trigger.name, fails = string/concat-all [event, " can't run for ", one.name] })
+      Some trigger -> Some (Use { sql, sort = "TRIGGER", name = trigger.name, fails = string/concat-all [event, " fails for ", one.name] })
       None -> if one.is-view then None
-        else Some (Use { sql, sort = "TABLE", name = one.name, fails = string/concat-all [event, " can't run for ", one.name] })
+        else Some (Use { sql, sort = "TABLE", name = one.name, fails = string/concat-all [event, " fails for ", one.name] })
   in option/cat-options
     [change "INSERT" (string/concat-all ["INSERT INTO ", one.quoted, " DEFAULT VALUES"])
     , change "UPDATE" (string/concat-all ["UPDATE ", one.quoted, " SET ", sets])

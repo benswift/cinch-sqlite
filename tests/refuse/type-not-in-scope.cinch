@@ -1,5 +1,5 @@
 -- A type that the statements name, and the program neither defines nor imports.
--- refuse: the program has no type BookId, which the SQL files name for book.id. Define it in the module entry or import it there
+-- refuse: the type BookId isn't defined. It's declared for book.id in the SQL files. Define it in the module entry or import it there
 
 import sqlite (Conn, Error, ReadWrite, Stored)
 import sqlite as sqlite

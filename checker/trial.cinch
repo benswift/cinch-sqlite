@@ -47,9 +47,9 @@ skip-word rows = case rows of
 if-such: Rows -> String
 if-such rows = case rows of
   Plain -> " if there are rows"
-  Nulls -> " if a column that allows NULL has it"
-  Alike -> " if rows differ only in their keys"
-  Others -> " if values have another type than their column, which only a STRICT table prevents"
+  Nulls -> " if there's a NULL in a column that allows it"
+  Alike -> " if rows only differ in their keys"
+  Others -> " if a value has another type than the column, which is possible in a table that isn't STRICT"
 
 -- | What goes wrong if some SQL runs on a database like this one, but with rows. Each problem
 -- comes with the line that it's about.
@@ -75,7 +75,7 @@ skipped sql =
       let text = scan/string-strip line
       in if not (string/has-prefix "-- skip " text) then None else case scan/string-split-on ":" (scan/string-drop 8 text) of
         word : reason | list/elem word ["rows", "nulls", "duplicates", "types", "references", "losses"] && scan/string-strip (string/join reason ":") /= "" -> Some (Ok word)
-        _ -> Some (Err (before + 1, "this should be \"-- skip WORD: REASON\", and the word is rows, nulls, duplicates, types, references or losses")))
+        _ -> Some (Err (before + 1, "this should be \"-- skip WORD: REASON\", where WORD is rows, nulls, duplicates, types, references or losses")))
       (list/indexed (scan/string-split-on "\n" sql))
   in (list/filter-map (\one -> case one of
     Ok word -> Some word
@@ -108,7 +108,7 @@ on db copy functions tables sql skips rows = do
   _ <-? remember copy tables
   outcome <- sqlite/transaction copy (\_ -> sqlite/exec-script copy sql)
   case outcome of
-    Err failed -> Ok [(error-line sql failed, string/concat-all ["it fails", if-such rows, ": ", sqlite/message failed, stood-in functions sql, unless "that can't happen" (skip-word rows)])]
+    Err failed -> Ok [(error-line sql failed, string/concat-all ["this fails", if-such rows, ": ", sqlite/message failed, stood-in functions sql, unless "that can't happen" (skip-word rows)])]
     Ok _ -> do
       after <-? schema/read copy functions
       -- To make a value fit, a migration has to change it
@@ -117,13 +117,13 @@ on db copy functions tables sql skips rows = do
       broken-now <-? (if list/elem "references" skips || not (list/is-empty dangling) then Ok [] else broken copy)
       let
         such = if rows == Plain then "" else if-such rows
-        gone = if list/is-empty lost then [] else [string/concat-all ["it loses or changes values of ", string/join lost ", ", such, unless "that's meant" "losses"]]
-        numbers = map (\table -> string/concat-all ["it makes ", table, " forget its last number, so a new row could get the number of a deleted one", unless "that's fine" "losses"]) again
-        references = map (\one -> string/concat-all ["it leaves rows in ", one, such, unless "that can't happen" "references"]) broken-now
+        gone = if list/is-empty lost then [] else [string/concat-all ["values of ", string/join lost ", ", " are lost or changed", such, unless "that's intended" "losses"]]
+        numbers = map (\table -> string/concat-all ["the last ID that was used in ", table, " is lost, so the ID of a deleted row could be used again", unless "that's fine" "losses"]) again
+        references = map (\one -> string/concat-all ["after this migration, there are rows in ", one, such, unless "that can't happen" "references"]) broken-now
       Ok (map (\why -> (1, why)) (list/append gone (list/append numbers references)))
 
 unless: String -> String -> String
-unless so word = string/concat-all [". If ", so, ", say why in a comment, as in \"-- skip ", word, ": …\""]
+unless so word = string/concat-all [". If ", so, ", write the reason in a comment, as in \"-- skip ", word, ": …\""]
 
 texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
 texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []

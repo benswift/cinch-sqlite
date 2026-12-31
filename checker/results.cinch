@@ -54,7 +54,7 @@ declared: Scope -> (String, String) -> Option Class
 declared scope (table, column) = and-then (\found -> and-then (\one -> schema/meant-for found one) (schema/column-named found column)) (schema/table-named scope.schema table)
 
 lost: Possible
-lost = unknown "the tool can't tell where it's from"
+lost = unknown "its origin isn't clear"
 
 agrees: Option (String, String) -> Option (String, String) -> Bool
 agrees said found = case (said, found) of
@@ -77,7 +77,7 @@ name-of column = column.name
 stranger: Bool -> List String -> Given -> Option String
 stranger is-one names given = case given.name of
   Some name -> if list/any (is-same name) names then None else Some (string/concat-all ["there's no column \"", name, "\" for \"gives:\""])
-  None -> if is-one then None else Some "\"gives:\" has to name the column, unless there's only one"
+  None -> if is-one then None else Some "a name is required in \"gives:\", unless there's only one column"
 
 settled: Bool -> List Given -> Known -> Result String Outcome
 settled is-one given column =
@@ -89,18 +89,18 @@ settled is-one given column =
   in case (list/filter (is-about is-one column.name) given, claimed value) of
     ([], Some (holds, nullable)) -> Ok (Outcome { name = column.name, held = Held { holds, typed = value.typed, nullable } })
     ([], None) ->
-      if list/is-empty (classes value) then Err (string/concat-all [quoted, " is always NULL. Say what type it has, as in \"-- gives: ", example column.name, "TEXT?\""])
+      if list/is-empty (classes value) then Err (string/concat-all [quoted, " is always NULL. Declare the type, as in \"-- gives: ", example column.name, "TEXT?\""])
         else Err (string/concat-all
           [quoted, " ", could-be value, ", because ", value.why
-          , ". Say what it holds, as in \"-- gives: ", example column.name, class-name column.likely, if value.null then "?" else "", "\""])
+          , ". Declare the type, as in \"-- gives: ", example column.name, class-name column.likely, if value.null then "?" else "", "\""])
     ([one], found) -> case class-for one.typed one.holds (option/map (\(holds, _) -> holds) found) of
       None -> Err (string/concat-all
-        [quoted, " ", if list/is-empty (classes value) then "is always NULL" else could-be value, ". Say what SQLite holds there, as in \"-- gives: ", example column.name
+        [quoted, " ", if list/is-empty (classes value) then "is always NULL" else could-be value, ". Declare the storage class as well, as in \"-- gives: ", example column.name
         , class-name column.likely, " AS ", option/from "" one.typed, if one.nullable then "?" else "", "\""])
       Some holds ->
         if fits holds || list/is-empty (classes value) then Ok (Outcome { name = column.name, held = Held { holds, typed = one.typed, nullable = one.nullable } })
-          else Err (string/concat-all [quoted, " can't be ", type-name holds one.typed, ": ", option/from "it" column.origin, " holds ", can-be])
-    _ -> Err (string/concat-all [quoted, " is described twice"])
+          else Err (string/concat-all [quoted, " can't be ", type-name holds one.typed, ": ", option/maybe "it's " (_ <> " is ") column.origin, can-be])
+    _ -> Err (string/concat-all [quoted, " is declared twice"])
 
 -- | Whether something that the file says is about a column, which needs no name if it's alone.
 is-about: Bool -> String -> Given -> Bool

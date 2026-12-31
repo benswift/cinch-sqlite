@@ -1,6 +1,6 @@
 #!/bin/sh
-# Test cinch-sqlite itself: what it says of files with mistakes, and what its options do. With
-# --write, take what it says now to be right. TOOL names another build of it.
+# Test cinch-sqlite itself: the messages for files with errors, and the options. With --write, the
+# current output is stored as the expected one. Set TOOL to test another build.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -11,7 +11,7 @@ trap 'rm -rf "$folder"' EXIT
 trap 'exit 1' INT TERM
 failed=0
 
-# Run the tool, and compare all that it says and its exit code with a file
+# Run cinch-sqlite, and compare the complete output and the exit code with a file
 says() {
     expected=$tests/$1
     shift
@@ -69,7 +69,7 @@ says help.txt --help
 says help.txt -h
 is "no snapshot of files with mistakes" "" "$(ls "$folder"/*.json 2>/dev/null || true)"
 
-# A snapshot, then a change to the schema that it doesn't have
+# A snapshot, then a change to the schema that isn't in it
 cat $tests/schema.sql >"$folder/schema.sql"
 cp -R $tests/migrations/right "$folder/migrated"
 cp $tests/migrations/schema.sql "$folder/migrated/schema.sql"
@@ -90,27 +90,27 @@ write() {
 is "writing a snapshot" "exit 0" "$(write)"
 is "an up-to-date snapshot" "exit 0" "$(write --check)"
 sed -i.new 's/"sqlite_version":"[^"]*"/"sqlite_version":"3.1.4"/' people.json
-is "a snapshot from another SQLite" "people.json: it's from another version of SQLite. This is VERSION. Compare with the same version, or run the same command without --check
+is "a snapshot from another SQLite" "people.json: the snapshot was written with another version of SQLite. This is VERSION. Use the same version, or run the command again without --check
 exit 1" "$(write --check | sed 's/This is [0-9.]*\. /This is VERSION. /')"
 mv people.json.new people.json
 echo 'CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT;' >>schema.sql
-is "a stale snapshot" "people.json: it's out of date. Run the same command without --check
+is "a stale snapshot" "people.json: the snapshot is out of date. Run the command again without --check
 exit 1" "$(write --check)"
 is "a missing snapshot" "none.json: there's no such file
 exit 1" "$(code=0; "$tool" none.json --schema schema.sql --check 2>&1 || code=$?; echo "exit $code")"
 
-# Migrations, and then changes to those that the snapshot has
+# Migrations, and then changes to those in the snapshot
 cd migrated
 migrated() {
     code=0
     "$tool" people.json --schema schema.sql --migrations 000*.sql "$@" 2>&1 || code=$?
     echo "exit $code"
 }
-is "migrations that make the schema" "exit 0" "$(migrated)"
+is "migrations that result in the schema" "exit 0" "$(migrated)"
 is "their snapshot" "exit 0" "$(migrated --check)"
 cp people.json released.json
 
-# A database that an older program made, which had no migrations
+# A database of an older program without migrations
 python3=$(uv python find --no-project)
 "$python3" - old.sqlite 0001-first.sql <<'END'
 import sqlite3
@@ -127,27 +127,27 @@ try_on() {
     echo "exit $code"
 }
 is "a database with a dump" "$(cat 0001-first.sql)" "$("$tool" --dump old.sqlite)"
-is "what an old database lacks" "0001-first has run
+is "the missing migrations of an old database" "0001-first has run
 0002-ages would run
 0003-others would run
 exit 0" "$(try_on people.json old.sqlite)"
-is "the same again, because only the copy has them" "0001-first has run
+is "the same again, because they were only run on the copy" "0001-first has run
 0002-ages would run" "$(try_on people.json old.sqlite | sed -n 1,2p)"
 "$python3" -c 'import sqlite3; sqlite3.connect("checked.sqlite").execute("CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (length(name) > 1)) STRICT")'
-is "a constraint that the migrations don't make" "0001-first has run
+is "a constraint that isn't in the migrations" "0001-first has run
 0002-ages would run
 0003-others would run
-person has \"NOT NULL CHECK (length(name\" where the migrations make \"NOT NULL, age INTEGER CHECK (\"
+the SQL of person differs: \"NOT NULL CHECK (length(name\" in the database, and \"NOT NULL, age INTEGER CHECK (\" in the migrations
 exit 0" "$(try_on people.json checked.sqlite)"
-is "a snapshot without migrations" "old.sqlite: the snapshot has no migrations
+is "a snapshot without migrations" "old.sqlite: there are no migrations in the snapshot
 exit 1" "$(try_on ../people.json old.sqlite)"
 "$python3" -c 'import sqlite3; sqlite3.connect("strange.sqlite").execute("CREATE TABLE other (i)")'
-is "a database that isn't ours" "strange.sqlite: the database has no record of migrations, and its tables aren't those that any of this program's migrations leaves
+is "a database of another program" "strange.sqlite: there is no record of migrations in the database, and its tables aren't the result of any of this program's migrations
 exit 1" "$(try_on people.json strange.sqlite)"
 is "no database" "none.sqlite: unable to open database file: No such file or directory
 exit 1" "$(try_on people.json none.sqlite)"
 
-# Its copy needs stand-ins for the functions that a migration calls
+# In the copy of this one, stand-ins are required for the functions that are called in a migration
 cd ../called
 "$python3" - visits.sqlite 0001-first.sql <<'END'
 import sqlite3
@@ -160,11 +160,12 @@ db.commit()
 END
 is "a snapshot with functions" "" \
     "$("$tool" visits.json --schema schema.sql --migrations 000*.sql --statements statements.sql 2>&1)"
-is "a migration that calls them" "0001-first has run
+is "a migration in which they are called" "0001-first has run
 0002-usual would run
 exit 0" "$(try_on visits.json visits.sqlite)"
 
-# The program has sorted this one by its collation, and the copy's stand-in compares bytes
+# The rows of this one are sorted by the program's collation, and the stand-in in the copy is an
+# order by bytes
 cd ../sorted
 "$python3" - releases.sqlite 0001-first.sql <<'END'
 import sqlite3
@@ -186,7 +187,7 @@ db.commit()
 END
 is "a snapshot with a collation" "" \
     "$("$tool" releases.json --schema schema.sql --migrations 000*.sql --statements statements.sql 2>&1)"
-is "references that the program's collation finds" "0001-first has run
+is "references that are found with the program's collation" "0001-first has run
 0002-words would run
 exit 0" "$(try_on releases.json releases.sqlite)"
 cd ../migrated
@@ -196,15 +197,15 @@ is "a comment and spaces in the first" "exit 0" "$(migrated)"
 echo 'DROP VIEW IF EXISTS grown;' >>0003-others.sql
 echo 'CREATE VIEW grown AS SELECT name FROM person WHERE age > 17;' >>0003-others.sql
 is "more SQL in the last" "exit 0" "$(migrated)"
-is "more SQL in one that's released" "0003-others.sql:1: released.json has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration
+is "more SQL in one that's released" "0003-others.sql:1: the SQL of this migration differs from released.json. A migration is only run once on a database, so put the change in a new one
 exit 1" "$(migrated --released released.json)"
 is "a release that isn't a snapshot" "0001-first.sql:1: it isn't a snapshot
 exit 1" "$(migrated --released 0001-first.sql)"
 mv 0003-others.sql others.sql
-is "without one that's released" "0002-ages.sql:1: released.json has a migration 0003-others after this one, and this program can't use a database that has run it" "$(migrated --released released.json | sed -n 1p)"
+is "without one that's released" "0002-ages.sql:1: the next migration in released.json, 0003-others, is missing. A database on which it was run couldn't be used with this program" "$(migrated --released released.json | sed -n 1p)"
 mv others.sql 0003-others.sql
 echo 'DELETE FROM person;' >>0003-others.sql
-is "one that loses rows" "0003-others.sql:1: it loses or changes values of every column of person" "$(migrated | sed -n '1s/[.] If .*//p')"
+is "one in which rows are deleted" "0003-others.sql:1: values of every column of person are lost or changed" "$(migrated | sed -n '1s/[.] If .*//p')"
 echo '-- skip losses: they were only for a test' >>0003-others.sql
 is "a reason for it" "exit 0" "$(migrated)"
 echo 'UPDATE person SET name = trim(name);' >0004-trim.sql
@@ -213,7 +214,7 @@ sed -i.bak 's/^-- skip/-- no skip/' 0003-others.sql
 is "one that has been tried before" "exit 0" "$(migrated)"
 mv 0003-others.sql.bak 0003-others.sql
 echo 'UPDATE person SET age = 1;' >>0002-ages.sql
-changed="0002-ages.sql:1: the snapshot has other SQL for this number, and a database that has run that won't run this. Put the change in a new migration. If no database has run it yet, delete the snapshot and run this again
+changed="0002-ages.sql:1: the SQL of this migration differs from the snapshot. A migration is only run once on a database, so put the change in a new one. If this migration hasn't been run on any database yet, delete the snapshot and run the command again
 exit 1"
 is "more SQL in one before it" "$changed" "$(migrated)"
 is "the same in CI" "$changed" "$(migrated --check)"
@@ -221,12 +222,12 @@ rm people.json
 is "after deleting the snapshot" "exit 0" "$(migrated)"
 sed -i.bak '/^DELETE/d' 0003-others.sql
 rm 0003-others.sql.bak
-is "a mistake in one before the last" "0003-others.sql:1: the snapshot has other SQL for this number" "$(migrated | sed -n '1s/, and .*//p')"
+is "a mistake in one before the last" "0003-others.sql:1: the SQL of this migration differs from the snapshot" "$(migrated | sed -n '1s/[.] A migration .*//p')"
 rm people.json 0004-trim.sql
 is "after deleting it again" "exit 0" "$(migrated)"
 rm 0003-others.sql
-is "without the last" "schema.sql:7: the migrations don't make the index person_name" "$(migrated | sed -n 1p)"
+is "without the last" "schema.sql:7: the index person_name isn't created by the migrations" "$(migrated | sed -n 1p)"
 rm 0002-ages.sql
-is "without the one before it" "0001-first.sql:1: the snapshot has a migration 0002-ages after this one. If no database has run that yet, delete the snapshot and run this again" "$(migrated | sed -n 1p)"
+is "without the one before it" "0001-first.sql:1: the next migration in the snapshot, 0002-ages, is missing. If it hasn't been run on any database yet, delete the snapshot and run the command again" "$(migrated | sed -n 1p)"
 
 exit "$failed"

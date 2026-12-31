@@ -1,5 +1,5 @@
 -- Only a type that wraps one value can derive how SQLite holds it.
--- refuse: only a type with one constructor and one field can derive Stored
+-- refuse: Stored can only be derived for a type with one constructor and one field
 
 import sqlite (Conn, Error, ReadWrite, Stored)
 import sqlite as sqlite

@@ -127,7 +127,7 @@ complete db table = do
     let
       numbers-rows = key == 1 && size == 1 && table.shape == Ordinary && table.rowid && not is-indexed-key && scan/string-upcase-ascii declared == "INTEGER"
       class = if table.strict then strict-class declared else if numbers-rows then Some Whole else None
-      any = unknown (string/concat table.name (if table.shape == Ordinary then " isn't STRICT" else " can hold anything"))
+      any = unknown (string/concat table.name (if table.shape == Ordinary then " isn't STRICT" else " isn't an ordinary table"))
     Ok (Column
       { name, declared, collation = "", key = option/from 0 (nat/checked-from-i64 key), default, numbers-rows
       , value = Possible { ..option/maybe any of-class class, null = not (required || numbers-rows) }
