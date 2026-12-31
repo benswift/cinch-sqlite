@@ -44,10 +44,9 @@ open-notes path = do
 
 use: String -> [IO] Result Error (List String)
 use path = do
-  db <-? open-notes path
-  found <- add-and-list (borrow db)
-  sqlite/close db
-  rows <-? found
+  opened <-? open-notes path
+  using db <- opened with sqlite/close
+  rows <-? add-and-list db
   Ok (map line rows)
 
 add-and-list: Ref (Conn ReadWrite) -> [IO] Result Error (List TaggedRow)
@@ -62,13 +61,8 @@ add-and-list db = sqlite/transaction db (\_ -> do
 -- this.
 as-the-first-version: String -> [IO] Result Error Unit
 as-the-first-version path = do
-  db <-? sqlite/open path
-  made <- with-first-tables (borrow db)
-  sqlite/close db
-  made
-
-with-first-tables: Ref (Conn ReadWrite) -> [IO] Result Error Unit
-with-first-tables db = do
+  opened <-? sqlite/open path
+  using db <- opened with sqlite/close
   _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
   sqlite/exec-script db "INSERT INTO note (text, due) VALUES ('Water the lemon tree', '2026-12-28')"
 

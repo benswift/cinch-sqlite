@@ -33,13 +33,8 @@ main = do
 
 fill-and-search: Model -> [IO] Result Error (List String)
 fill-and-search model = do
-  db <-? sqlite/open-in-memory
-  found <- answers (borrow db) model
-  sqlite/close db
-  found
-
-answers: Ref (Conn ReadWrite) -> Model -> [IO] Result Error (List String)
-answers db model = do
+  opened <-? sqlite/open-in-memory
+  using db <- opened with sqlite/close
   _ <-? add-functions db (functions (Functions { embed = \text -> embed model text, similarity }))
   _ <-? sqlite/exec-script db schema
   _ <-? sqlite/exec-each db add-note notes

@@ -127,8 +127,10 @@ conversion is correct. Test it with your own rows in a database from an earlier
 version, which you can create with `up-to`:
 
 ```cinch
-with-first-tables: Ref (Conn ReadWrite) -> [IO] Result Error Unit
-with-first-tables db = do
+as-the-first-version: String -> [IO] Result Error Unit
+as-the-first-version path = do
+  opened <-? sqlite/open path
+  using db <- opened with sqlite/close
   _ <-? sqlite/migrate db (sqlite/up-to 1 migrations)
   sqlite/exec-script db "INSERT INTO note (text, due) VALUES ('Water the lemon tree', '2026-12-28')"
 ```

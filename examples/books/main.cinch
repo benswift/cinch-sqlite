@@ -18,17 +18,18 @@ data BookId
 
 main: [IO] Int
 main = do
-  opened <- sqlite/open-in-memory
-  case opened of
+  outcome <- fill-and-find
+  case outcome of
+    Ok lines -> say 0 lines
     Err failed -> say 1 [sqlite/explain failed]
-    Ok db -> do
-      filled <- fill (borrow db)
-      found <- titles-with (borrow db) ["a", "City"]
-      sqlite/close db
-      case (filled, found) of
-        (Ok rows, Ok titles) -> say 0 (string/concat "Found: " (string/join titles ", ") : map line rows)
-        (Err failed, _) -> say 1 [sqlite/explain failed]
-        (_, Err failed) -> say 1 [sqlite/explain failed]
+
+fill-and-find: [IO] Result Error (List String)
+fill-and-find = do
+  opened <-? sqlite/open-in-memory
+  using db <- opened with sqlite/close
+  rows <-? fill db
+  titles <-? titles-with db ["a", "City"]
+  Ok (string/concat "Found: " (string/join titles ", ") : map line rows)
 
 -- | Create the tables, add some books and run a query.
 fill: Ref (Conn ReadWrite) -> [IO] Result Error (List ShelfRow)

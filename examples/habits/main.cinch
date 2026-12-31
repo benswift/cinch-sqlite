@@ -45,17 +45,10 @@ counted: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 counted db = do
   _ <-? add-functions db (functions (Functions { streak }))
   _ <-? sqlite/exec-script db schema
-  _ <-? sqlite/transaction db (\_ -> add-days db (list/concat-map (\(name, days) -> map (\day -> AddDayParams { name, day = date/constrain 2026 12 day }) days) done))
+  _ <-? sqlite/transaction db (\_ -> sqlite/exec-each db add-day (list/concat-map (\(name, days) -> map (\day -> AddDayParams { name, day = date/constrain 2026 12 day }) days) done))
   all <-? sqlite/query db streaks ()
   each <-? sqlite/query db day-by-day "a run"
   Ok (list/append (map line all) [string/concat "A run, day by day: " (string/join (map (\row -> string/from-i64 row.longest) each) " ")])
-
-add-days: Ref (Conn ReadWrite) -> List AddDayParams -> [IO] Result Error Unit
-add-days db all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    _ <-? sqlite/exec db add-day one
-    add-days db rest
 
 line: StreaksRow -> String
 line row = string/concat-all [row.name, ": ", string/from-i64 row.longest, " days in a row, and ", string/from-i64 row.days, " in all"]

@@ -34,13 +34,8 @@ main = do
 
 fill-and-search: Shimmer -> [IO] Result Error (List String)
 fill-and-search model = do
-  db <-? sqlite/open-in-memory
-  found <- answers (borrow db) model
-  sqlite/close db
-  found
-
-answers: Ref (Conn ReadWrite) -> Shimmer -> [IO] Result Error (List String)
-answers db model = do
+  opened <-? sqlite/open-in-memory
+  using db <- opened with sqlite/close
   _ <-? add-functions db (functions (Functions
     { related = \text -> map (\(word, weight) -> RelatedRow { word, weight }) (related model text)
     , asked = \question -> map (\(word, weight) -> AskedRow { word, weight }) (asked model question)
