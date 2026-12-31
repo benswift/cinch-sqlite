@@ -36,13 +36,13 @@ data Function =
 
 -- | The code of a function, which depends on its kind.
 data Run
-  | EachRow: Reader Value -> Run
-  | EachGroup: ((forall s. Group s -> Callbacks) -> Callbacks) -> Run
-  | EachPair: Order -> Run
+  | EachRow (Reader Value)
+  | EachGroup ((forall s. Group s -> Callbacks) -> Callbacks)
+  | EachPair Order
   -- ^ a collation
-  | EachTable: (columns: List String) -> Reader (List (I32 -> Value)) -> Run
-  -- ^ a table-valued function. Each row is a function that returns the value of a column, by its
-  -- position from 0.
+  | EachTable (List String) (Reader (List (I32 -> Value)))
+  -- ^ a table-valued function, with its columns. Each row is a function that returns the value of a
+  -- column, by its position from 0.
 
 -- | An order of two strings.
 type Order = String -> String -> Ordering
@@ -50,12 +50,12 @@ type Order = String -> String -> Ordering
 -- | A function over the rows of a group, such as a sum or a median, with an `a` for each row and a
 -- `b` as the result. The type of its state is hidden.
 data Aggregate a b
-  | Aggregate: ((forall s. Steps s a b -> Callbacks) -> Callbacks) -> Aggregate a b
+  | Aggregate ((forall s. Steps s a b -> Callbacks) -> Callbacks)
 
 -- | An aggregate from which rows can also be removed. That's required for a window whose start
 -- moves, as in `OVER (ORDER BY day ROWS 6 PRECEDING)`.
 data Window a b
-  | Window: Aggregate a b -> Window a b
+  | Window (Aggregate a b)
 
 data Steps s a b = { start: s, add: s -> a -> s, remove: Option (s -> a -> s), result: s -> b }
 
@@ -64,7 +64,7 @@ data Group s = { first: s, add-row: Change s, remove-row: Option (Change s), fin
 
 -- | The change of a state for a row.
 data Change s
-  | Change: (forall (r: Region). Ref r Row -> s -> [IO] Result Error s) -> Change s
+  | Change (forall (r: Region). Ref r Row -> s -> [IO] Result Error s)
 
 -- | A callback with the context of the call, the number of arguments, and their address.
 type Call = (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit

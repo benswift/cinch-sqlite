@@ -149,9 +149,9 @@ calls-of names words = case words of
 
 -- | A name that's unknown in SQLite, and that could be one of the program's.
 data Unknown
-  | NoFunction: String -> Unknown
-  | NoTable: String -> Unknown
-  | NoCollation: String -> Unknown
+  | NoFunction String
+  | NoTable String
+  | NoCollation String
 
 unknown: Error -> Option Unknown
 unknown failed =

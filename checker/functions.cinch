@@ -41,13 +41,13 @@ data Argument = { label: Option String, held: Held }
 
 -- | The kinds of functions. `OfRow` is a scalar function, and `OfGroup` an aggregate.
 data Kind
-  | OfRow: Kind
-  | OfGroup: Kind
-  | OfWindow: Kind
+  | OfRow
+  | OfGroup
+  | OfWindow
   -- ^ an aggregate from which the first row can be removed again, so that a window can move
-  | OfPair: Kind
+  | OfPair
   -- ^ a collation, which is a comparison of two strings. It's used with COLLATE and can't be called
-  | OfTable: Kind
+  | OfTable
   -- ^ a table-valued function, which returns any number of rows and can only be called in a FROM
   -- clause
   deriving (Eq)

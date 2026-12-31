@@ -83,10 +83,10 @@ any-negative: Function
 any-negative = sqlite/from-aggregate "any_negative" 1 (\row -> sqlite/integer row 0) (sqlite/aggregate False (\found n -> found || n < 0) (\found -> found)) (\found -> Ok (Integer (if found then 1 else 0)))
 
 data Trend
-  | Unknown: Trend
-  | From: I64 -> Trend
-  | Rising: I64 -> Trend
-  | Mixed: Trend
+  | Unknown
+  | From I64
+  | Rising I64
+  | Mixed
 
 -- | The state is one of several constructors, some of which have no fields.
 rising: Function
