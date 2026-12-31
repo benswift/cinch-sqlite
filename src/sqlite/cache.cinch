@@ -16,6 +16,8 @@ import sqlite/ffi as ffi
 export Compiled, address-of, prepare, compile-first, step, finish, most-rows, wrong, check-once,
   release
 export create, destroy, acquire
+-- For the proof in `tests/proofs`
+export count, slot-at, slot-for
 export set-transaction, check-transaction, calls-of
 
 -- | A statement in use: its address, and its slot, or 0 if there is none.

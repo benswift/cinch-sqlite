@@ -1,0 +1,13 @@
+-- The place of a slot in the table of compiled statements.
+--
+-- This file is only checked. The proof isn't in `sqlite/cache`, because a program that contains one
+-- by `bv_decide` and calls `with-alive` can't be built with Stage 3.
+
+import data/machine
+
+import sqlite/cache (count, slot-at, slot-for)
+
+-- | Every slot is after the first block, and inside the table. `way` is less than 4, so it's the same
+-- as its last two bits.
+proof is-inside: (key: I64) -> (way: I64) -> 64 <= slot-for key (bit-and-i64 way 3) && slot-for key (bit-and-i64 way 3) < slot-at count
+is-inside key way = by bv_decide

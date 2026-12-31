@@ -81,7 +81,8 @@ has changed.
 The table of these slots can't be a part of a Cinch record, because only machine
 words can be borrowed from a linear value such as a connection. It's a block of
 memory allocated by SQLite that's accessed by its address. The two functions for
-reading and writing it are in [ffi.cinch](../src/sqlite/ffi.cinch).
+reading and writing it are in [ffi.cinch](../src/sqlite/ffi.cinch). There's a
+[proof](../tests/proofs/cache.cinch) that every slot is inside the block.
 
 ### Functions called by SQLite
 

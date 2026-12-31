@@ -35,9 +35,9 @@ depends = ["build"]
 run = "sh tools/snapshots.sh"
 
 [tasks.test]
-description = "Run the test programs, test cinch-sqlite, extensions and the package, and check that programs with errors don't compile"
+description = "Run the test programs, test cinch-sqlite, extensions and the package, and check the proofs and that programs with errors don't compile"
 depends = ["build"]
-run = ["sh tools/snapshots.sh --check", "sh tools/checker.sh", "sh tools/test.sh", "uv run --managed-python tools/extension.py", "sh tools/refuse.sh", "sh tools/package.sh"]
+run = ["sh tools/snapshots.sh --check", "sh tools/checker.sh", "sh tools/module.sh check tests/proofs/*.cinch", "sh tools/test.sh", "uv run --managed-python tools/extension.py", "sh tools/refuse.sh", "sh tools/package.sh"]
 
 [tasks."test:memory"]
 description = "Run the test programs with freed memory overwritten, a search for leaks, and SQLite's checks of each call"
