@@ -134,21 +134,20 @@ change name group (Change by-row) context count values = do
     case after of
       Ok state -> do
         cell <- put state
-        _ <- ffi/store slot cell.word
-        ()
+        ffi/store slot 0 cell.word
       Err failed -> answer context name (Err failed)
 
 -- | The state of a group, or the initial state if there has been no row.
 state-in: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-in first slot = if slot == 0 then first else do
-  word <- ffi/load slot
+  word <- ffi/load slot 0
   if word == 0 then first else kept (Kept { word })
 
 -- | The same, but the slot is empty afterwards.
 state-from: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-from first slot = if slot == 0 then first else do
-  word <- ffi/load slot
-  _ <- ffi/store slot 0
+  word <- ffi/load slot 0
+  ffi/store slot 0 0
   if word == 0 then first else taken (Kept { word })
 
 -- Callbacks
@@ -255,7 +254,7 @@ drop-rows cursor = do
 
 drop-table: (block: I64) -> [IO] Unit
 drop-table block = do
-  word <- ffi/load block
+  word <- ffi/load block 0
   let-go (Kept { word })
   virtual/forget block
 
@@ -273,7 +272,7 @@ foreign export ccall "cinch_export_sqlite_close" close: I64 -> [IO] I32
 
 -- | The address of one of the first eight callbacks, by its position from 0.
 address: (calls: I64) -> (at: I64) -> [IO] I64
-address calls at = ffi/load (wrapping-add-i64 calls (wrapping-mul-i64 at 8))
+address calls at = ffi/load calls (wrapping-mul-i64 at 8)
 
 -- | The addresses of the first eight callbacks, followed by SQLite's structure for a virtual table.
 -- They are written in assembly, because there's no expression for the address of a function in

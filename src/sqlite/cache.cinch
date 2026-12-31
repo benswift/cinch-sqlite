@@ -49,11 +49,11 @@ slot-for key way = slot-at (wrapping-add-i64 (wrapping-shl-i64 (bit-and-i64 key 
 create: (calls: I64) -> [IO] I64
 create calls = do
   table <- ffi/zeroed (slot-at count)
-  _ <- (if table == 0 then 0 else ffi/store (wrapping-add-i64 table 16) calls)
+  (if table == 0 then () else ffi/store table 16 calls)
   table
 
 calls-of: (table: I64) -> [IO] I64
-calls-of table = ffi/load (wrapping-add-i64 table 16)
+calls-of table = ffi/load table 16
 
 -- | Finalise every statement. None of them can be in use, because the connection is borrowed for as
 -- long as one is.
@@ -66,7 +66,7 @@ destroy table = if table == 0 then () else do
 finalize-first: (slots: I64) -> (table: I64) -> [IO] Unit
 finalize-first slots table = if slots > 0 then do
     let last = wrapping-sub-i64 slots 1
-    statement <- ffi/load (wrapping-add-i64 table (slot-at last))
+    statement <- ffi/load table (slot-at last)
     _ <- ffi/finalize statement
     finalize-first last table
   else ()
@@ -75,12 +75,12 @@ finalize-first slots table = if slots > 0 then do
 set-transaction: (table: I64) -> (begun: Bool) -> [IO] Bool
 set-transaction table begun = do
   before <- has-begun table
-  _ <- ffi/store (wrapping-add-i64 table 8) (if begun then 1 else 0)
+  ffi/store table 8 (if begun then 1 else 0)
   before
 
 has-begun: (table: I64) -> [IO] Bool
 has-begun table = do
-  begun <- ffi/load (wrapping-add-i64 table 8)
+  begun <- ffi/load table 8
   begun /= 0
 
 -- | After some errors, such as a full disk, the complete transaction is rolled back by SQLite. Any
@@ -103,19 +103,19 @@ acquire connection table sql = do
   slot <- find table key size sql 0
   if slot /= 0 then do
       occupy table slot
-      statement <- ffi/load slot
+      statement <- ffi/load slot 0
       Ok (MkCompiled statement slot)
     else do
       compiled <-? prepare connection sql
       let statement = address-of (borrow compiled)
       free <- oldest table key 0 0 9223372036854775807
       (if free == 0 then () else do
-        before <- ffi/load free
+        before <- ffi/load free 0
         _ <- ffi/finalize before
-        _ <- ffi/store free statement
-        _ <- ffi/store (wrapping-add-i64 free 8) key
-        _ <- ffi/store (wrapping-add-i64 free 16) size
-        _ <- ffi/store (wrapping-add-i64 free 40) 0
+        ffi/store free 0 statement
+        ffi/store free 8 key
+        ffi/store free 16 size
+        ffi/store free 40 0
         occupy table free)
       Ok (in-slot compiled free)
 
@@ -124,11 +124,10 @@ in-slot (MkCompiled statement _) slot = MkCompiled statement slot
 
 occupy: I64 -> I64 -> [IO] Unit
 occupy table slot = do
-  now <- ffi/load table
-  _ <- ffi/store table (wrapping-add-i64 now 1)
-  _ <- ffi/store (wrapping-add-i64 slot 24) now
-  _ <- ffi/store (wrapping-add-i64 slot 32) 1
-  ()
+  now <- ffi/load table 0
+  ffi/store table 0 (wrapping-add-i64 now 1)
+  ffi/store slot 24 now
+  ffi/store slot 32 1
 
 -- | Go to the next row, and return whether there is one. The code is 100 for a row, and 101 after
 -- the last one.
@@ -162,13 +161,11 @@ check-once: Ref Compiled -> (Unit -> [IO] Result Error Unit) -> [IO] Result Erro
 check-once compiled check = case compiled of
   MkCompiled statement slot -> do
     again <- ffi/stmt-status (copyOut statement) 5 0
-    let
-      now = wrapping-add-i64 (i32-to-i64 again) 1
-      place = wrapping-add-i64 (copyOut slot) 40
-    before <- (if copyOut slot == 0 then 0 else ffi/load place)
+    let now = wrapping-add-i64 (i32-to-i64 again) 1
+    before <- (if copyOut slot == 0 then 0 else ffi/load (copyOut slot) 40)
     if before == now then Ok () else do
       _ <-? check ()
-      _ <- (if copyOut slot == 0 then now else ffi/store place now)
+      (if copyOut slot == 0 then () else ffi/store (copyOut slot) 40 now)
       Ok ()
 
 -- | Return a statement to the table, and clear the values of its parameters. If there's no slot for
@@ -181,17 +178,16 @@ release (MkCompiled statement slot) =
     else do
       _ <- ffi/reset statement
       _ <- ffi/clear-bindings statement
-      _ <- ffi/store (wrapping-add-i64 slot 32) 0
-      ()
+      ffi/store slot 32 0
 
 -- | The slot that contains the statement and isn't in use, or 0.
 find: (table: I64) -> (key: I64) -> (size: I64) -> String -> (way: I64) -> [IO] I64
 find table key size sql way = if way < 4 then do
     let slot = wrapping-add-i64 table (slot-for key way)
-    statement <- ffi/load slot
-    its-key <- ffi/load (wrapping-add-i64 slot 8)
-    its-size <- ffi/load (wrapping-add-i64 slot 16)
-    busy <- ffi/load (wrapping-add-i64 slot 32)
+    statement <- ffi/load slot 0
+    its-key <- ffi/load slot 8
+    its-size <- ffi/load slot 16
+    busy <- ffi/load slot 32
     same <- (if statement /= 0 && its-key == key && its-size == size && busy == 0 then do
         address <- ffi/sql statement
         is-same address sql size (wrapping-shr-i64 size 3) 0
@@ -203,8 +199,8 @@ find table key size sql way = if way < 4 then do
 oldest: (table: I64) -> (key: I64) -> (way: I64) -> (best: I64) -> (since: I64) -> [IO] I64
 oldest table key way best since = if way < 4 then do
     let slot = wrapping-add-i64 table (slot-for key way)
-    used <- ffi/load (wrapping-add-i64 slot 24)
-    busy <- ffi/load (wrapping-add-i64 slot 32)
+    used <- ffi/load slot 24
+    busy <- ffi/load slot 32
     if busy == 0 && used < since then oldest table key (wrapping-add-i64 way 1) slot used
       else oldest table key (wrapping-add-i64 way 1) best since
   else best
@@ -216,13 +212,13 @@ is-same: I64 -> String -> I64 -> I64 -> I64 -> [IO] Bool
 is-same address sql size words word =
   let at = wrapping-mul-i64 word 8
   in if word < words then do
-      there <- ffi/load (wrapping-add-i64 address at)
+      there <- ffi/load address at
       if there == wrapping-u64-to-i64 (string/load-le64-at sql at) then is-same address sql size words (wrapping-add-i64 word 1) else same-end address sql size at
     else same-end address sql size at
 
 same-end: I64 -> String -> I64 -> I64 -> [IO] Bool
 same-end address sql size at = if at < size then do
-    there <- ffi/load-byte (wrapping-add-i64 address at)
+    there <- ffi/load-byte address at
     if there == u8-to-i64 (string/get-u8-at sql at) then same-end address sql size (wrapping-add-i64 at 1) else there == 0
   else True
 

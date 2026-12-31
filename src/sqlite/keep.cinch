@@ -62,8 +62,8 @@ put one = do
 -- | The value in a cell.
 kept: forall a. Kept a -> [IO] a
 kept cell = do
-  value <- ffi/load (wrapping-add-i64 cell.word 8)
-  format <- ffi/load (wrapping-add-i64 cell.word 16)
+  value <- ffi/load cell.word 8
+  format <- ffi/load cell.word 16
   _ <- if format == 0 then 0 else retain value
   opened value
 
@@ -71,9 +71,8 @@ kept cell = do
 -- value can be changed in place.
 taken: forall a. Kept a -> [IO] a
 taken cell = do
-  let place = wrapping-add-i64 cell.word 8
-  value <- ffi/load place
-  _ <- ffi/store place 0
+  value <- ffi/load cell.word 8
+  ffi/store cell.word 8 0
   _ <- release cell.word
   opened value
 

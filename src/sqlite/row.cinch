@@ -133,7 +133,7 @@ place-of: Ref Row -> I32 -> [IO] I64
 place-of row column = case row of
   MkRow statement -> ffi/column-value (copyOut statement) column
   MkArguments start count ->
-    if 0 <= column && column < copyOut count then ffi/load (wrapping-add-i64 (copyOut start) (wrapping-mul-i64 (i32-to-i64 column) 8)) else 0
+    if 0 <= column && column < copyOut count then ffi/load (copyOut start) (wrapping-mul-i64 (i32-to-i64 column) 8) else 0
 
 -- | The storage class of a value.
 data Class
@@ -229,7 +229,7 @@ view-length (MkView _ size) = size
 view-byte: forall (r: Region). View r -> I64 -> [IO] Option I64
 view-byte (MkView address size) at =
   if 0 <= at && at < size then do
-      found <- ffi/load-byte (wrapping-add-i64 address at)
+      found <- ffi/load-byte address at
       Some found
     else None
 

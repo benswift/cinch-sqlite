@@ -53,12 +53,12 @@ described name columns arguments is-pure word = do
       ffi/free block
       0
     else do
-      _ <- ffi/store block word
-      _ <- ffi/store (wrapping-add-i64 block 8) (list/foldl (\total _ -> wrapping-add-i64 total 1) 0 columns)
-      _ <- ffi/store (wrapping-add-i64 block 16) count
-      _ <- ffi/store (wrapping-add-i64 block 24) (if is-pure then 0 else 1)
-      _ <- ffi/store (wrapping-add-i64 block 32) usage
-      _ <- ffi/store (wrapping-add-i64 block 40) table
+      ffi/store block 0 word
+      ffi/store block 8 (list/foldl (\total _ -> wrapping-add-i64 total 1) 0 columns)
+      ffi/store block 16 count
+      ffi/store block 24 (if is-pure then 0 else 1)
+      ffi/store block 32 usage
+      ffi/store block 40 table
       block
 
 -- | Names that can't be used in a statement by accident, as could happen with `text` or
@@ -71,42 +71,42 @@ argument-names count at =
 -- | Free a block.
 forget: (block: I64) -> [IO] Unit
 forget block = do
-  usage <- ffi/load (wrapping-add-i64 block 32)
-  table <- ffi/load (wrapping-add-i64 block 40)
+  usage <- ffi/load block 32
+  table <- ffi/load block 40
   ffi/free usage
   ffi/free table
   ffi/free block
 
 block-of: (table: I64) -> [IO] I64
-block-of table = ffi/load (wrapping-add-i64 table 24)
+block-of table = ffi/load table 24
 
 -- | The first word in the block of a cursor.
 word-of: (cursor: I64) -> [IO] I64
 word-of cursor = do
-  table <- ffi/load cursor
+  table <- ffi/load cursor 0
   block <- block-of table
-  ffi/load block
+  ffi/load block 0
 
 -- Callbacks
 
 connect: I64 -> (block: I64) -> I32 -> I64 -> (into: I64) -> (message: I64) -> [IO] I32
 connect connection block _ _ into message = do
-  columns <- ffi/load (wrapping-add-i64 block 40)
+  columns <- ffi/load block 40
   declared <- declare-vtab connection columns
   if declared /= 0 then do
       why <- ffi/errmsg connection
       words <- ffi/text-at why
       copy <- ffi/owned-text (option/from "" words)
-      _ <- ffi/store message copy
+      ffi/store message 0 copy
       declared
     else do
-      is-direct <- ffi/load (wrapping-add-i64 block 24)
+      is-direct <- ffi/load block 24
       -- Whether it can be used in a view and a trigger, regardless of SQLite's setting for them
       _ <- vtab-config connection (if is-direct == 0 then 2 else 3)
       table <- ffi/zeroed 32
       if table == 0 then 7 else do
-        _ <- ffi/store (wrapping-add-i64 table 24) block
-        _ <- ffi/store into table
+        ffi/store table 24 block
+        ffi/store into 0 table
         0
 
 disconnect: (table: I64) -> [IO] I32
@@ -119,19 +119,19 @@ disconnect table = do
 plan: (table: I64) -> (info: I64) -> [IO] I32
 plan table info = do
   block <- block-of table
-  columns <- ffi/load (wrapping-add-i64 block 8)
-  arguments <- ffi/load (wrapping-add-i64 block 16)
-  count <- ffi/load info
-  conditions <- ffi/load (wrapping-add-i64 info 8)
-  uses <- ffi/load (wrapping-add-i64 info 32)
+  columns <- ffi/load block 8
+  arguments <- ffi/load block 16
+  count <- ffi/load info 0
+  conditions <- ffi/load info 8
+  uses <- ffi/load info 32
   found <- each-argument conditions (bit-and-i64 count 4294967295) uses columns arguments 0
   -- The estimated cost of a call is high, 1e6, so that it's made before anything that's done for
   -- each row.
-  _ <- ffi/store (wrapping-add-i64 info 64) 4696837146684686336
-  _ <- ffi/store (wrapping-add-i64 info 72) 100
+  ffi/store info 64 4696837146684686336
+  ffi/store info 72 100
   case found of
     Missing -> do
-      usage <- ffi/load (wrapping-add-i64 block 32)
+      usage <- ffi/load block 32
       words <- ffi/text-at usage
       complain table (option/from "" words)
       1
@@ -162,41 +162,41 @@ each-argument conditions count uses columns arguments at =
 argument-in: (conditions: I64) -> (count: I64) -> (uses: I64) -> (column: I64) -> (place: I64) -> (at: I64) -> Found -> [IO] Found
 argument-in conditions count uses column place at so-far =
   if at < count then do
-      condition <- ffi/load (wrapping-add-i64 conditions (wrapping-mul-i64 at 12))
+      condition <- ffi/load conditions (wrapping-mul-i64 at 12)
       if bit-and-i64 condition 1099511627775 /= wrapping-add-i64 column 8589934592 then argument-in conditions count uses column place (wrapping-add-i64 at 1) so-far
         else if bit-and-i64 condition 280375465082880 == 0 then argument-in conditions count uses column place (wrapping-add-i64 at 1) Unknown
         else do
           -- With the fifth byte, the condition doesn't have to be checked by SQLite as well
-          _ <- ffi/store (wrapping-add-i64 uses (wrapping-mul-i64 at 8)) (wrapping-add-i64 place 4294967296)
+          ffi/store uses (wrapping-mul-i64 at 8) (wrapping-add-i64 place 4294967296)
           Usable
     else so-far
 
 open: (table: I64) -> (into: I64) -> [IO] I32
 open table into = do
   block <- block-of table
-  arguments <- ffi/load (wrapping-add-i64 block 16)
+  arguments <- ffi/load block 16
   cursor <- ffi/zeroed (wrapping-add-i64 32 (wrapping-mul-i64 arguments 8))
   if cursor == 0 then 7 else do
-    _ <- ffi/store into cursor
+    ffi/store into 0 cursor
     0
 
 next: (cursor: I64) -> [IO] I32
 next cursor = do
   at <- place-in cursor
-  _ <- ffi/store (wrapping-add-i64 cursor 16) (wrapping-add-i64 at 1)
+  ffi/store cursor 16 (wrapping-add-i64 at 1)
   0
 
 is-past: (cursor: I64) -> [IO] I32
 is-past cursor = do
   at <- place-in cursor
-  count <- ffi/load (wrapping-add-i64 cursor 24)
+  count <- ffi/load cursor 24
   if at < count then 0 else 1
 
 -- | The rows are numbered from 1.
 number: (cursor: I64) -> (into: I64) -> [IO] I32
 number cursor into = do
   at <- place-in cursor
-  _ <- ffi/store into (wrapping-add-i64 at 1)
+  ffi/store into 0 (wrapping-add-i64 at 1)
   0
 
 foreign export ccall "cinch_export_sqlite_connect" connect: I64 -> I64 -> I32 -> I64 -> I64 -> I64 -> [IO] I32
@@ -213,68 +213,65 @@ foreign export ccall "cinch_export_sqlite_number" number: I64 -> I64 -> [IO] I32
 -- result code.
 begin: (cursor: I64) -> (count: I32) -> (values: I64) -> [IO] I32
 begin cursor count values = do
-  _ <- ffi/store (wrapping-add-i64 cursor 16) 0
-  _ <- ffi/store (wrapping-add-i64 cursor 24) 0
+  ffi/store cursor 16 0
+  ffi/store cursor 24 0
   copy-each (wrapping-add-i64 cursor 32) values (i32-to-i64 count) 0
 
 copy-each: (into: I64) -> (values: I64) -> (count: I64) -> (at: I64) -> [IO] I32
 copy-each into values count at =
   if at < count then do
-      let slot = wrapping-add-i64 into (wrapping-mul-i64 at 8)
-      before <- ffi/load slot
+      let offset = wrapping-mul-i64 at 8
+      before <- ffi/load into offset
       value-free before
-      value <- ffi/load (wrapping-add-i64 values (wrapping-mul-i64 at 8))
+      value <- ffi/load values offset
       copy <- value-dup value
-      _ <- ffi/store slot copy
+      ffi/store into offset copy
       if copy == 0 then 7 else copy-each into values count (wrapping-add-i64 at 1)
     else 0
 
 kept-in: (cursor: I64) -> [IO] I64
-kept-in cursor = ffi/load (wrapping-add-i64 cursor 8)
+kept-in cursor = ffi/load cursor 8
 
 keep-in: (cursor: I64) -> (word: I64) -> (count: I64) -> [IO] Unit
 keep-in cursor word count = do
-  _ <- ffi/store (wrapping-add-i64 cursor 8) word
-  _ <- ffi/store (wrapping-add-i64 cursor 24) count
-  ()
+  ffi/store cursor 8 word
+  ffi/store cursor 24 count
 
 -- | The position of the current row of a cursor, from 0.
 place-in: (cursor: I64) -> [IO] I64
-place-in cursor = ffi/load (wrapping-add-i64 cursor 16)
+place-in cursor = ffi/load cursor 16
 
 -- | Pass an argument to SQLite if the column stands for one, and return whether it does.
 give-argument: (cursor: I64) -> (context: I64) -> (column: I32) -> [IO] Bool
 give-argument cursor context column = do
-  table <- ffi/load cursor
+  table <- ffi/load cursor 0
   block <- block-of table
-  columns <- ffi/load (wrapping-add-i64 block 8)
+  columns <- ffi/load block 8
   let at = wrapping-sub-i64 (i32-to-i64 column) columns
   if at < 0 then False else do
-    value <- ffi/load (wrapping-add-i64 cursor (wrapping-add-i64 32 (wrapping-mul-i64 at 8)))
+    value <- ffi/load cursor (wrapping-add-i64 32 (wrapping-mul-i64 at 8))
     result-value context value
     True
 
 -- | Set the message for a call that failed.
 failing: (cursor: I64) -> (why: String) -> [IO] Unit
 failing cursor why = do
-  table <- ffi/load cursor
+  table <- ffi/load cursor 0
   complain table why
 
 complain: (table: I64) -> String -> [IO] Unit
 complain table why = do
-  let place = wrapping-add-i64 table 16
-  before <- ffi/load place
+  before <- ffi/load table 16
   ffi/free before
   copy <- ffi/owned-text why
-  _ <- ffi/store place copy
-  ()
+  ffi/store table 16 copy
 
 -- | Free a cursor.
 end: (cursor: I64) -> [IO] I32
 end cursor = do
-  table <- ffi/load cursor
+  table <- ffi/load cursor 0
   block <- block-of table
-  arguments <- ffi/load (wrapping-add-i64 block 16)
+  arguments <- ffi/load block 16
   free-each (wrapping-add-i64 cursor 32) arguments 0
   ffi/free cursor
   0
@@ -282,7 +279,7 @@ end cursor = do
 free-each: (copies: I64) -> (count: I64) -> (at: I64) -> [IO] Unit
 free-each copies count at =
   if at < count then do
-      copy <- ffi/load (wrapping-add-i64 copies (wrapping-mul-i64 at 8))
+      copy <- ffi/load copies (wrapping-mul-i64 at 8)
       value-free copy
       free-each copies count (wrapping-add-i64 at 1)
     else ()

@@ -53,11 +53,11 @@ add: forall access. Ref (Conn access) -> (varied: Bool) -> Declared -> [IO] Resu
 add db varied one = do
   let count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
   all <- addresses 0
-  calls <- ffi/load all
-  steps <- ffi/load (wrapping-add-i64 all 8)
-  values <- ffi/load (wrapping-add-i64 all 16)
-  orders <- ffi/load (wrapping-add-i64 all 24)
-  drops <- ffi/load (wrapping-add-i64 all 32)
+  calls <- ffi/load all 0
+  steps <- ffi/load all 8
+  values <- ffi/load all 16
+  orders <- ffi/load all 24
+  drops <- ffi/load all 32
   code <- ffi/with-text one.name (\name _ -> case one.kind of
     OfRow -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) calls 0 0 0
     OfPair -> create-collation (sqlite/raw db) name 1 0 orders 0
@@ -128,16 +128,15 @@ group-step context count values = do
   slot <- aggregate-context context 8
   case words of
     Some all | slot /= 0 -> do
-      before <- ffi/load slot
-      _ <- ffi/store slot (wrapping-add-i64 before (wrapping-add-i64 1 (digest (string/concat-all all))))
-      ()
+      before <- ffi/load slot 0
+      ffi/store slot 0 (wrapping-add-i64 before (wrapping-add-i64 1 (digest (string/concat-all all))))
     _ -> ()
 
 group-value: I64 -> [IO] Unit
 group-value context = do
   word <- user-data context
   slot <- aggregate-context context 0
-  sum <- if slot == 0 then 0 else ffi/load slot
+  sum <- if slot == 0 then 0 else ffi/load slot 0
   answer context "" (Ok (made-up word (string/from-i64 sum)))
 
 by-bytes: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
@@ -162,7 +161,7 @@ store-each: (into: I64) -> List I64 -> [IO] Unit
 store-each into all = case all of
   [] -> ()
   one : rest -> do
-    _ <- ffi/store into one
+    ffi/store into 0 one
     store-each (wrapping-add-i64 into 8) rest
 
 -- | A column as in a CREATE TABLE. With ANY as the type, a string would be converted to a number in
@@ -174,7 +173,7 @@ rows-begin: (cursor: I64) -> I32 -> I64 -> (count: I32) -> (values: I64) -> [IO]
 rows-begin cursor _ _ count values = do
   code <- virtual/begin cursor count values
   words <- virtual/word-of cursor
-  word <- ffi/load words
+  word <- ffi/load words 0
   given <- texts-of (borrow (MkArguments values count)) 0 (i32-to-i64 count) word 256
   more <- (if bit-and-i64 word 16 == 0 then "" else some-digits)
   case given of
@@ -187,7 +186,7 @@ rows-value cursor context column = do
   is-given <- virtual/give-argument cursor context column
   if is-given then 0 else do
     words <- virtual/word-of cursor
-    kind <- ffi/load (wrapping-add-i64 words (wrapping-add-i64 8 (wrapping-mul-i64 (i32-to-i64 column) 8)))
+    kind <- ffi/load words (wrapping-add-i64 8 (wrapping-mul-i64 (i32-to-i64 column) 8))
     sum <- virtual/kept-in cursor
     at <- virtual/place-in cursor
     answer context "" (Ok (made-up kind (string/concat-all [string/from-i64 sum, "-", string/from-i64 at])))
@@ -198,7 +197,7 @@ rows-end cursor = virtual/end cursor
 
 rows-drop: (block: I64) -> [IO] Unit
 rows-drop block = do
-  words <- ffi/load block
+  words <- ffi/load block 0
   ffi/free words
   virtual/forget block
 

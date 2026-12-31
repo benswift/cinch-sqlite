@@ -108,25 +108,28 @@ zeroed size = do
   block <- malloc64 size
   if block == 0 then 0 else memset block 0 size
 
--- | The machine word at an address.
-prim load: I64 -> [IO] I64
+-- | The machine word at an address plus an offset in bytes.
+prim load: (address: I64) -> (offset: I64) -> [IO] I64
   unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
+    %a = add i64 %0, %1
+    %p = inttoptr i64 %a to ptr
     %v = load i64, ptr %p, align 1
     ret i64 %v
   }
 
-prim store: I64 -> I64 -> [IO] I64
+prim store: (address: I64) -> (offset: I64) -> (word: I64) -> [IO] Unit
   unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
-    store i64 %1, ptr %p, align 1
-    ret i64 %1
+    %a = add i64 %0, %1
+    %p = inttoptr i64 %a to ptr
+    store i64 %2, ptr %p, align 1
+    ret void
   }
 
--- | The byte at an address, as a machine word.
-prim load-byte: I64 -> [IO] I64
+-- | The byte at an address plus an offset, as a machine word.
+prim load-byte: (address: I64) -> (offset: I64) -> [IO] I64
   unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
+    %a = add i64 %0, %1
+    %p = inttoptr i64 %a to ptr
     %b = load i8, ptr %p, align 1
     %v = zext i8 %b to i64
     ret i64 %v

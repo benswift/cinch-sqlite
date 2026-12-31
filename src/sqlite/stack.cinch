@@ -36,10 +36,10 @@ size = 1073741824
 prepare: [IO] I64
 prepare = do
   all <- calls 0
-  place <- ffi/load (wrapping-add-i64 all 264)
-  before <- ffi/load place
+  place <- ffi/load all 264
+  before <- ffi/load place 0
   if before /= 0 then all else do
-    drops <- ffi/load (wrapping-add-i64 all 272)
+    drops <- ffi/load all 272
     (code, key) <- ffi/with-slot (\slot -> key-create slot drops)
     if code /= 0 then all else do
       is-ours <- claim place (wrapping-add-i64 key 1)
