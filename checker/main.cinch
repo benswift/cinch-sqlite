@@ -179,32 +179,30 @@ on-schema source misread schemas act = do
 with-functions: Ref (Conn ReadWrite) -> Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
 with-functions db source misread schemas act = do
   names <- own-names db source.functions
-  case names of
-    Err failed -> Err [sqlite/message failed]
-    Ok known -> case usable schemas (declared known source) of
-      Err problems -> Err (list/append misread (map shown problems))
-      Ok functions -> do
-        added <- stand-in-for db functions
-        unfit <- unusable db source.functions
-        made <- (case (added, unfit) of
-          (Ok _, []) -> do
-            outcome <- each-ok (make db functions) schemas
-            case outcome of
-              Ok _ -> working db functions schemas
-              Err problem -> Err [problem]
-          (Ok _, _) -> Err (map shown unfit)
-          (Err failed, _) -> Err [sqlite/message failed])
-        case made of
-          Ok _ -> act db functions
-          Err problems -> Err (list/append misread problems)
+  known <-? result/map-err (\failed -> [sqlite/message failed]) names
+  functions <-? result/map-err (\problems -> misread <> map shown problems) (usable schemas (declared known source))
+  prepared <- prepare db source functions schemas
+  _ <-? result/map-err (misread <> _) prepared
+  act db functions
+
+-- | Add the functions, and create the schema.
+prepare: Ref (Conn ReadWrite) -> Source -> List Declared -> List (String, String) -> [IO] Result (List String) Unit
+prepare db source functions schemas = do
+  added <- stand-in-for db functions
+  _ <-? result/map-err (\failed -> [sqlite/message failed]) added
+  unfit <- unusable db source.functions
+  _ <-? (if list/is-empty unfit then Ok () else Err (map shown unfit))
+  made <- each-ok (make db functions) schemas
+  _ <-? result/map-err (\problem -> [problem]) made
+  working db functions schemas
 
 -- | The functions, unless one of them is called in a schema and can only be called in a statement.
 usable: List (String, String) -> Result (List Problem) (List Declared) -> Result (List Problem) (List Declared)
-usable schemas read-all = case read-all of
-  Ok all -> case list/concat-map (unsafe all) schemas of
+usable schemas read-all = do
+  all <-? read-all
+  case list/concat-map (unsafe all) schemas of
     [] -> Ok all
     problems -> Err problems
-  Err problems -> Err problems
 
 -- | Check that there are no errors in the schema that only occur once a part of it is used.
 working: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result (List String) Unit
@@ -226,9 +224,7 @@ make db functions (file, text) = do
 checked-history: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
 checked-history db functions schemas files known = do
   found <- history db functions schemas files known
-  case found of
-    Ok all -> Ok (Some all)
-    Err problems -> Err problems
+  result/map Some found
 
 -- | The content of several files as one.
 together: List Source -> Source
@@ -241,16 +237,12 @@ together all = Source
 compared: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> Result (List Problem) (Option Migrations) -> Source -> (List Problem -> List String) -> [IO] Result (List String) String
 compared db functions schemas past source with-others = do
   known <- schema/read db functions
-  case known of
-    Err failed -> Err [sqlite/explain failed]
-    Ok found -> do
-      (bound, wrong) <- bindings db found source
-      version <- sqlite/version
-      case (past, with-others wrong) of
-        (Ok migrations, []) -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) migrations bound)
-        (_, problems) -> Err (list/append (case past of
-          Ok _ -> []
-          Err others -> map shown others) problems)
+  found <-? result/map-err (\failed -> [sqlite/explain failed]) known
+  (bound, wrong) <- bindings db found source
+  version <- sqlite/version
+  case (past, with-others wrong) of
+    (Ok migrations, []) -> Ok (render version (string/concat-all (map (\(_, text) -> text) schemas)) migrations bound)
+    (_, problems) -> Err (result/either (map shown) (\_ -> []) past <> problems)
 
 -- | The messages for these problems, in the order of the files and lines.
 in-order: List (String, String) -> List Problem -> List String

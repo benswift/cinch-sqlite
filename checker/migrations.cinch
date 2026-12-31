@@ -47,23 +47,22 @@ data File =
 
 -- | Check the files. `schema` is a database that was created from the schema files.
 history: forall access. Ref (Conn access) -> List Declared -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
-history schema functions schemas files known = case in-order files of
-  Err problems -> Err problems
-  Ok ordered -> case list/concat-map misplaced ordered of
-    _ : _ -> Err (list/concat-map misplaced ordered)
-    [] -> do
-      opened <- sqlite/open-in-memory
-      case opened of
-        Err failed -> Err [at-end ordered (sqlite/message failed)]
-        Ok db -> do
-          ready <- sqlite/pragma (borrow db) "foreign_keys = OFF"
-          added <- stand-in-for (borrow db) functions
-          outcome <- run-all (borrow db) functions schema schemas ordered known
-          sqlite/close db
-          case (ready, added) of
-            (Ok _, Ok _) -> outcome
-            (Err failed, _) -> Err [at-end ordered (sqlite/message failed)]
-            (_, Err failed) -> Err [at-end ordered (sqlite/message failed)]
+history schema functions schemas files known = do
+  ordered <-? in-order files
+  _ <-? none-of (list/concat-map misplaced ordered)
+  opened <- sqlite/open-in-memory
+  case opened of
+    Err failed -> Err [at-end ordered (sqlite/message failed)]
+    Ok new -> do
+      using db <- new with sqlite/close
+      ready <- sqlite/pragma db "foreign_keys = OFF"
+      _ <-? in-files ordered ready
+      added <- stand-in-for db functions
+      _ <-? in-files ordered added
+      run-all db functions schema schemas ordered known
+
+none-of: List Problem -> Result (List Problem) Unit
+none-of problems = if list/is-empty problems then Ok () else Err problems
 
 at: File -> Nat -> String -> Problem
 at file line why = Problem { place = Place { file = file.path, line }, why }
@@ -74,19 +73,19 @@ at-end files why = case list/last files of
   Some file -> at file 1 why
   None -> Problem { place = Place { file = "migrations", line = 1 }, why }
 
+in-files: forall a. List File -> Result Error a -> Result (List Problem) a
+in-files files outcome = result/map-err (\failed -> [at-end files (sqlite/message failed)]) outcome
+
 -- The files
 
 -- | The files in the order of their numbers, which have to be 1, 2, 3 and so on.
 in-order: List (String, String) -> Result (List Problem) (List File)
-in-order files =
-  let
-    read-all = map (\(path, sql) -> named-file path sql) files
-    sorted = list/sort-by by-number (result/results read-all)
-  in case result/errors read-all of
-    first : others -> Err (first : others)
-    [] -> case gaps 1 sorted of
-      [] -> Ok sorted
-      problems -> Err problems
+in-order files = do
+  let read-all = map (\(path, sql) -> named-file path sql) files
+  _ <-? none-of (result/errors read-all)
+  let sorted = list/sort-by by-number (result/results read-all)
+  _ <-? none-of (gaps 1 sorted)
+  Ok sorted
 
 named-file: String -> String -> Result Problem File
 named-file path sql =
@@ -170,22 +169,17 @@ run-all db functions schema schemas files known = do
         Some all -> Ok (altered (released-as name) files all)
         None -> Err [Problem { place = Place { file = name, line = 1 }, why = "it isn't a snapshot" }]
     None -> Ok [])
-  outcome <- run-each db functions (map (\one -> one.checksum) settled) files [] []
-  case (changed, outcome) of
-    (Err problems, _) -> Err problems
-    (_, Err problems) -> Err problems
-    (Ok frozen, Ok (steps, troubles)) -> do
-      let moved = if list/is-empty frozen then altered here files settled else frozen
-      wanted <- made-by schema
-      found <- made-by db
-      shape <- migration/shape db
-      case (wanted, (found, shape)) of
-        (Ok goal, (Ok reached, Ok shape)) -> case list/append moved (list/append troubles (differing schemas files goal reached)) of
-          [] -> Ok (Migrations { steps, shape = Some shape })
-          problems -> Err problems
-        (Err failed, _) -> Err [at-end files (sqlite/message failed)]
-        (_, (Err failed, _)) -> Err [at-end files (sqlite/message failed)]
-        (_, (_, Err failed)) -> Err [at-end files (sqlite/message failed)]
+  frozen <-? changed
+  (steps, troubles) <-? run-each db functions (map (\one -> one.checksum) settled) files [] []
+  wanted <- made-by schema
+  goal <-? in-files files wanted
+  made <- made-by db
+  reached <-? in-files files made
+  described <- migration/shape db
+  shape <-? in-files files described
+  let moved = if list/is-empty frozen then altered here files settled else frozen
+  _ <-? none-of (list/concat [moved, troubles, differing schemas files goal reached])
+  Ok (Migrations { steps, shape = Some shape })
 
 -- | Run the files, and collect the problems of those that only work without rows. Migrations in
 -- `tried` aren't tested with rows again: they are in the snapshot, with others after them.
@@ -212,14 +206,17 @@ run db functions file = do
   -- In the library, all migrations are run in one transaction. Here, there's one for each, because
   -- a database can't be copied by SQLite during a transaction.
   run <- sqlite/transaction db (\_ -> sqlite/exec-script db file.sql)
+  _ <-? result/map-err (\failed -> at file (error-line file.sql failed) (with-hint functions failed)) run
   broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
-  shape <- migration/shape db
-  case (run, (broken, shape)) of
-    (Err failed, _) -> Err (at file (error-line file.sql failed) (with-hint functions failed))
-    (_, (Err failed, _)) -> Err (at file 1 (string/concat "after this migration: " (sqlite/message failed)))
-    (_, (_, Err failed)) -> Err (at file 1 (string/concat "after this migration: " (sqlite/message failed)))
-    (_, (Ok (one : _), _)) -> Err (at file 1 (string/concat "after this migration, there are rows in " one))
-    (Ok _, (Ok [], Ok shape)) -> Ok (Migration { name = file.name, checksum = checksum file, fingerprint = migration/fingerprint shape, sql = file.sql })
+  dangling <-? after-it file broken
+  described <- migration/shape db
+  shape <-? after-it file described
+  case dangling of
+    one : _ -> Err (at file 1 (string/concat "after this migration, there are rows in " one))
+    [] -> Ok (Migration { name = file.name, checksum = checksum file, fingerprint = migration/fingerprint shape, sql = file.sql })
+
+after-it: forall a. File -> Result Error a -> Result Problem a
+after-it file outcome = result/map-err (\failed -> at file 1 (string/concat "after this migration: " (sqlite/message failed))) outcome
 
 -- Other snapshots
 
