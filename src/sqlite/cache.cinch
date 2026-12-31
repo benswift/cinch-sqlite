@@ -26,53 +26,49 @@ address-of: Ref Compiled -> I64
 address-of compiled = case compiled of
   MkCompiled statement _ -> copyOut statement
 
--- The table contains a clock, whether a transaction has begun, the addresses, and then 32 sets of
--- four slots. A slot consists of six words: the statement, the hash and the length of its SQL, the
--- time of its last use, whether it's in use, and 0 if its columns haven't been checked. If they have,
--- the last word is 1 more than the number of times it had been compiled again by SQLite.
+-- The table consists of blocks of 64 bytes. The first contains a clock, whether a transaction has
+-- begun, and the addresses. The others are 32 sets of four slots. A slot contains six words: the
+-- statement, the hash and the length of its SQL, the time of its last use, whether it's in use, and
+-- 0 if its columns haven't been checked. If they have, the last word is 1 more than the number of
+-- times it had been compiled again by SQLite.
 
--- | The offset of the first slot.
-slots: I64
-slots = 24
+-- | The number of slots.
+count: I64
+count = 128
 
-slot-size: I64
-slot-size = 48
+-- | The offset of a slot in the table.
+slot-at: (at: I64) -> I64
+slot-at at = wrapping-shl-i64 (wrapping-add-i64 at 1) 6
 
-set-size: I64
-set-size = 192
+-- | The offset of one of the four slots for a hash.
+slot-for: (key: I64) -> (way: I64) -> I64
+slot-for key way = slot-at (wrapping-add-i64 (wrapping-shl-i64 (bit-and-i64 key 31) 2) way)
 
 -- | An empty table, or 0 if there isn't enough memory. `calls` is the address of the list of
 -- callbacks for functions, or 0 to use those in `sqlite/extend`.
 create: (calls: I64) -> [IO] I64
 create calls = do
-  let words = 771
-  table <- ffi/malloc64 (wrapping-mul-i64 words 8)
-  if table == 0 then 0 else do
-    clear table words 0
-    _ <- ffi/store (wrapping-add-i64 table 16) calls
-    table
+  table <- ffi/zeroed (slot-at count)
+  _ <- (if table == 0 then 0 else ffi/store (wrapping-add-i64 table 16) calls)
+  table
 
 calls-of: (table: I64) -> [IO] I64
 calls-of table = ffi/load (wrapping-add-i64 table 16)
-
-clear: I64 -> I64 -> I64 -> [IO] Unit
-clear table words at = if at < words then do
-    _ <- ffi/store (wrapping-add-i64 table (wrapping-mul-i64 at 8)) 0
-    clear table words (wrapping-add-i64 at 1)
-  else ()
 
 -- | Finalise every statement. None of them can be in use, because the connection is borrowed for as
 -- long as one is.
 destroy: I64 -> [IO] Unit
 destroy table = if table == 0 then () else do
-  finalize-from table 0
+  finalize-first count table
   ffi/free table
 
-finalize-from: I64 -> I64 -> [IO] Unit
-finalize-from table at = if at < 128 then do
-    statement <- ffi/load (wrapping-add-i64 table (wrapping-add-i64 slots (wrapping-mul-i64 at slot-size)))
+-- | Finalise the statements in the first slots.
+finalize-first: (slots: I64) -> (table: I64) -> [IO] Unit
+finalize-first slots table = if slots > 0 then do
+    let last = wrapping-sub-i64 slots 1
+    statement <- ffi/load (wrapping-add-i64 table (slot-at last))
     _ <- ffi/finalize statement
-    finalize-from table (wrapping-add-i64 at 1)
+    finalize-first last table
   else ()
 
 -- | Set whether a transaction has begun, and return the previous value.
@@ -104,8 +100,7 @@ acquire connection table sql = do
   let
     size = string/byte-length-i64 sql
     key = hash sql size
-    set = wrapping-add-i64 table (wrapping-add-i64 slots (wrapping-mul-i64 (bit-and-i64 key 31) set-size))
-  slot <- find set key size sql 0
+  slot <- find table key size sql 0
   if slot /= 0 then do
       occupy table slot
       statement <- ffi/load slot
@@ -113,7 +108,7 @@ acquire connection table sql = do
     else do
       compiled <-? prepare connection sql
       let statement = address-of (borrow compiled)
-      free <- oldest set 0 0 9223372036854775807
+      free <- oldest table key 0 0 9223372036854775807
       (if free == 0 then () else do
         before <- ffi/load free
         _ <- ffi/finalize before
@@ -189,10 +184,10 @@ release (MkCompiled statement slot) =
       _ <- ffi/store (wrapping-add-i64 slot 32) 0
       ()
 
--- | The slot in a set that contains the statement and isn't in use, or 0.
-find: I64 -> I64 -> I64 -> String -> I64 -> [IO] I64
-find set key size sql way = if way < 4 then do
-    let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
+-- | The slot that contains the statement and isn't in use, or 0.
+find: (table: I64) -> (key: I64) -> (size: I64) -> String -> (way: I64) -> [IO] I64
+find table key size sql way = if way < 4 then do
+    let slot = wrapping-add-i64 table (slot-for key way)
     statement <- ffi/load slot
     its-key <- ffi/load (wrapping-add-i64 slot 8)
     its-size <- ffi/load (wrapping-add-i64 slot 16)
@@ -201,17 +196,17 @@ find set key size sql way = if way < 4 then do
         address <- ffi/sql statement
         is-same address sql size (wrapping-shr-i64 size 3) 0
       else False)
-    if same then slot else find set key size sql (wrapping-add-i64 way 1)
+    if same then slot else find table key size sql (wrapping-add-i64 way 1)
   else 0
 
--- | The least recently used slot of a set, apart from those in use, or 0 if there's none left.
-oldest: I64 -> I64 -> I64 -> I64 -> [IO] I64
-oldest set way best since = if way < 4 then do
-    let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
+-- | The least recently used slot for a hash, apart from those in use, or 0 if there's none left.
+oldest: (table: I64) -> (key: I64) -> (way: I64) -> (best: I64) -> (since: I64) -> [IO] I64
+oldest table key way best since = if way < 4 then do
+    let slot = wrapping-add-i64 table (slot-for key way)
     used <- ffi/load (wrapping-add-i64 slot 24)
     busy <- ffi/load (wrapping-add-i64 slot 32)
-    if busy == 0 && used < since then oldest set (wrapping-add-i64 way 1) slot used
-      else oldest set (wrapping-add-i64 way 1) best since
+    if busy == 0 && used < since then oldest table key (wrapping-add-i64 way 1) slot used
+      else oldest table key (wrapping-add-i64 way 1) best since
   else best
 
 -- | Whether the statement at an address has this SQL, which has the same length and the same hash.
