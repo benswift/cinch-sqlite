@@ -15,7 +15,7 @@ import text/scan as scan
 import checker/declared (unknown-in, with-hint)
 import checker/functions (Declared)
 import checker/loops (each-ok)
-import checker/source (Place, Problem, shown)
+import checker/source (Input, Place, Problem, shown, start-of)
 import checker/tokens (Token, any-word, is-word, line-in, named, tokens)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
@@ -30,7 +30,7 @@ data Named = { name: String, is-view: Bool, quoted: String }
 
 data Trigger = { name: String, table: String, event: String }
 
-broken-in: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result Error (List Problem)
+broken-in: Ref (Conn ReadWrite) -> List Declared -> (schemas: List Input) -> [IO] Result Error (List Problem)
 broken-in db functions schemas = do
   tables <-? sqlite/query db (sqlite/dynamic """
     SELECT name, type = 'view', format('"%w"', name) FROM pragma_table_list
@@ -65,7 +65,7 @@ reading one = if one.is-view then Some (Use
 event-of: List Token -> String
 event-of words = option/maybe "" (\one -> scan/string-upcase-ascii (option/from "" (named one))) (list/find (any-word ["INSERT", "UPDATE", "DELETE"]) words)
 
-changed: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List Trigger -> Named -> [IO] Result Error (List Problem)
+changed: Ref (Conn ReadWrite) -> List Declared -> (schemas: List Input) -> List Trigger -> Named -> [IO] Result Error (List Problem)
 changed db functions schemas triggers one = do
   sets <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(format('\"%w\" = \"%w\"', name, name), ', ') FROM pragma_table_xinfo(?) WHERE hidden = 0" (\row -> sqlite/text row 0)) [sqlite/Text one.name]
   failing <- tried db (changes triggers one sets)
@@ -98,16 +98,15 @@ tried db uses = filter-map (\one -> do
     Ok _ -> None
     Err failed -> Some (one, failed)) uses
 
-problems-of: List Declared -> List (String, String) -> (Use, Error) -> List Problem
+problems-of: List Declared -> (schemas: List Input) -> (Use, Error) -> List Problem
 problems-of functions schemas (one, failed) = case unknown-in functions schemas failed of
   [] -> [Problem { place = made-in schemas one, why = string/concat-all [one.fails, ": ", with-hint functions failed] }]
   known -> known
 
 -- | The place in the files where the view, trigger or table with an error is created.
-made-in: List (String, String) -> Use -> Place
-made-in schemas one =
-  let places = list/filter-map (\(file, sql) -> option/map (\token -> Place { file, line = line-in sql token }) (made-by one (tokens sql))) schemas
-  in option/from (Place { file = option/maybe "schema" (\(file, _) -> file) (list/head schemas), line = 1 }) (list/head places)
+made-in: (schemas: List Input) -> Use -> Place
+made-in schemas one = option/from (start-of schemas)
+  (list/find-map (\schema -> option/map (\token -> Place { file = schema.path, line = line-in schema.text token }) (made-by one (tokens schema.text))) schemas)
 
 -- | There can be `IF NOT EXISTS`, `main` and a dot between the word and the name.
 made-by: Use -> List Token -> Option Token

@@ -14,7 +14,7 @@ import checker/functions (
   Argument, Declared, Kind, OfGroup, OfPair, OfTable, declared-as, declared-in-from
 )
 import checker/names (field-name)
-import checker/source (Given, Place, Problem, Promised, Source, Typing)
+import checker/source (Given, Input, Place, Problem, Promised, Source, Typing)
 import checker/tokens (Token, any-word, is-sign, line-in, named, tokens)
 import checker/values (Class, Held, Words, class-for)
 import sqlite (Conn, Error, Failed, Null, ReadWrite, Row)
@@ -129,13 +129,13 @@ unusable db all = filter-map (\one -> do
 
 -- | The places in a schema file with a call of a function that can only be called in a statement.
 -- In a view or a trigger, this isn't an error in SQLite until the view or the trigger is used.
-unsafe: List Declared -> (String, String) -> List Problem
-unsafe all (file, sql) =
+unsafe: List Declared -> Input -> List Problem
+unsafe all schema =
   let names = list/filter-map (\one -> if one.is-pure then None else Some one.name) all
   in map (\(name, one) -> Problem
-    { place = Place { file, line = line-in sql one }
+    { place = Place { file = schema.path, line = line-in schema.text one }
     , why = name <> "() has effects, so it can only be called in a statement, and not in a schema"
-    }) (calls-of names (tokens sql))
+    }) (calls-of names (tokens schema.text))
 
 -- | The calls of these functions, with their names.
 calls-of: List String -> List Token -> List (String, Token)
@@ -181,10 +181,10 @@ hint all one = case one of
 
 -- | The places in the schema files with the function or the collation of an error. A view with an
 -- unknown one can be created, and there's only an error once the view is read.
-unknown-in: List Declared -> List (String, String) -> Error -> List Problem
+unknown-in: List Declared -> (schemas: List Input) -> Error -> List Problem
 unknown-in all schemas failed = case unknown failed of
-  Some one -> list/concat-map (\(file, sql) -> map (\word -> Problem
-    { place = Place { file, line = line-in sql word }, why = sqlite/message failed <> hint all one }) (uses-of one (tokens sql))) schemas
+  Some one -> list/concat-map (\schema -> map (\word -> Problem
+    { place = Place { file = schema.path, line = line-in schema.text word }, why = sqlite/message failed <> hint all one }) (uses-of one (tokens schema.text))) schemas
   None -> []
 
 uses-of: Unknown -> List Token -> List Token

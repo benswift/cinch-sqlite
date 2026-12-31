@@ -20,7 +20,7 @@ import checker/functions (Declared)
 import checker/loops (each-ok)
 import checker/schema (Column, Index, Ordinary, Part, Reference, Table)
 import checker/schema as schema
-import checker/source (error-line)
+import checker/source (cut, error-line)
 import checker/stand-ins (stand-in-for, stood-in)
 import checker/tokens (Token, is-literal, tokens)
 import checker/values (Anything, Class, Fraction, Raw, Whole, Words)
@@ -40,12 +40,28 @@ data Rows
   -- ^ values of another type than that of their column, which are only prevented in a STRICT table
   deriving (Eq)
 
-skip-word: Rows -> String
-skip-word rows = case rows of
-  Plain -> "rows"
-  Nulls -> "nulls"
-  Alike -> "duplicates"
-  Others -> "types"
+-- | What can be left out with a comment.
+data Skip
+  | Only Rows
+  -- ^ one kind of rows
+  | References
+  -- ^ the check for references to missing rows
+  | Losses
+  -- ^ the check for lost values
+  deriving (Eq)
+
+-- | The word for it in the comment.
+skip-word: Skip -> String
+skip-word skip = case skip of
+  Only Plain -> "rows"
+  Only Nulls -> "nulls"
+  Only Alike -> "duplicates"
+  Only Others -> "types"
+  References -> "references"
+  Losses -> "losses"
+
+skip-named: String -> Option Skip
+skip-named word = list/find (\skip -> skip-word skip == word) [Only Plain, Only Nulls, Only Alike, Only Others, References, Losses]
 
 if-such: Rows -> String
 if-such rows = case rows of
@@ -59,39 +75,39 @@ if-such rows = case rows of
 trial: Ref (Conn ReadWrite) -> List Declared -> String -> [IO] Result Error (List (Nat, String))
 trial db functions sql =
   let (skips, wrong) = skipped sql
-  in if not (list/is-empty wrong) then Ok wrong else if list/elem "rows" skips then Ok [] else do
+  in if not (list/is-empty wrong) then Ok wrong else if list/elem (Only Plain) skips then Ok [] else do
     before <-? schema/read db functions
     let tables = list/filter takes-rows before.tables
     if list/is-empty tables then Ok [] else do
       plain <-? on-copy db functions tables sql skips Plain
       -- The same problems would occur with the other kinds
       if not (list/is-empty plain) then Ok plain else do
-        others <-? each-ok (\rows -> on-copy db functions tables sql skips rows) (list/filter (\rows -> not (list/elem (skip-word rows) skips)) [Nulls, Alike, Others])
+        others <-? each-ok (\rows -> on-copy db functions tables sql skips rows) (list/filter (\rows -> not (list/elem (Only rows) skips)) [Nulls, Alike, Others])
         Ok (list/concat others)
 
 takes-rows: Table -> Bool
 takes-rows table = table.shape == Ordinary && not (string/has-prefix "sqlite_" table.name)
 
--- | The words after `-- skip`, and the errors in these comments.
-skipped: String -> (List String, List (Nat, String))
+-- | What's left out, and the errors in these comments.
+skipped: String -> (List Skip, List (Nat, String))
 skipped sql =
   let
     said = list/filter-map (\(before, line) ->
       let text = scan/string-strip line
-      in if not (string/has-prefix "-- skip " text) then None else case scan/string-split-on ":" (scan/string-drop 8 text) of
-        word : reason | list/elem word ["rows", "nulls", "duplicates", "types", "references", "losses"] && scan/string-strip (string/join reason ":") /= "" -> Some (Ok word)
+      in if not (string/has-prefix "-- skip " text) then None else case option/map (\(word, reason) -> (skip-named word, scan/string-strip reason)) (cut ":" (scan/string-drop 8 text)) of
+        Some (Some skip, reason) | reason /= "" -> Some (Ok skip)
         _ -> Some (Err (before + 1, "this should be \"-- skip WORD: REASON\", where WORD is rows, nulls, duplicates, types, references or losses")))
       (list/indexed (scan/string-split-on "\n" sql))
   in (result/results said, result/errors said)
 
-on-copy: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on-copy: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List Skip -> Rows -> [IO] Result Error (List (Nat, String))
 on-copy db functions tables sql skips rows = do
   copy <-? sqlite/open-in-memory
   outcome <- on db (borrow copy) functions tables sql skips rows
   sqlite/close copy
   outcome
 
-on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
+on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List Skip -> Rows -> [IO] Result Error (List (Nat, String))
 on db copy functions tables sql skips rows = do
   _ <-? stand-in-for copy functions
   _ <-? sqlite/backup db copy
@@ -101,22 +117,22 @@ on db copy functions tables sql skips rows = do
   _ <-? remember copy tables
   outcome <- sqlite/transaction copy (\_ -> sqlite/exec-script copy sql)
   case outcome of
-    Err failed -> Ok [(error-line sql failed, string/concat-all ["this fails", if-such rows, ": ", sqlite/message failed, stood-in functions sql, unless "that can't happen" (skip-word rows)])]
+    Err failed -> Ok [(error-line sql failed, string/concat-all ["this fails", if-such rows, ": ", sqlite/message failed, stood-in functions sql, unless "that can't happen" (Only rows)])]
     Ok _ -> do
       after <-? schema/read copy functions
       -- A value of another type has to be changed in a migration to fit its column
-      lost <-? (if rows == Others || list/elem "losses" skips then Ok [] else losses copy after.tables tables)
-      again <-? (if list/elem "losses" skips then Ok [] else repeated copy)
-      broken-now <-? (if list/elem "references" skips || not (list/is-empty dangling) then Ok [] else broken copy)
+      lost <-? (if rows == Others || list/elem Losses skips then Ok [] else losses copy after.tables tables)
+      again <-? (if list/elem Losses skips then Ok [] else repeated copy)
+      broken-now <-? (if list/elem References skips || not (list/is-empty dangling) then Ok [] else broken copy)
       let
         such = if rows == Plain then "" else if-such rows
-        gone = if list/is-empty lost then [] else [string/concat-all ["values of ", string/join lost ", ", " are lost or changed", such, unless "that's intended" "losses"]]
-        numbers = map (\table -> string/concat-all ["the last ID that was used in ", table, " is lost, so the ID of a deleted row could be used again", unless "that's fine" "losses"]) again
-        references = map (\one -> string/concat-all ["after this migration, there are rows in ", one, such, unless "that can't happen" "references"]) broken-now
+        gone = if list/is-empty lost then [] else [string/concat-all ["values of ", string/join lost ", ", " are lost or changed", such, unless "that's intended" Losses]]
+        numbers = map (\table -> string/concat-all ["the last ID that was used in ", table, " is lost, so the ID of a deleted row could be used again", unless "that's fine" Losses]) again
+        references = map (\one -> string/concat-all ["after this migration, there are rows in ", one, such, unless "that can't happen" References]) broken-now
       Ok (map (\why -> (1, why)) (list/append gone (list/append numbers references)))
 
-unless: String -> String -> String
-unless so word = string/concat-all [". If ", so, ", write the reason in a comment, as in \"-- skip ", word, ": …\""]
+unless: String -> Skip -> String
+unless so skip = string/concat-all [". If ", so, ", write the reason in a comment, as in \"-- skip ", skip-word skip, ": …\""]
 
 texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
 texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []

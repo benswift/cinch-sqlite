@@ -15,7 +15,7 @@ import text/scan as scan
 import checker/declared (with-hint)
 import checker/functions (Declared)
 import checker/schema (Made, is-same, made-by)
-import checker/source (Place, Problem, error-line)
+import checker/source (Input, Place, Problem, error-line, start-of)
 import checker/stand-ins (declared-in, sort-again, stand-in-for, stood-in)
 import checker/tokens (
   Kind, Parameter, Piece, Quoted, Sign, Token, Word, any-word, is-word, named, pieces-of, tokens
@@ -29,10 +29,10 @@ export Known (..), Rehearsal (..), history, rehearse
 
 -- | The earlier snapshots, with which the migrations are compared.
 data Known =
-  { before: String
-  -- ^ the text of the snapshot that's replaced
-  , released: Option (String, String)
-  -- ^ the name and the text of a released one, whose migrations can't be changed any more
+  { before: Option Input
+  -- ^ the one that's replaced
+  , released: Option Input
+  -- ^ a released one, whose migrations can't be changed any more
   }
 
 data File =
@@ -46,7 +46,7 @@ data File =
   }
 
 -- | Check the files. `schema` is a database that was created from the schema files.
-history: forall access. Ref (Conn access) -> List Declared -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
+history: forall access. Ref (Conn access) -> List Declared -> (schemas: List Input) -> (files: List Input) -> Known -> [IO] Result (List Problem) Migrations
 history schema functions schemas files known = do
   ordered <-? in-order files
   _ <-? none-of (list/concat-map misplaced ordered)
@@ -79,27 +79,25 @@ in-files files outcome = result/map-err (\failed -> [at-end files (sqlite/messag
 -- The files
 
 -- | The files in the order of their numbers, which have to be 1, 2, 3 and so on.
-in-order: List (String, String) -> Result (List Problem) (List File)
+in-order: List Input -> Result (List Problem) (List File)
 in-order files = do
-  let read-all = map (\(path, sql) -> named-file path sql) files
+  let read-all = map named-file files
   _ <-? none-of (result/errors read-all)
   let sorted = list/sort-by by-number (result/results read-all)
   _ <-? none-of (gaps 1 sorted)
   Ok sorted
 
-named-file: String -> String -> Result Problem File
-named-file path sql =
+named-file: Input -> Result Problem File
+named-file one =
   let
-    whole = case list/last (scan/string-split-on "/" path) of
-      Some last -> last
-      None -> path
+    whole = option/from one.path (list/last (scan/string-split-on "/" one.path))
     name = if string/has-suffix ".sql" whole then string/slice whole 0 (nat/saturating-sub (string/length whole) 4) else ""
     digits = scan/string-take-while (\c -> char/is-ascii-digit c) name
     rest = string/slice name (string/length digits) (string/length name)
     number = scan/string-drop-while (\c -> c == '0') digits
   in if number /= "" && (string/has-prefix "-" rest || string/has-prefix "_" rest) && string/length rest > 1 then
-      Ok (File { path, name, number, sql, pieces = pieces-of sql })
-    else Err (Problem { place = Place { file = path, line = 1 }, why = "the name of a migration has to be a number and one or more words, as in 0001-first.sql" })
+      Ok (File { path = one.path, name, number, sql = one.text, pieces = pieces-of one.text })
+    else Err (Problem { place = Place { file = one.path, line = 1 }, why = "the name of a migration has to be a number and one or more words, as in 0001-first.sql" })
 
 by-number: File -> File -> Ordering
 by-number one other =
@@ -156,18 +154,20 @@ spelt one =
 
 -- Running the files
 
-run-all: forall access. Ref (Conn ReadWrite) -> List Declared -> Ref (Conn access) -> List (String, String) -> List File -> Known -> [IO] Result (List Problem) Migrations
+run-all: forall access. Ref (Conn ReadWrite) -> List Declared -> Ref (Conn access) -> (schemas: List Input) -> List File -> Known -> [IO] Result (List Problem) Migrations
 run-all db functions schema schemas files known = do
-  old <- steps-in db known.before
+  old <- (case known.before of
+    Some one -> steps-in db one.text
+    None -> None)
   -- The last one can still be changed, because it isn't known whether it was already run on a
   -- database
   let settled = option/from [] (list/init (option/from [] old))
   changed <- (case known.released of
-    Some (name, text) -> do
-      steps <- steps-in db text
+    Some one -> do
+      steps <- steps-in db one.text
       case steps of
-        Some all -> Ok (altered (released-as name) files all)
-        None -> Err [Problem { place = Place { file = name, line = 1 }, why = "it isn't a snapshot" }]
+        Some all -> Ok (altered (released-as one.path) files all)
+        None -> Err [Problem { place = Place { file = one.path, line = 1 }, why = "it isn't a snapshot" }]
     None -> Ok [])
   frozen <-? changed
   (steps, troubles) <-? run-each db functions (map (\one -> one.checksum) settled) files [] []
@@ -322,7 +322,7 @@ unlike-in reached one = do
 
 -- The results of the migrations
 
-differing: List (String, String) -> List File -> List Made -> List Made -> List Problem
+differing: (schemas: List Input) -> List File -> List Made -> List Made -> List Problem
 differing schemas files goal reached = list/append
   (list/filter-map (\one ->
     let place = place-of one schemas
@@ -333,25 +333,21 @@ differing schemas files goal reached = list/append
         Some (here, there) -> Some (Problem { place, why = string/concat-all ["the SQL of ", one.name, " differs: \"", here, "\" in the schema, and \"", there, "\" in the migrations"] })) goal)
   (list/filter-map (\one ->
     if list/any (is-one one) goal then None
-      else Some (Problem { place = place-of one (list/reverse (map (\file -> (file.path, file.sql)) files)), why = string/concat-all ["the ", one.kind, " ", one.name, " is created by the migrations, and missing in the schema"] })) reached)
+      else Some (Problem { place = place-of one (list/reverse (map (\file -> Input { path = file.path, text = file.sql }) files)), why = string/concat-all ["the ", one.kind, " ", one.name, " is created by the migrations, and missing in the schema"] })) reached)
 
 is-one: Made -> Made -> Bool
 is-one one other = one.kind == other.kind && is-same one.name other.name
 
 -- | The place in the files where something is created, if it's found, and otherwise the start of
 -- the first file.
-place-of: Made -> List (String, String) -> Place
-place-of one files = case list/find-map (place-within one) files of
-  Some place -> place
-  None -> Place { file = (case files of
-    (file, _) : _ -> file
-    [] -> "migrations"), line = 1 }
+place-of: Made -> List Input -> Place
+place-of one files = option/from (start-of files) (list/find-map (place-within one) files)
 
-place-within: Made -> (String, String) -> Option Place
-place-within one (file, sql) = do
-  let pieces = pieces-of sql
+place-within: Made -> Input -> Option Place
+place-within one file = do
+  let pieces = pieces-of file.text
   found <-? list/find (\each -> makes one.name each.tokens) pieces
-  Some (Place { file, line = found.line })
+  Some (Place { file = file.path, line = found.line })
 
 makes: String -> List Token -> Bool
 makes name words = case words of

@@ -52,7 +52,7 @@ import sqlite (Error, Failed, Failure)
 import sqlite/error (line-at)
 
 export Given (..), Asked (..), Wanted (..), Typing (..), Promised (..)
-export Source (..), Place (..), Problem (..), read, shown, error-line
+export Source (..), Input (..), Place (..), Problem (..), read, shown, start-of, error-line, cut
 
 -- | The declaration of a parameter or a column. If there's only one, the name can be left out.
 data Given =
@@ -63,7 +63,16 @@ data Given =
   , nullable: Bool
   }
 
+-- | A file that was read.
+data Input = { path: String, text: String }
+
 data Place = { file: String, line: Nat }
+
+-- | The start of the first file.
+start-of: List Input -> Place
+start-of files = case files of
+  first : _ -> Place { file = first.path, line = 1 }
+  [] -> Place { file = "schema", line = 1 }
 
 data Asked =
   { name: String
