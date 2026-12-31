@@ -76,19 +76,24 @@ finalize-from table at = if at < 128 then do
   else ()
 
 -- | Set whether a transaction has begun, and return the previous value.
-set-transaction: (table: I64) -> I64 -> [IO] I64
+set-transaction: (table: I64) -> (begun: Bool) -> [IO] Bool
 set-transaction table begun = do
-  before <- ffi/load (wrapping-add-i64 table 8)
-  _ <- ffi/store (wrapping-add-i64 table 8) begun
+  before <- has-begun table
+  _ <- ffi/store (wrapping-add-i64 table 8) (if begun then 1 else 0)
   before
+
+has-begun: (table: I64) -> [IO] Bool
+has-begun table = do
+  begun <- ffi/load (wrapping-add-i64 table 8)
+  begun /= 0
 
 -- | After some errors, such as a full disk, the complete transaction is rolled back by SQLite. Any
 -- later statement would then be run outside of the transaction, and its changes would be kept, so
 -- it's an error.
 check-transaction: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
 check-transaction connection table sql = do
-  begun <- ffi/load (wrapping-add-i64 table 8)
-  if begun == 0 then Ok () else do
+  begun <- has-begun table
+  if not begun then Ok () else do
     committing <- ffi/get-autocommit connection
     if committing == 0 then Ok () else unfit sql "the transaction was rolled back after an earlier error"
 

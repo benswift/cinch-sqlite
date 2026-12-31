@@ -4,6 +4,8 @@
 -- committed, and after an `Err` it's rolled back. Use the connection as usual in the body. If the
 -- transaction is rolled back by SQLite itself, no more statements are run in it.
 
+import data/result (either, map-err)
+
 import sqlite/cache as cache
 import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
@@ -30,22 +32,17 @@ savepoint conn act = within conn "SAVEPOINT part" "RELEASE part" "ROLLBACK TO pa
 within: forall e access a. FromError e => Ref (Conn access) -> String -> String -> String -> (Unit -> [IO] Result e a) -> [IO] Result e a
 within conn begin commit undo act = do
   begun <- conn/settle conn begin
-  case begun of
-    Err failed -> Err (from-error failed)
+  _ <-? map-err from-error begun
+  outer <- cache/set-transaction (conn/statements conn) True
+  outcome <- act ()
+  result <- (case outcome of
+    Err _ -> outcome
     Ok _ -> do
-      outer <- cache/set-transaction (conn/statements conn) 1
-      outcome <- act ()
-      ended <- (case outcome of
-        Ok _ -> conn/settle conn commit
-        Err _ -> do
-          undone <- conn/settle conn undo
-          ignore undone
-          Ok ())
-      result <- (case ended of
-        Ok _ -> outcome
-        Err failed -> do
-          undone <- conn/settle conn undo
-          ignore undone
-          Err (from-error failed))
-      _ <- cache/set-transaction (conn/statements conn) outer
-      result
+      ended <- conn/settle conn commit
+      either (\failed -> Err (from-error failed)) (\_ -> outcome) ended)
+  undone <- (case result of
+    Ok _ -> Ok ()
+    Err _ -> conn/settle conn undo)
+  ignore undone
+  _ <- cache/set-transaction (conn/statements conn) outer
+  result
