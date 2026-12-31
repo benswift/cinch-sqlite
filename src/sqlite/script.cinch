@@ -10,7 +10,7 @@ import data/result (map)
 import data/string as string
 
 import sqlite/cache (check-transaction, compile-first, finish, most-rows, release)
-import sqlite/error (Error, Failed, Failure, Unfit, Unsuitable)
+import sqlite/error (Error, Failed, Failure, unfit)
 import sqlite/ffi as ffi
 
 export run-script
@@ -19,7 +19,7 @@ export run-script
 -- the complete string: the one that's reported by SQLite, or the start of the statement.
 run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
 run-script connection table sql =
-  if ffi/has-zero sql then Err (Unsuitable (Unfit { sql, reason = "there is a zero byte in the script" })) else do
+  if ffi/has-zero sql then unfit sql "there is a zero byte in the script" else do
     _ <-? check-transaction connection table sql
     let size = string/byte-length-i64 sql
     ffi/with-text sql (\address _ -> run-from connection sql address size 0 size)

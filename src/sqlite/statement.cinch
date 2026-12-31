@@ -16,7 +16,7 @@ import sqlite/cache (
 )
 import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
-import sqlite/error (Error, NoRow, SeveralRows, Unfit, Unsuitable)
+import sqlite/error (Error, NoRow, SeveralRows, unfit)
 import sqlite/ffi as ffi
 import sqlite/row (MkRow, Reader)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
@@ -245,9 +245,6 @@ same-columns compiled sql expected at = case expected of
 number: I32 -> String
 number count = string/from-i64 (i32-to-i64 count)
 
-unfit: forall a. String -> String -> [IO] Result Error a
-unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
-
 -- Values
 
 -- | Whether one of the values is large enough to be lent to SQLite, in place of a copy. The memory
@@ -256,16 +253,14 @@ unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
 -- run until it's no longer used by SQLite.
 has-large: Values -> Bool
 has-large given = case given of
-  Positional values -> any-large values
-  Named values -> any-large (list/map (\one -> case one of
-    (_, value) -> value) values)
+  Positional values -> list/any is-large values
+  Named values -> list/any (\(_, value) -> is-large value) values
 
-any-large: List Value -> Bool
-any-large values = case values of
-  [] -> False
-  Blob raw : rest -> bytes/len-i64 raw >= 4096 || any-large rest
-  Utf8 raw : rest -> bytes/len-i64 raw >= 4096 || any-large rest
-  _ : rest -> any-large rest
+is-large: Value -> Bool
+is-large value = case value of
+  Blob raw -> bytes/len-i64 raw >= 4096
+  Utf8 raw -> bytes/len-i64 raw >= 4096
+  _ -> False
 
 -- | The outcome of a statement, once the values that were lent aren't used by SQLite any more.
 taken-back: forall a. Ref Compiled -> (lends: Bool) -> Values -> a -> [IO] a

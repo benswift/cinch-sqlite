@@ -7,16 +7,17 @@
 import data/list as list
 import data/machine
 import data/option as option
+import data/result as result
 import data/string as string
 import text/fnv (fnv64a)
 
 import sqlite/conn (Conn, ReadWrite, exec-script, in-transaction, settle)
 import sqlite/error (
   Changed, Dangling, Error, Failed, Failure, Incompatible, Newer, Replaced, Unfit, Unknown,
-  Unsuitable
+  Unsuitable, unfit
 )
 import sqlite/row as row
-import sqlite/statement (command, dynamic, exec, query, query-one)
+import sqlite/statement (command, dynamic, exec, exec-each, query, query-one)
 import sqlite/transaction (transaction)
 import sqlite/value (Text, Value)
 
@@ -121,7 +122,7 @@ catch-up conn wanted = do
   nested <- in-transaction conn
   -- Inside a transaction, the setting would be ignored by SQLite, and the rows that refer to a
   -- dropped table would be deleted
-  if nested then Err (Unsuitable (Unfit { sql = "", reason = "migrations can't be run inside a transaction" })) else do
+  if nested then unfit "" "migrations can't be run inside a transaction" else do
     enforced <-? query-one conn (dynamic "PRAGMA foreign_keys" (\each -> row/integer each 0)) []
     _ <-? settle conn "PRAGMA foreign_keys = OFF"
     outcome <- transaction conn (\_ -> run-all conn wanted (enforced /= 0))
@@ -138,8 +139,8 @@ run-all conn wanted enforced = do
   -- The query fails if a table refers to columns that aren't a key, which could be fixed by a
   -- migration.
   before <- (if enforced then dangling conn else Ok [])
-  _ <-? in-turn (\step -> run conn step) position.ahead
-  _ <-? (if enforced then refer conn (option/from [] (as-option before)) else Ok ())
+  _ <-? run-each conn position.ahead
+  _ <-? (if enforced then refer conn (result/from [] before) else Ok ())
   _ <-? conforms conn wanted
   Ok (names position.ahead)
 
@@ -147,7 +148,14 @@ run-all conn wanted enforced = do
 begin: Ref (Conn ReadWrite) -> List Migration -> [IO] Result Error Unit
 begin conn behind = do
   _ <-? exec-script conn "CREATE TABLE main._cinch_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied TEXT) STRICT"
-  in-turn (\step -> exec conn (command "INSERT INTO main._cinch_migrations (name, checksum) VALUES (?, ?)") (labels step)) behind
+  exec-each conn (command "INSERT INTO main._cinch_migrations (name, checksum) VALUES (?, ?)") (list/map labels behind)
+
+run-each: Ref (Conn ReadWrite) -> List Migration -> [IO] Result Error Unit
+run-each conn steps = case steps of
+  [] -> Ok ()
+  step : rest -> do
+    _ <-? run conn step
+    run-each conn rest
 
 run: Ref (Conn ReadWrite) -> Migration -> [IO] Result Error Unit
 run conn step = do
@@ -158,13 +166,6 @@ run conn step = do
 
 labels: Migration -> List Value
 labels step = [Text step.name, Text step.checksum]
-
-in-turn: forall a. (a -> [IO] Result Error Unit) -> List a -> [IO] Result Error Unit
-in-turn act all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    _ <-? act one
-    in-turn act rest
 
 in-step: String -> Error -> Error
 in-step name failed =
@@ -189,11 +190,6 @@ refer conn before = do
         let old = option/from 0 (list/find-map (\(known, many) -> if known == tables then Some many else None) before)
         in if count > old then Some (string/concat (string/from-i64 (wrapping-sub-i64 count old)) tables) else None) now
   if list/is-empty broken then Ok () else Err (Incompatible (Dangling broken))
-
-as-option: forall a. Result Error a -> Option a
-as-option outcome = case outcome of
-  Ok found -> Some found
-  Err _ -> None
 
 -- The shape of a schema
 

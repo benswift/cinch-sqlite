@@ -10,7 +10,7 @@
 import data/machine
 import data/string as string
 
-import sqlite/error (Error, Unfit, Unsuitable, failure)
+import sqlite/error (Error, failure, unfit)
 import sqlite/ffi as ffi
 
 export Compiled, address-of, prepare, compile-first, step, finish, most-rows, wrong, check-once,
@@ -291,6 +291,3 @@ compile-first connection sql from end = do
       failed <- failure connection sql
       Err failed
     else Ok (if statement == 0 then None else Some (MkCompiled statement 0), rest)
-
-unfit: forall a. String -> String -> [IO] Result Error a
-unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))

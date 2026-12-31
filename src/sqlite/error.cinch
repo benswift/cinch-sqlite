@@ -11,7 +11,7 @@ import text/show (Show, show)
 import sqlite/ffi as ffi
 
 export Error (..), Failure (..), Unfit (..), Mismatch (..), Reason (..)
-export message, explain, line-at, failure, coded
+export message, explain, line-at, failure, coded, unfit
 export FromError, from-error
 export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
 
@@ -189,6 +189,10 @@ failure connection sql = do
             Some words -> string/concat ": " words
             None -> ""]
     , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) })
+
+-- | The error for a statement that can't be run.
+unfit: forall a. (sql: String) -> (reason: String) -> Result Error a
+unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
 
 -- | The error of a call that only returns a result code.
 coded: I32 -> [IO] Error
