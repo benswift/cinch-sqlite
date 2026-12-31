@@ -299,9 +299,10 @@ bind-by-name compiled sql lends values = case values of
   [] -> Ok ()
   (name, value) : rest -> do
     index <- ffi/with-text name (\address _ -> ffi/bind-parameter-index (address-of compiled) address)
-    if index == 0 then unfit sql (string/concat-all ["there is no parameter ", name]) else do
-      _ <-? bound compiled sql index lends value
-      bind-by-name compiled sql lends rest
+    if index == 0 then unfit sql (string/concat-all ["there is no parameter ", name])
+      else if list/any (\(other, _) -> other == name) rest then unfit sql (string/concat-all ["there is more than one value for the parameter ", name]) else do
+        _ <-? bound compiled sql index lends value
+        bind-by-name compiled sql lends rest
 
 miscounted: String -> I32 -> I32 -> [IO] Result Error Unit
 miscounted sql wanted given = unfit sql (string/concat-all ["the number of values for the parameters should be ", number wanted, ", and is ", number given])

@@ -113,12 +113,14 @@ parameters db = do
   joined <-? sqlite/query-one db named [("$other", Text "-"), (":one", Text "x")]
   forgotten <- sqlite/query-one db named [(":one", Text "x")]
   unknown <- sqlite/query-one db named [(":one", Text "x"), (":two", Text "y")]
+  repeated <- sqlite/query-one db named [(":one", Text "x"), (":one", Text "y")]
   Ok [because "too few" "the number of values for the parameters should be 2, and is 1" few
      , because "too many" "the number of values for the parameters should be 2, and is 4" many
      , assert-eq "enough" "ab" right
      , assert-eq "by name, in any order" "x-x" joined
      , because "a name left out" "the number of values for the parameters should be 2, and is 1" forgotten
      , because "a name that isn't there" "there is no parameter :two" unknown
+     , because "a name in place of another" "there is more than one value for the parameter :one" repeated
      , because "NaN" "parameter 2 is NaN, which would be NULL in SQLite" strange
      , because "NaN by name" "parameter 1 is NaN, which would be NULL in SQLite" odd]
 
