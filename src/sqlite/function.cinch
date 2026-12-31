@@ -20,7 +20,7 @@ import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
 export Function (..), function, action, table-function, from-aggregate, from-window, collation
 export Aggregate, Window, aggregate, window
-export Run (..), Group (..), Change (..), Callbacks (..)
+export Run (..), Order, Group (..), Change (..), Call, Callbacks (..)
 export refused, flags, call, answer, explained, ordered
 
 data Function =
@@ -36,11 +36,14 @@ data Function =
 data Run
   | EachRow: (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> Run
   | EachGroup: ((forall s. Group s -> Callbacks) -> Callbacks) -> Run
-  | EachPair: (String -> String -> Ordering) -> Run
-  -- ^ a collation, as an order of two strings
+  | EachPair: Order -> Run
+  -- ^ a collation
   | EachTable: (columns: List String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> Run
   -- ^ a table-valued function. Each row is a function that returns the value of a column, by its
   -- position from 0.
+
+-- | An order of two strings.
+type Order = String -> String -> Ordering
 
 -- | A function over the rows of a group, such as a sum or a median, with an `a` for each row and a
 -- `b` as the result. The type of its state is hidden.
@@ -61,11 +64,13 @@ data Group s = { first: s, add-row: Change s, remove-row: Option (Change s), fin
 data Change s
   | Change: (forall (r: Region). Ref r Row -> s -> [IO] Result Error s) -> Change s
 
--- | The callbacks for an aggregate. The first argument of each is the context of the call. For the
--- first two, the others are the number of arguments and their address.
+-- | A callback with the context of the call, the number of arguments, and their address.
+type Call = (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit
+
+-- | The callbacks for an aggregate. The last two only have the context.
 data Callbacks =
-  { on-step: (I64, I32, I64) -> [IO] Unit
-  , on-inverse: (I64, I32, I64) -> [IO] Unit
+  { on-step: Call
+  , on-inverse: Call
   , on-value: I64 -> [IO] Unit
   , on-final: I64 -> [IO] Unit
   }
@@ -211,7 +216,7 @@ flags is-pure = if is-pure then 2099201 else 524289
 -- | An order as a number for SQLite, which is less than 0 if the first string comes first. A string
 -- is always equal to itself. Those that aren't valid UTF-8 come after all others, in the order of
 -- their bytes.
-ordered: (String -> String -> Ordering) -> Bytes -> Bytes -> I32
+ordered: Order -> Bytes -> Bytes -> I32
 ordered compare one other =
   let by-bytes = bytes/compare one other
   in if by-bytes == 0 then 0 else case (string/from-bytes one, string/from-bytes other) of
@@ -223,13 +228,11 @@ ordered compare one other =
     (None, Some _) -> 1
     (None, None) -> if by-bytes < 0 then -1 else 1
 
--- | Run a scalar function for SQLite.
-call: Function -> (context: I64) -> (count: I32) -> (values: I64) -> [IO] Unit
-call one context count values = case one.run of
-  EachRow run -> do
-    outcome <- run (borrow (MkArguments values count))
-    answer context one.name outcome
-  _ -> ()
+-- | The callback for a scalar function.
+call: (name: String) -> (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> Call
+call name run context count values = do
+  outcome <- run (borrow (MkArguments values count))
+  answer context name outcome
 
 -- | Pass the outcome of a function to SQLite.
 answer: (context: I64) -> (name: String) -> Result Error Value -> [IO] Unit

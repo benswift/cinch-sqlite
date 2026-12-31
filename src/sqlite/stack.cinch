@@ -16,7 +16,7 @@ import foreign/managed (with-alive)
 
 import sqlite/api (calls)
 import sqlite/ffi as ffi
-import sqlite/keep (put, taken)
+import sqlite/keep (Kept, put, taken)
 
 export prepare, on-stack
 
@@ -64,12 +64,12 @@ prim claim: I64 -> I64 -> [IO] Bool
 -- | Run a function on the second stack.
 on-stack: (Unit -> [IO] I32) -> [IO] I32
 on-stack act = do
-  word <- put act
-  begin-there word
+  cell <- put act
+  begin-there cell.word
 
 begin: (word: I64) -> [IO] I32
 begin word = do
-  act <- taken (\_ -> 0) word
+  act <- taken (Kept { word }: Kept (Unit -> [IO] I32))
   act ()
 
 -- | Allocate a stack for this thread, and return its top, or 0 if that fails. The end that's

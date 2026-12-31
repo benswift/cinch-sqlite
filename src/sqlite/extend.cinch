@@ -23,12 +23,12 @@ import sqlite/conn as conn
 import sqlite/error (Error, coded, failure)
 import sqlite/ffi as ffi
 import sqlite/function (
-  Callbacks, Change, EachGroup, EachPair, EachRow, EachTable, Function, Group, answer, call,
-  explained, flags, ordered, refused
+  Call, Callbacks, Change, EachGroup, EachPair, EachRow, EachTable, Function, Group, Order, answer,
+  call, explained, flags, ordered, refused
 )
-import sqlite/keep (keep, kept, let-go, put, taken)
-import sqlite/row (MkArguments)
-import sqlite/value (Null)
+import sqlite/keep (Kept, keep, kept, let-go, put, taken)
+import sqlite/row (MkArguments, Row)
+import sqlite/value (Null, Value)
 import sqlite/virtual as virtual
 
 export add-functions
@@ -58,48 +58,45 @@ add connection calls one = if ffi/has-zero one.name then do
   else do
     drops <- address calls 6
     code <- case one.run of
-      EachRow _ -> add-row connection calls one
+      EachRow run -> add-row connection calls one run
       EachGroup with-group -> do
-        word <- keep (with-group (callbacks one.name))
+        all <- keep (with-group (callbacks one.name))
         steps <- address calls 1
         inverses <- address calls 2
         values <- address calls 3
         finals <- address calls 4
-        ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) word steps finals values inverses drops)
+        ffi/with-text one.name (\name _ -> create-window-function connection name one.arguments (flags one.is-pure) all.word steps finals values inverses drops)
       EachPair compare -> do
-        word <- keep compare
+        order <- keep compare
         orders <- address calls 5
-        added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 word orders drops)
+        added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 order.word orders drops)
         -- If a collation can't be added, its word isn't released by SQLite, unlike that of a
         -- function
-        _ <- if added == 0 then () else let-go word
+        _ <- if added == 0 then () else let-go order
         added
-      EachTable columns _ -> if one.arguments < 0 then 21 else do
+      EachTable columns run -> if one.arguments < 0 then 21 else do
         -- When a table-valued function is replaced, statements aren't compiled again by SQLite,
         -- unlike for a scalar function. So a scalar function is added as well, which is also the
         -- one that's called outside of a FROM clause.
-        reserved <- add-row connection calls (elsewhere one.name)
-        if reserved /= 0 then reserved else add-table connection calls one columns
+        reserved <- add-row connection calls ({ ..one, arguments = -1, is-pure = True }) (\_ -> Err (refused (string/concat one.name "() returns rows, so it can only be used in a FROM clause")))
+        if reserved /= 0 then reserved else add-table connection calls one columns run
     if code == 0 then Ok () else do
       failed <- failure connection ""
       Err failed
 
-add-row: (connection: I64) -> (calls: I64) -> Function -> [IO] I32
-add-row connection calls one = do
-  word <- keep one
+add-row: (connection: I64) -> (calls: I64) -> Function -> (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> [IO] I32
+add-row connection calls one run = do
+  callback <- keep (call one.name run)
   rows <- address calls 0
   drops <- address calls 6
-  ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) word rows 0 0 drops)
+  ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) callback.word rows 0 0 drops)
 
-elsewhere: (name: String) -> Function
-elsewhere name = Function { name, arguments = -1, is-pure = True, run = EachRow (\_ -> Err (refused (string/concat name "() returns rows, so it can only be used in a FROM clause"))) }
-
-add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> [IO] I32
-add-table connection calls one columns = do
-  word <- keep one
-  block <- virtual/described one.name columns one.arguments one.is-pure word
+add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> [IO] I32
+add-table connection calls one columns run = do
+  callback <- keep (fill one.name run)
+  block <- virtual/described one.name columns one.arguments one.is-pure callback.word
   if block == 0 then do
-      let-go word
+      let-go callback
       7
     else do
       drops <- address calls 7
@@ -118,8 +115,8 @@ foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -
 
 callbacks: forall s. (name: String) -> Group s -> Callbacks
 callbacks name group = Callbacks
-  { on-step = \(context, count, values) -> change name group group.add-row context count values
-  , on-inverse = \(context, count, values) -> case group.remove-row of
+  { on-step = \context count values -> change name group group.add-row context count values
+  , on-inverse = \context count values -> case group.remove-row of
       Some remove -> change name group remove context count values
       None -> answer context name (Err (refused (string/concat name "() can't be used in a window whose start moves")))
   , on-value = \context -> do
@@ -141,73 +138,91 @@ change name group (Change by-row) context count values = do
     case after of
       Ok state -> do
         cell <- put state
-        _ <- ffi/store slot cell
+        _ <- ffi/store slot cell.word
         ()
       Err failed -> answer context name (Err failed)
 
 -- | The state of a group, or the initial state if there has been no row.
 state-in: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-in first slot = if slot == 0 then first else do
-  cell <- ffi/load slot
-  if cell == 0 then first else kept first cell
+  word <- ffi/load slot
+  if word == 0 then first else kept (Kept { word })
 
 -- | The same, but the slot is empty afterwards.
 state-from: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-from first slot = if slot == 0 then first else do
-  cell <- ffi/load slot
+  word <- ffi/load slot
   _ <- ffi/store slot 0
-  if cell == 0 then first else taken first cell
+  if word == 0 then first else taken (Kept { word })
 
 -- Callbacks
 
 run-function: I64 -> I32 -> I64 -> [IO] Unit
 run-function context count values = do
   word <- user-data context
-  one <- kept no-function word
-  call one context count values
-
-no-function: Function
-no-function = Function { name = "", arguments = 0, is-pure = True, run = EachRow (\_ -> Ok Null) }
+  callback <- kept (Kept { word }: Kept Call)
+  callback context count values
 
 run-step: I64 -> I32 -> I64 -> [IO] Unit
 run-step context count values = do
-  word <- user-data context
-  all <- kept no-callbacks word
-  all.on-step (context, count, values)
+  all <- callbacks-of context
+  all.on-step context count values
 
 run-inverse: I64 -> I32 -> I64 -> [IO] Unit
 run-inverse context count values = do
-  word <- user-data context
-  all <- kept no-callbacks word
-  all.on-inverse (context, count, values)
+  all <- callbacks-of context
+  all.on-inverse context count values
 
 run-value: I64 -> [IO] Unit
 run-value context = do
-  word <- user-data context
-  all <- kept no-callbacks word
+  all <- callbacks-of context
   all.on-value context
 
 run-final: I64 -> [IO] Unit
 run-final context = do
-  word <- user-data context
-  all <- kept no-callbacks word
+  all <- callbacks-of context
   all.on-final context
 
-no-callbacks: Callbacks
-no-callbacks = Callbacks { on-step = \_ -> (), on-inverse = \_ -> (), on-value = \_ -> (), on-final = \_ -> () }
+callbacks-of: (context: I64) -> [IO] Callbacks
+callbacks-of context = do
+  word <- user-data context
+  kept (Kept { word })
 
 run-compare: I64 -> I32 -> I64 -> I32 -> I64 -> [IO] I32
 run-compare word one-size one other-size other = do
-  compare <- kept (\_ _ -> EQ) word
+  compare <- kept (Kept { word }: Kept Order)
   first <- ffi/copy-from one (i32-to-i64 one-size)
   second <- ffi/copy-from other (i32-to-i64 other-size)
   ordered compare first second
 
 drop-function: I64 -> [IO] Unit
-drop-function word = let-go word
+drop-function word = let-go (Kept { word })
 
 -- Table-valued functions. The rest is in `sqlite/virtual`. A cursor contains a cell with an array
 -- of the rows, so that only a number is changed at each step.
+
+-- | The rows of a call, each as a function that returns the value of a column.
+type Rows = Array (I32 -> Value)
+
+-- | A callback with the cursor for a call, the number of arguments, and their address. It returns
+-- SQLite's result code.
+type Fill = (cursor: I64) -> (count: I32) -> (values: I64) -> [IO] I32
+
+-- | The callback that puts the rows of a call in its cursor.
+fill: (name: String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> Fill
+fill name run cursor count values = do
+  found <- run (borrow (MkArguments values count))
+  case found of
+    Ok all -> do
+      let rows = array/from-list all
+      cell <- put rows
+      virtual/keep-in cursor cell.word (option/from 0 (nat/checked-to-i64 (array/length rows)))
+      0
+    Err failed -> case explained name failed of
+      Some (code, why) -> do
+        virtual/failing cursor why
+        code
+      None -> 0
 
 run-table: (cursor: I64) -> I32 -> I64 -> (count: I32) -> (values: I64) -> [IO] I32
 run-table cursor _ _ count values = do
@@ -215,30 +230,16 @@ run-table cursor _ _ count values = do
   code <- virtual/begin cursor count values
   if code /= 0 then code else do
     word <- virtual/word-of cursor
-    one <- kept no-function word
-    case one.run of
-      EachTable _ run -> do
-        found <- run (borrow (MkArguments values count))
-        case found of
-          Ok rows -> do
-            let all = array/from-list rows
-            cell <- put all
-            virtual/keep-in cursor cell (option/from 0 (nat/checked-to-i64 (array/length all)))
-            0
-          Err failed -> case explained one.name failed of
-            Some (wrong, why) -> do
-              virtual/failing cursor why
-              wrong
-            None -> 0
-      _ -> 1
+    callback <- kept (Kept { word }: Kept Fill)
+    callback cursor count values
 
 run-column: (cursor: I64) -> (context: I64) -> (column: I32) -> [IO] I32
 run-column cursor context column = do
   is-given <- virtual/give-argument cursor context column
   if is-given then 0 else do
-    cell <- virtual/kept-in cursor
+    word <- virtual/kept-in cursor
     at <- virtual/place-in cursor
-    rows <- kept array/empty cell
+    rows <- kept (Kept { word }: Kept Rows)
     answer context "" (Ok (case option/from None (option/map (\place -> array/get rows place) (nat/checked-from-i64 at)) of
       Some row -> row column
       None -> Null))
@@ -251,15 +252,15 @@ close cursor = do
 
 drop-rows: (cursor: I64) -> [IO] Unit
 drop-rows cursor = do
-  cell <- virtual/kept-in cursor
-  if cell == 0 then () else do
+  word <- virtual/kept-in cursor
+  if word == 0 then () else do
     virtual/keep-in cursor 0 0
-    let-go cell
+    let-go (Kept { word }: Kept Rows)
 
 drop-table: (block: I64) -> [IO] Unit
 drop-table block = do
   word <- ffi/load block
-  let-go word
+  let-go (Kept { word })
   virtual/forget block
 
 foreign export ccall "cinch_export_sqlite_call" run-function: I64 -> I32 -> I64 -> [IO] Unit

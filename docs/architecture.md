@@ -89,10 +89,11 @@ In SQLite, a function is registered as an address together with a machine word,
 which is passed to every call. The address is the same for all functions of a
 program, that of a `foreign export` in `extend`, and they're distinguished by
 the word. It's the address of a cell from Cinch's runtime that contains the
-`Function`. The cell is a reference to the function until it's released by
-SQLite, at the latest when the connection is closed. A connection can be moved
-to another task, so the references to the cell and the function are counted
-atomically (`keep`).
+callback for the `Function`. The cell is a reference to the callback until it's
+released by SQLite, at the latest when the connection is closed. A connection
+can be moved to another task, so the references to the cell and the callback are
+counted atomically (`keep`). The word has no type, so a `foreign export` has to
+use the cell with the same type as in the function that created it.
 
 The arguments are read in `run` with the same functions as the columns of a row,
 because both are arrays of SQLite values. `run` is generated with the rules in
