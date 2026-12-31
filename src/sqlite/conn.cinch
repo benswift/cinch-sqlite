@@ -6,10 +6,11 @@
 
 import data/machine
 import data/option as option
+import data/result (map-err)
 import data/string as string
 
 import sqlite/cache as cache
-import sqlite/error (Error, Failed, Failure, coded, failure, message)
+import sqlite/error (Error, coded, failure, message, said)
 import sqlite/ffi as ffi
 import sqlite/script (run-script)
 
@@ -69,20 +70,15 @@ no-links (MkMode flags) = MkMode (bit-or-i32 flags 16777216)
 
 -- | Open a file in a mode, as in `open-with (no-links existing) path`.
 open-with: forall access. Mode access -> String -> [IO] Result Error (Conn access)
-open-with (MkMode flags) path = if ffi/has-zero path then
-    Err (Failed (Failure { code = 14, extended = 14, message = "there can't be a zero byte in the name of a file", sql = "", offset = None }))
+open-with (MkMode flags) path = if ffi/has-zero path then Err (said 14 "there can't be a zero byte in the name of a file")
   else do
     -- With 64, the name can be a URI
     (code, connection) <- ffi/with-text path (\address _ -> ffi/with-slot (\slot -> ffi/open-v2 address slot (bit-or-i32 flags 64) 0))
     table <- cache/create 0
     -- There's a connection to close even if the file can't be opened
     let conn = MkConn connection table
-    ready <- (if code /= 0 then do
-        failed <- failure connection ""
-        Err failed
-      else if table == 0 then do
-        failed <- coded 7
-        Err failed
+    ready <- (if code /= 0 then failure connection ""
+      else if table == 0 then coded 7
       else do
         busy-timeout (borrow conn) 5000
         pragma (borrow conn) "foreign_keys = ON")
@@ -106,7 +102,7 @@ lend connection calls use = do
   table <- cache/create calls
   if table == 0 then do
       failed <- coded 7
-      Err (message failed)
+      map-err message failed
     else do
       let conn = MkConn connection table
       outcome <- use (borrow conn)

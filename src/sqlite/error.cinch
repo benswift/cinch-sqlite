@@ -11,7 +11,7 @@ import text/show (Show, show)
 import sqlite/ffi as ffi
 
 export Error (..), Failure (..), Unfit (..), Mismatch (..), Reason (..)
-export message, explain, line-at, failure, coded, unfit
+export message, explain, line-at, failure, coded, said, unfit
 export FromError, from-error
 export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
 
@@ -164,11 +164,11 @@ has-code code failed = case failed of
 
 -- | The error of the last call on a connection. Don't use the connection for anything else in
 -- between.
-failure: (connection: I64) -> (sql: String) -> [IO] Error
+failure: forall a. (connection: I64) -> (sql: String) -> [IO] Result Error a
 failure connection sql = do
   extended <- ffi/extended-errcode connection
   address <- ffi/errmsg connection
-  said <- ffi/text-at address
+  words <- ffi/text-at address
   at <- ffi/error-offset connection
   number <- ffi/system-errno connection
   let code = bit-and-i32 extended 255
@@ -179,24 +179,22 @@ failure connection sql = do
       why <- ffi/strerror number
       ffi/text-at why
     else None)
-  Failed (Failure
+  Err (Failed (Failure
     { code, extended, sql
-    , message = string/concat-all
-        [case said of
-            Some words -> words
-            None -> "SQLite is out of memory"
-        , case reason of
-            Some words -> string/concat ": " words
-            None -> ""]
-    , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) })
+    , message = string/concat (option/from "SQLite is out of memory" words) (option/maybe "" (string/concat ": ") reason)
+    , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) }))
 
 -- | The error for a statement that can't be run.
 unfit: forall a. (sql: String) -> (reason: String) -> Result Error a
 unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
 
 -- | The error of a call that only returns a result code.
-coded: I32 -> [IO] Error
+coded: forall a. I32 -> [IO] Result Error a
 coded extended = do
   address <- ffi/errstr extended
-  said <- ffi/text-at address
-  Failed (Failure { code = bit-and-i32 extended 255, extended, message = option/from "unknown error" said, sql = "", offset = None })
+  words <- ffi/text-at address
+  Err (said extended (option/from "unknown error" words))
+
+-- | An error with this result code and message, and without a statement.
+said: (extended: I32) -> (message: String) -> Error
+said extended message = Failed (Failure { code = bit-and-i32 extended 255, extended, message, sql = "", offset = None })

@@ -16,6 +16,7 @@
 -- another copy of SQLite.
 
 import data/machine
+import data/result (map-err)
 
 import sqlite/api (use-table)
 import sqlite/conn (Conn, ReadWrite)
@@ -52,9 +53,7 @@ add: forall (r: Region). (forall (s: Region). Ref s (Conn ReadWrite) -> [IO] Res
 add make db = do
   all <-? make db
   added <- add-functions db all
-  case added of
-    Ok () -> Ok ()
-    Err why -> Err (message why)
+  map-err message added
 
 -- | The message is freed by SQLite.
 failed: (into: I64) -> String -> [IO] I32

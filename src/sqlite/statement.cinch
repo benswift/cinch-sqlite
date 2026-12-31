@@ -137,10 +137,9 @@ run-once compiled statement given = do
   let
     values = statement.encode given
     lends = has-large values
-  bound <- bind compiled statement.sql lends values
-  outcome <- (case bound of
-    Ok _ -> finish compiled statement.sql most-rows
-    Err failed -> Err failed)
+  outcome <- (do
+    _ <-? bind compiled statement.sql lends values
+    finish compiled statement.sql most-rows)
   taken-back compiled lends values outcome
 
 row-of-each: forall access rows p a. Ref Compiled -> Statement access rows p a -> List p -> List (Option a) -> [IO] Result Error (List (Option a))
@@ -155,10 +154,9 @@ only-row: forall access rows p a. Ref Compiled -> Statement access rows p a -> p
 only-row compiled statement given = do
   let values = statement.encode given
   lends <- (if has-large values then is-change compiled else False)
-  bound <- bind compiled statement.sql lends values
-  outcome <- (case bound of
-    Ok _ -> row-and-end compiled statement
-    Err failed -> Err failed)
+  outcome <- (do
+    _ <-? bind compiled statement.sql lends values
+    row-and-end compiled statement)
   taken-back compiled lends values outcome
 
 -- | Whether a statement writes. If it does, its changes are complete before the first row is

@@ -64,9 +64,7 @@ add-each db varied all = case all of
         block <- virtual/described one.name (map column-text one.columns) count one.is-pure words
         if words == 0 || block == 0 then 7 else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
       _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) steps values values steps 0)
-    if code == 0 then add-each db varied rest else do
-      failed <- failure (sqlite/raw db) ""
-      Err failed
+    if code == 0 then add-each db varied rest else failure (sqlite/raw db) ""
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32

@@ -52,9 +52,7 @@ add-each connection calls all = case all of
 -- | The function is released by SQLite when the connection is closed, when the function is
 -- replaced, and if it can't be added.
 add: (connection: I64) -> (calls: I64) -> Function -> [IO] Result Error Unit
-add connection calls one = if ffi/has-zero one.name then do
-    failed <- coded 21
-    Err failed
+add connection calls one = if ffi/has-zero one.name then coded 21
   else do
     drops <- address calls 6
     code <- case one.run of
@@ -80,9 +78,7 @@ add connection calls one = if ffi/has-zero one.name then do
         -- one that's called outside of a FROM clause.
         reserved <- add-row connection calls ({ ..one, arguments = -1, is-pure = True }) (\_ -> Err (refused (string/concat one.name "() returns rows, so it can only be used in a FROM clause")))
         if reserved /= 0 then reserved else add-table connection calls one columns run
-    if code == 0 then Ok () else do
-      failed <- failure connection ""
-      Err failed
+    if code == 0 then Ok () else failure connection ""
 
 add-row: (connection: I64) -> (calls: I64) -> Function -> Reader Value -> [IO] I32
 add-row connection calls one run = do

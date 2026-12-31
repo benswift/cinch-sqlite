@@ -15,17 +15,11 @@ backup: forall access. (from: Ref (Conn access)) -> (to: Ref (Conn ReadWrite)) -
 backup from to = do
   let target = conn/raw to
   copying <- ffi/with-text "main" (\main _ -> ffi/backup-init target main (conn/raw from) main)
-  if copying == 0 then do
-      failed <- failure target ""
-      Err failed
-    else do
-      copied <- ffi/backup-step copying (-1)
-      finished <- ffi/backup-finish copying
-      if copied == 101 && finished == 0 then Ok () else if finished /= 0 then do
-          failed <- failure target ""
-          Err failed
-        else do
-          -- If either database is locked, the error is in the result of `backup-step`, and not in
-          -- that of `backup-finish`
-          failed <- coded copied
-          Err failed
+  if copying == 0 then failure target "" else do
+    copied <- ffi/backup-step copying (-1)
+    finished <- ffi/backup-finish copying
+    if finished /= 0 then failure target ""
+      else if copied == 101 then Ok ()
+      -- If either database is locked, the error is in the result of `backup-step`, and not in that
+      -- of `backup-finish`
+      else coded copied

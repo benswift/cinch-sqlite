@@ -11,10 +11,11 @@ import data/bytes as bytes
 import data/list as list
 import data/machine
 import data/option as option
+import data/result (map-err)
 import data/string as string
 import foreign/managed (with-alive)
 
-import sqlite/error (Error, Failed, Failure, Mismatched, message)
+import sqlite/error (Error, Failed, Mismatched, message, said)
 import sqlite/ffi as ffi
 import sqlite/row (MkArguments, Reader, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
@@ -88,9 +89,7 @@ function name arguments read give = Function
   { name, arguments, is-pure = True
   , run = EachRow (\row -> do
       given <-? read row
-      case give given of
-        Ok value -> Ok value
-        Err why -> Err (refused why))
+      map-err refused (give given))
   }
 
 -- | The same for a function with effects, or with different results for the same arguments. It can
@@ -106,9 +105,7 @@ action name arguments read act = Function
   , run = EachRow (\row -> do
       given <-? read row
       outcome <- act given
-      case outcome of
-        Ok value -> Ok value
-        Err why -> Err (refused why))
+      map-err refused outcome)
   }
 
 -- | A table-valued function, which is called in a FROM clause. The columns are written as in a
@@ -124,9 +121,8 @@ table-function name columns arguments read give = Function
   { name, arguments, is-pure = True
   , run = EachTable columns (\row -> do
       given <-? read row
-      case give given of
-        Ok rows -> Ok (list/map in-place rows)
-        Err why -> Err (refused why))
+      rows <-? map-err refused (give given)
+      Ok (list/map in-place rows))
   }
 
 -- | The value at a position, or NULL if the row is too short.
@@ -171,12 +167,8 @@ as-group: forall s a b. Reader a -> (b -> Result String Value) -> (forall t. Gro
 as-group read give use steps = use (Group
   { first = steps.start
   , add-row = Change (\row state -> changed read steps.add row state)
-  , remove-row = case steps.remove of
-      Some remove -> Some (Change (\row state -> changed read remove row state))
-      None -> None
-  , finish = \state -> case give (steps.result state) of
-      Ok value -> Ok value
-      Err why -> Err (refused why)
+  , remove-row = option/map (\remove -> Change (\row state -> changed read remove row state)) steps.remove
+  , finish = \state -> map-err refused (give (steps.result state))
   })
 
 changed: forall s a (q: Region). Reader a -> (s -> a -> s) -> Ref q Row -> s -> [IO] Result Error s
@@ -200,7 +192,7 @@ collation name compare = Function { name, arguments = 2, is-pure = True, run = E
 
 -- | An error with the message of a function.
 refused: String -> Error
-refused message = Failed (Failure { code = 1, extended = 1, message, sql = "", offset = None })
+refused why = said 1 why
 
 -- For the modules with callbacks
 
