@@ -1,6 +1,6 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE person (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  born INTEGER,\n  nick TEXT\n) STRICT;\n\nCREATE UNIQUE INDEX person_nick ON person (nick);\n\nCREATE TABLE pet (\n  id INTEGER PRIMARY KEY,\n  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,\n  name TEXT NOT NULL\n) STRICT;\n\nCREATE INDEX pet_owner ON pet (owner);\n\nCREATE TRIGGER pet_name AFTER INSERT ON pet BEGIN\n  UPDATE pet SET name = trim(name) WHERE id = new.id;\nEND;\n\nCREATE TABLE email (\n  address TEXT PRIMARY KEY,\n  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE\n) STRICT, WITHOUT ROWID;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE person (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  born INTEGER,\n  nick TEXT\n) STRICT;\n\nCREATE UNIQUE INDEX person_nick ON person (nick);\n\nCREATE TABLE pet (\n  id INTEGER PRIMARY KEY,\n  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,\n  name TEXT NOT NULL\n) STRICT;\n\nCREATE INDEX pet_owner ON pet (owner);\n\nCREATE TRIGGER pet_name AFTER INSERT ON pet BEGIN\n  UPDATE pet SET name = trim(name) WHERE id = new.id;\nEND;\n\nCREATE TABLE email (\n  address TEXT PRIMARY KEY,\n  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE\n) STRICT, WITHOUT ROWID;\n"}
   ],
   "SqliteMigrationFact": [
     {"number":1,"migration_name":"0001-first","checksum":"bc212a67d85f9291","fingerprint":"9844619e96bc7881","sql":"-- In the first version, years were stored as strings\nCREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, born TEXT);\n\nCREATE TABLE pet (\n  id INTEGER PRIMARY KEY,\n  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,\n  name TEXT NOT NULL\n) STRICT;\n\nCREATE INDEX pet_owner ON pet (owner);\n"},
@@ -12,23 +12,23 @@
     {"shape":"[[\"email\",\"column 1: address TEXT NOT NULL, key 1\"],[\"email\",\"column 2: person INTEGER NOT NULL\"],[\"email\",\"reference (person) to person ON UPDATE NO ACTION ON DELETE CASCADE\"],[\"email\",\"table STRICT WITHOUT ROWID\"],[\"person\",\"column 1: id INTEGER, key 1\"],[\"person\",\"column 2: name TEXT NOT NULL\"],[\"person\",\"column 3: born INTEGER\"],[\"person\",\"column 4: nick TEXT\"],[\"person\",\"table STRICT\"],[\"person_nick\",\"unique index on person (nick)\"],[\"pet\",\"column 1: id INTEGER, key 1\"],[\"pet\",\"column 2: owner INTEGER NOT NULL\"],[\"pet\",\"column 3: name TEXT NOT NULL\"],[\"pet\",\"reference (owner) to person ON UPDATE NO ACTION ON DELETE CASCADE\"],[\"pet\",\"table STRICT\"],[\"pet_name\",\"trigger on pet\"],[\"pet_owner\",\"index on pet (owner)\"]]"}
   ],
   "SqliteTableFact": [
-    {"table_name":"email","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"email","sql":"CREATE TABLE email (\n  address TEXT PRIMARY KEY,\n  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE\n) STRICT, WITHOUT ROWID"},
-    {"table_name":"person","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Person","value_name":"person","sql":"CREATE TABLE person (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  born INTEGER,\n  nick TEXT\n) STRICT"},
-    {"table_name":"pet","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Pet","value_name":"pet","sql":"CREATE TABLE pet (\n  id INTEGER PRIMARY KEY,\n  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,\n  name TEXT NOT NULL\n) STRICT"}
+    {"table_name":"email","kind":"table","is_strict":true,"has_rowid":false,"types_prefix":null,"value_name":"email","sql":"CREATE TABLE email (\n  address TEXT PRIMARY KEY,\n  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE\n) STRICT, WITHOUT ROWID"},
+    {"table_name":"person","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":"Person","value_name":"person","sql":"CREATE TABLE person (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  born INTEGER,\n  nick TEXT\n) STRICT"},
+    {"table_name":"pet","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":"Pet","value_name":"pet","sql":"CREATE TABLE pet (\n  id INTEGER PRIMARY KEY,\n  owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,\n  name TEXT NOT NULL\n) STRICT"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"email","ordinal":0,"column_name":"address","field_name":"address","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"email","ordinal":1,"column_name":"person","field_name":"person","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"person","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"person","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"person","ordinal":2,"column_name":"born","field_name":"born","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"person","ordinal":3,"column_name":"nick","field_name":"nick","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"pet","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"pet","ordinal":1,"column_name":"owner","field_name":"owner","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"pet","ordinal":2,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"email","ordinal":0,"column_name":"address","field_name":"address","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"email","ordinal":1,"column_name":"person","field_name":"person","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"person","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"person","ordinal":1,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"person","ordinal":2,"column_name":"born","field_name":"born","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":true,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"person","ordinal":3,"column_name":"nick","field_name":"nick","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":true,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"pet","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"pet","ordinal":1,"column_name":"owner","field_name":"owner","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"pet","ordinal":2,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
-    {"index_name":"sqlite_autoindex_email_1","table_name":"email","is_unique":true,"is_partial":false,"origin":"primary key","sql":""},
+    {"index_name":"sqlite_autoindex_email_1","table_name":"email","is_unique":true,"is_partial":false,"origin":"primary key","sql":null},
     {"index_name":"person_nick","table_name":"person","is_unique":true,"is_partial":false,"origin":"index","sql":"CREATE UNIQUE INDEX person_nick ON person (nick)"},
     {"index_name":"pet_owner","table_name":"pet","is_unique":false,"is_partial":false,"origin":"index","sql":"CREATE INDEX pet_owner ON pet (owner)"}
   ],
@@ -38,8 +38,8 @@
     {"index_name":"pet_owner","ordinal":0,"column_name":"owner","is_descending":false,"collation":"BINARY"}
   ],
   "SqliteForeignKeyFact": [
-    {"table_name":"email","key_number":0,"ordinal":0,"column_name":"person","parent_table":"person","parent_column":"","on_update":"NO ACTION","on_delete":"CASCADE"},
-    {"table_name":"pet","key_number":0,"ordinal":0,"column_name":"owner","parent_table":"person","parent_column":"","on_update":"NO ACTION","on_delete":"CASCADE"}
+    {"table_name":"email","key_number":0,"ordinal":0,"column_name":"person","parent_table":"person","parent_column":null,"on_update":"NO ACTION","on_delete":"CASCADE"},
+    {"table_name":"pet","key_number":0,"ordinal":0,"column_name":"owner","parent_table":"person","parent_column":null,"on_update":"NO ACTION","on_delete":"CASCADE"}
   ],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [],
@@ -48,15 +48,15 @@
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"people","reads_only":true,"rows":"many","params_type":"","row_type":"PeopleRow","makes_row":true,"sql":"SELECT id, name, born, nick FROM person ORDER BY id"},
-    {"statement_name":"pets","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT name FROM pet ORDER BY id"}
+    {"statement_name":"people","reads_only":true,"rows":"many","params_record":null,"row_record":"PeopleRow","makes_row":true,"sql":"SELECT id, name, born, nick FROM person ORDER BY id"},
+    {"statement_name":"pets","reads_only":true,"rows":"many","params_record":null,"row_record":null,"makes_row":false,"sql":"SELECT name FROM pet ORDER BY id"}
   ],
   "SqliteParameterFact": [],
   "SqliteResultFact": [
-    {"statement_name":"people","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"people","ordinal":1,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"people","ordinal":2,"sql_name":"born","field_name":"born","holds":"INTEGER","type_name":"","is_nullable":true},
-    {"statement_name":"people","ordinal":3,"sql_name":"nick","field_name":"nick","holds":"TEXT","type_name":"","is_nullable":true},
-    {"statement_name":"pets","ordinal":0,"sql_name":"name","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"statement_name":"people","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"people","ordinal":1,"sql_name":"name","field_name":"name","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"people","ordinal":2,"sql_name":"born","field_name":"born","holds":"INTEGER","custom_type":null,"is_nullable":true},
+    {"statement_name":"people","ordinal":3,"sql_name":"nick","field_name":"nick","holds":"TEXT","custom_type":null,"is_nullable":true},
+    {"statement_name":"pets","ordinal":0,"sql_name":"name","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false}
   ]
 }

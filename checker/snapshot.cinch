@@ -3,7 +3,7 @@
 -- with the statement.
 
 import algebra/semigroup
-import data/json (JBool, JNum, JObj, JObjEnd, JStr, Json)
+import data/json (JBool, JNull, JNum, JObj, JObjEnd, JStr, Json)
 import data/list as list
 import data/nat as nat
 import data/option as option
@@ -16,7 +16,7 @@ import checker/rows (count-name)
 import checker/schema (Column, Index, Link, Part, Reference, Schema, Table, View, Virtual)
 import checker/schema as schema
 import checker/types (Made-type)
-import checker/values (Class, class-name)
+import checker/values (Anything, Class, class-name)
 import sqlite (Migration, Migrations)
 
 export render, made-with
@@ -29,7 +29,7 @@ render version schema migrations bindings =
   in string/concat-all
     ["{\n"
     , string/join (map facts
-        [("SqliteSnapshotFact", [[("format", JNum 3), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
+        [("SqliteSnapshotFact", [[("format", JNum 4), ("sqlite_version", JStr version), ("schema_sql", JStr schema)]])
         , ("SqliteMigrationFact", option/maybe [] (\all -> map migration-fact (list/indexed all.steps)) migrations)
         , ("SqliteShapeFact", option/maybe [] (\all -> [[("shape", optional all.shape)]]) migrations)
         , ("SqliteTableFact", map table-fact tables)
@@ -66,7 +66,7 @@ number: Nat -> Json
 number count = JNum (nat/to-int count)
 
 optional: Option String -> Json
-optional text = JStr (option/from "" text)
+optional text = option/maybe JNull JStr text
 
 migration-fact: (Nat, Migration) -> List (String, Json)
 migration-fact (at, one) =
@@ -85,7 +85,7 @@ table-fact one =
       _ -> "table"))
   , ("is_strict", JBool one.table.strict)
   , ("has_rowid", JBool one.table.rowid)
-  , ("types_name", optional one.base)
+  , ("types_prefix", optional one.base)
   , ("value_name", JStr one.value)
   , ("sql", JStr one.table.sql)]
 
@@ -99,12 +99,11 @@ column-fact table (at, (column, field)) =
   , ("column_name", JStr column.name)
   , ("field_name", JStr field)
   , ("declared_type", JStr column.declared)
-  , ("holds", JStr (option/maybe "" class-name (schema/holds column)))
-  , ("type_name", optional (schema/taken column).typed)
+  , ("holds", JStr (class-name (option/from Anything (schema/holds column))))
+  , ("custom_type", optional (schema/taken column).typed)
   , ("is_nullable", JBool column.value.null)
   , ("key_position", number column.key)
   , ("numbers_rows", JBool column.numbers-rows)
-  , ("has_default", JBool (option/is-some column.default))
   , ("default_sql", optional column.default)
   , ("is_generated", JBool column.generated)
   , ("is_hidden", JBool column.hidden)]
@@ -124,7 +123,6 @@ index-fact table one =
 part-facts: Index -> List (List (String, Json))
 part-facts index = map (part-fact index) (list/indexed index.parts)
 
--- | The name of the column is empty for an expression.
 part-fact: Index -> (Nat, Part) -> List (String, Json)
 part-fact index (at, part) =
   [("index_name", JStr index.name)
@@ -159,10 +157,10 @@ function-fact binding =
   , ("is_pure", JBool one.is-pure)
   , ("can_fail", JBool one.can-fail)
   , ("repeats", JBool one.repeats)
-  , ("row_type", optional binding.row)
-  , ("holds", JStr (if one.kind == OfTable then "" else class-name one.gives.holds))
-  , ("type_name", optional one.gives.typed)
-  , ("is_nullable", JBool (one.kind /= OfTable && one.gives.nullable))]
+  , ("row_record", optional binding.row)
+  , ("holds", JStr (class-name one.gives.holds))
+  , ("custom_type", optional one.gives.typed)
+  , ("is_nullable", JBool one.gives.nullable)]
 
 kind-name: Kind -> String
 kind-name kind = case kind of
@@ -181,7 +179,7 @@ argument-fact function (at, one) =
   , ("ordinal", number at)
   , ("argument_name", optional one.label)
   , ("holds", JStr (class-name one.held.holds))
-  , ("type_name", optional one.held.typed)
+  , ("custom_type", optional one.held.typed)
   , ("is_nullable", JBool one.held.nullable)]
 
 enum-fact: Made-type -> List (String, Json)
@@ -198,8 +196,8 @@ statement-fact one =
   [("statement_name", JStr one.name)
   , ("reads_only", JBool one.reads-only)
   , ("rows", JStr (count-name one.rows))
-  , ("params_type", optional one.params)
-  , ("row_type", optional one.row)
+  , ("params_record", optional one.params)
+  , ("row_record", optional one.row)
   , ("makes_row", JBool (one.makes-row && option/is-some one.row))
   , ("sql", JStr one.sql)]
 
@@ -207,8 +205,8 @@ field-fact: (owner: String) -> (name: String) -> (Nat, Field) -> List (String, J
 field-fact owner name (at, one) =
   [(owner, JStr name)
   , ("ordinal", number at)
-  , ("sql_name", JStr one.sql)
+  , ("sql_name", optional one.sql)
   , ("field_name", JStr one.field)
   , ("holds", JStr (class-name one.held.holds))
-  , ("type_name", optional one.held.typed)
+  , ("custom_type", optional one.held.typed)
   , ("is_nullable", JBool one.held.nullable)]

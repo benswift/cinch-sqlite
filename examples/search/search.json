@@ -1,60 +1,60 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT;\n\n-- The number of times that each word occurs in each document\nCREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT;\n\n-- The number of times that each word occurs in each document\nCREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
-    {"table_name":"document","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Document","value_name":"document","sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT"},
-    {"table_name":"posting","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"posting","sql":"CREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID"}
+    {"table_name":"document","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":"Document","value_name":"document","sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT"},
+    {"table_name":"posting","kind":"table","is_strict":true,"has_rowid":false,"types_prefix":null,"value_name":"posting","sql":"CREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"document","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"document","ordinal":1,"column_name":"title","field_name":"title","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"document","ordinal":2,"column_name":"body","field_name":"body","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"document","ordinal":3,"column_name":"length","field_name":"length","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":true,"is_hidden":false},
-    {"table_name":"posting","ordinal":0,"column_name":"word","field_name":"word","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"posting","ordinal":1,"column_name":"document","field_name":"document","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":2,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"posting","ordinal":2,"column_name":"count","field_name":"count","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"document","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"document","ordinal":1,"column_name":"title","field_name":"title","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"document","ordinal":2,"column_name":"body","field_name":"body","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"document","ordinal":3,"column_name":"length","field_name":"length","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":true,"is_hidden":false},
+    {"table_name":"posting","ordinal":0,"column_name":"word","field_name":"word","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"posting","ordinal":1,"column_name":"document","field_name":"document","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":2,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"posting","ordinal":2,"column_name":"count","field_name":"count","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
-    {"index_name":"sqlite_autoindex_posting_1","table_name":"posting","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+    {"index_name":"sqlite_autoindex_posting_1","table_name":"posting","is_unique":true,"is_partial":false,"origin":"primary key","sql":null}
   ],
   "SqliteIndexColumnFact": [
     {"index_name":"sqlite_autoindex_posting_1","ordinal":0,"column_name":"word","is_descending":false,"collation":"BINARY"},
     {"index_name":"sqlite_autoindex_posting_1","ordinal":1,"column_name":"document","is_descending":false,"collation":"BINARY"}
   ],
   "SqliteForeignKeyFact": [
-    {"table_name":"posting","key_number":0,"ordinal":0,"column_name":"document","parent_table":"document","parent_column":"","on_update":"NO ACTION","on_delete":"CASCADE"}
+    {"table_name":"posting","key_number":0,"ordinal":0,"column_name":"document","parent_table":"document","parent_column":null,"on_update":"NO ACTION","on_delete":"CASCADE"}
   ],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"word_count","field_name":"word-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"score","field_name":"score","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":false}
+    {"function_name":"word_count","field_name":"word-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"score","field_name":"score","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"REAL","custom_type":null,"is_nullable":false}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"word_count","ordinal":0,"argument_name":"body","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"score","ordinal":0,"argument_name":"count","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"score","ordinal":1,"argument_name":"length","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"score","ordinal":2,"argument_name":"average","holds":"REAL","type_name":"","is_nullable":false},
-    {"function_name":"score","ordinal":3,"argument_name":"documents","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"score","ordinal":4,"argument_name":"with_word","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"word_count","ordinal":0,"argument_name":"body","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"score","ordinal":0,"argument_name":"count","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"score","ordinal":1,"argument_name":"length","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"score","ordinal":2,"argument_name":"average","holds":"REAL","custom_type":null,"is_nullable":false},
+    {"function_name":"score","ordinal":3,"argument_name":"documents","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"score","ordinal":4,"argument_name":"with_word","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"add-word","reads_only":false,"rows":"none","params_type":"AddWordParams","row_type":"","makes_row":false,"sql":"INSERT INTO posting (word, document, count) VALUES (:word, :document, 1)\nON CONFLICT (word, document) DO UPDATE SET count = count + 1"},
-    {"statement_name":"search","reads_only":true,"rows":"many","params_type":"SearchParams","row_type":"SearchRow","makes_row":true,"sql":"WITH\n  asked (word, documents) AS (\n    SELECT value, (SELECT count(*) FROM posting WHERE word = value) FROM json_each(:words)\n  ),\n  everything (documents, average) AS (SELECT count(*), avg(length) FROM document),\n  ranked (document, score) AS (\n    SELECT document.id, total(score(count, length, average, everything.documents, asked.documents))\n    FROM everything, asked JOIN posting USING (word) JOIN document ON document.id = document\n    GROUP BY document.id\n  )\nSELECT title, format('%.3f', score) AS score\nFROM ranked JOIN document ON id = document ORDER BY ranked.score DESC, title LIMIT :most"}
+    {"statement_name":"add-word","reads_only":false,"rows":"none","params_record":"AddWordParams","row_record":null,"makes_row":false,"sql":"INSERT INTO posting (word, document, count) VALUES (:word, :document, 1)\nON CONFLICT (word, document) DO UPDATE SET count = count + 1"},
+    {"statement_name":"search","reads_only":true,"rows":"many","params_record":"SearchParams","row_record":"SearchRow","makes_row":true,"sql":"WITH\n  asked (word, documents) AS (\n    SELECT value, (SELECT count(*) FROM posting WHERE word = value) FROM json_each(:words)\n  ),\n  everything (documents, average) AS (SELECT count(*), avg(length) FROM document),\n  ranked (document, score) AS (\n    SELECT document.id, total(score(count, length, average, everything.documents, asked.documents))\n    FROM everything, asked JOIN posting USING (word) JOIN document ON document.id = document\n    GROUP BY document.id\n  )\nSELECT title, format('%.3f', score) AS score\nFROM ranked JOIN document ON id = document ORDER BY ranked.score DESC, title LIMIT :most"}
   ],
   "SqliteParameterFact": [
-    {"statement_name":"add-word","ordinal":0,"sql_name":":word","field_name":"word","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"add-word","ordinal":1,"sql_name":":document","field_name":"document","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"search","ordinal":0,"sql_name":":words","field_name":"words","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"search","ordinal":1,"sql_name":":most","field_name":"most","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"statement_name":"add-word","ordinal":0,"sql_name":":word","field_name":"word","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"add-word","ordinal":1,"sql_name":":document","field_name":"document","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"search","ordinal":0,"sql_name":":words","field_name":"words","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"search","ordinal":1,"sql_name":":most","field_name":"most","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteResultFact": [
-    {"statement_name":"search","ordinal":0,"sql_name":"title","field_name":"title","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"search","ordinal":1,"sql_name":"score","field_name":"score","holds":"TEXT","type_name":"","is_nullable":false}
+    {"statement_name":"search","ordinal":0,"sql_name":"title","field_name":"title","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"search","ordinal":1,"sql_name":"score","field_name":"score","holds":"TEXT","custom_type":null,"is_nullable":false}
   ]
 }

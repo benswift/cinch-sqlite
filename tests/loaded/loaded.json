@@ -1,6 +1,6 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":""}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":""}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
@@ -11,32 +11,32 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"sorted_count","field_name":"sorted-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"joined","field_name":"joined","kind":"row","is_pure":true,"can_fail":false,"repeats":true,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"doubled","field_name":"doubled","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"row_type":"","holds":"BLOB","type_name":"","is_nullable":false},
-    {"function_name":"process_id","field_name":"process-id","kind":"row","is_pure":false,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"inside","field_name":"inside","kind":"row","is_pure":false,"can_fail":true,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"letters","field_name":"letters","kind":"table","is_pure":false,"can_fail":true,"repeats":false,"row_type":"LettersRow","holds":"","type_name":"","is_nullable":false},
-    {"function_name":"longest","field_name":"longest","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"TEXT","type_name":"","is_nullable":true},
-    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"backwards","field_name":"backwards","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"sorted_count","field_name":"sorted-count","kind":"row","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"joined","field_name":"joined","kind":"row","is_pure":true,"can_fail":false,"repeats":true,"row_record":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"doubled","field_name":"doubled","kind":"row","is_pure":true,"can_fail":true,"repeats":false,"row_record":null,"holds":"BLOB","custom_type":null,"is_nullable":false},
+    {"function_name":"process_id","field_name":"process-id","kind":"row","is_pure":false,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"inside","field_name":"inside","kind":"row","is_pure":false,"can_fail":true,"repeats":false,"row_record":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"letters","field_name":"letters","kind":"table","is_pure":false,"can_fail":true,"repeats":false,"row_record":"LettersRow","holds":"ANY","custom_type":null,"is_nullable":true},
+    {"function_name":"longest","field_name":"longest","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"TEXT","custom_type":null,"is_nullable":true},
+    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"backwards","field_name":"backwards","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"sorted_count","ordinal":0,"argument_name":"size","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"joined","ordinal":0,"argument_name":"sign","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"joined","ordinal":1,"argument_name":"","holds":"ANY","type_name":"","is_nullable":false},
-    {"function_name":"doubled","ordinal":0,"argument_name":"data","holds":"BLOB","type_name":"","is_nullable":true},
-    {"function_name":"inside","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"letters","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"longest","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"total_of","ordinal":0,"argument_name":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"backwards","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"backwards","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"function_name":"sorted_count","ordinal":0,"argument_name":"size","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"joined","ordinal":0,"argument_name":"sign","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"joined","ordinal":1,"argument_name":null,"holds":"ANY","custom_type":null,"is_nullable":false},
+    {"function_name":"doubled","ordinal":0,"argument_name":"data","holds":"BLOB","custom_type":null,"is_nullable":true},
+    {"function_name":"inside","ordinal":0,"argument_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"letters","ordinal":0,"argument_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"longest","ordinal":0,"argument_name":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"total_of","ordinal":0,"argument_name":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"backwards","ordinal":0,"argument_name":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"backwards","ordinal":1,"argument_name":null,"holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [
-    {"function_name":"letters","ordinal":0,"sql_name":"letter","field_name":"letter","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"letters","ordinal":1,"sql_name":"place","field_name":"place","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"letters","ordinal":2,"sql_name":"after","field_name":"after","holds":"TEXT","type_name":"","is_nullable":true}
+    {"function_name":"letters","ordinal":0,"sql_name":"letter","field_name":"letter","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"letters","ordinal":1,"sql_name":"place","field_name":"place","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"letters","ordinal":2,"sql_name":"after","field_name":"after","holds":"TEXT","custom_type":null,"is_nullable":true}
   ],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],

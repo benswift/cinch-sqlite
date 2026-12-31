@@ -11,7 +11,7 @@ import data/string as string
 import sqlite/conn (Conn, ReadWrite, changes)
 import sqlite/error (Error)
 import sqlite/row (Reader)
-import sqlite/statement (Positional, Statement, exec, query-one, query-opt)
+import sqlite/statement (Columns, Positional, Statement, exec, query-one, query-opt)
 import sqlite/value (Value)
 
 export Setting (..), Table (..), NoKey, insert, find, update, delete, put, put-set
@@ -34,7 +34,7 @@ data Table row new change key =
   -- ^ with commas between them
   , matches: String
   -- ^ the condition for the row with a key
-  , names: List String
+  , names: Columns
   -- ^ the names of the columns, as returned by SQLite
   , from-key: key -> List Value
   , from-new: new -> List (String, Value)
@@ -77,7 +77,7 @@ delete conn table key = changing conn (string/concat-all ["DELETE FROM ", table.
 
 changing: Ref (Conn ReadWrite) -> String -> List Value -> [IO] Result Error Bool
 changing conn sql values = do
-  _ <-? exec conn (Statement { sql, columns = [], encode = \_ -> Positional values, decode = \_ -> Ok () }) ()
+  _ <-? exec conn (Statement { sql, columns = None, encode = \_ -> Positional values, decode = \_ -> Ok () }) ()
   count <- changes conn
   Ok (count > 0)
 

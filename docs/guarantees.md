@@ -117,11 +117,12 @@ fail or lose data.
   `query-opt`, `query-each` and `query-unique`, it's an error if there's a
   second row. That's possible if a key of the snapshot is missing in the
   database, or if the statement is a `dynamic` one.
-- **The columns of a statement,** if they're named, as in checked statements.
-  Their names are compared before the first run on a connection, and after a
-  table has changed, before the next row is read. If they're different, every
-  call fails, so the values of a `SELECT *` can't end up in the wrong fields.
-  Two statements with the same SQL are [an exception](#not-checked).
+- **The columns of a statement that returns rows,** if they're named, as in
+  checked statements. Their names are compared before the first run on a
+  connection, and after a table has changed, before the next row is read. If
+  they're different, every call fails, so the values of a `SELECT *` can't end
+  up in the wrong fields. Two statements with the same SQL are
+  [an exception](#not-checked).
 - **The SQL of a statement.** It has to be exactly one statement, without a zero
   byte.
 - **Writing on a read-only connection.** What a `dynamic` statement does isn't

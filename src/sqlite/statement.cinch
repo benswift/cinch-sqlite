@@ -21,7 +21,7 @@ import sqlite/ffi as ffi
 import sqlite/row (MkRow, Reader)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
-export Statement (..), Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
+export Statement (..), Columns, Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
 export dynamic, dynamic-named, command, command-named
 export query, query-opt, query-one, query-unique, query-fold, query-each
 export exec, exec-count, exec-each
@@ -44,11 +44,15 @@ data ExactlyOne
 
 data ManyRows
 
+-- | The names of the columns that are required, if they're known. For an expression, any name is
+-- accepted. On each connection, the names are only compared for the first of several statements with
+-- the same SQL. A constant is computed again at each use, so the list is the result of a function,
+-- which is only called when the names are compared.
+type Columns = Option (Unit -> List (Option String))
+
 data Statement access rows p a =
   { sql: String
-  , columns: List String
-  -- ^ the required names of its columns, or an empty list to accept any. With an empty name, any
-  -- name is accepted for that column.
+  , columns: Columns
   , encode: p -> Values
   , decode: Reader a
   }
@@ -57,11 +61,11 @@ data Statement access rows p a =
 -- with a list that contains a value for each parameter, in order. The number of rows is only known
 -- when it's run.
 dynamic: forall access rows a. String -> Reader a -> Statement access rows (List Value) a
-dynamic sql decode = Statement { sql, columns = [], encode = \values -> Positional values, decode }
+dynamic sql decode = Statement { sql, columns = None, encode = \values -> Positional values, decode }
 
 -- | The same with a value for each named parameter.
 dynamic-named: forall access rows a. String -> Reader a -> Statement access rows (List (String, Value)) a
-dynamic-named sql decode = Statement { sql, columns = [], encode = \values -> Named values, decode }
+dynamic-named sql decode = Statement { sql, columns = None, encode = \values -> Named values, decode }
 
 -- | SQL without rows that isn't checked at compile time.
 command: String -> Statement ReadWrite ZeroRows (List Value) Unit
@@ -108,9 +112,9 @@ query-each conn statement all = with-statement conn statement.sql statement.colu
   backwards <-? row-of-each compiled statement all []
   Ok (list/reverse backwards))
 
--- | Run a statement without rows.
+-- | Run a statement without rows. Its columns aren't checked, because nothing is read.
 exec: forall access p. Ref (Conn access) -> Statement access ZeroRows p Unit -> p -> [IO] Result Error Unit
-exec conn statement given = with-statement conn statement.sql statement.columns (\compiled -> run-once compiled statement given)
+exec conn statement given = with-statement conn statement.sql None (\compiled -> run-once compiled statement given)
 
 -- | Run an INSERT, UPDATE or DELETE, and return the number of rows that were changed by the
 -- statement itself. Rows that were changed by triggers and foreign keys aren't counted.
@@ -123,7 +127,7 @@ exec-count conn statement given = do
 -- | Run a statement once for each value in a list, up to the first error. In a transaction, this is
 -- the fast way to add many rows.
 exec-each: forall access p. Ref (Conn access) -> Statement access ZeroRows p Unit -> List p -> [IO] Result Error Unit
-exec-each conn statement all = with-statement conn statement.sql statement.columns (\compiled -> run-each compiled statement all)
+exec-each conn statement all = with-statement conn statement.sql None (\compiled -> run-each compiled statement all)
 
 run-each: forall access rows p. Ref Compiled -> Statement access rows p Unit -> List p -> [IO] Result Error Unit
 run-each compiled statement all = case all of
@@ -177,18 +181,18 @@ row-and-end compiled statement = do
       more <-? step compiled statement.sql
       if more then Err SeveralRows else Ok (Some one)
 
-each-row: forall a b. Ref Compiled -> String -> List String -> Reader a -> b -> (b -> a -> [IO] b) -> I64 -> [IO] Result Error b
+each-row: forall a b. Ref Compiled -> String -> Columns -> Reader a -> b -> (b -> a -> [IO] b) -> I64 -> [IO] Result Error b
 each-row compiled sql columns decode so-far combine left = if left > 0 then do
     found <-? step compiled sql
     if found then do
         one <-? read-row compiled sql columns decode
         after <- combine so-far one
-        each-row compiled sql [] decode after combine (wrapping-sub-i64 left 1)
+        each-row compiled sql None decode after combine (wrapping-sub-i64 left 1)
       else Ok so-far
   else Ok so-far
 
 -- | Read the next row, if there is one.
-next-row: forall a. Ref Compiled -> String -> List String -> Reader a -> [IO] Result Error (Option a)
+next-row: forall a. Ref Compiled -> String -> Columns -> Reader a -> [IO] Result Error (Option a)
 next-row compiled sql columns decode = do
   found <-? step compiled sql
   if found then do
@@ -196,8 +200,8 @@ next-row compiled sql columns decode = do
       Ok (Some one)
     else Ok None
 
--- | Read the current row. The list of columns is empty after the first one of a run.
-read-row: forall a. Ref Compiled -> String -> List String -> Reader a -> [IO] Result Error a
+-- | Read the current row. There are no `columns` after the first one of a run.
+read-row: forall a. Ref Compiled -> String -> Columns -> Reader a -> [IO] Result Error a
 read-row compiled sql columns decode = do
   _ <-? check-columns compiled sql columns
   decode (borrow (MkRow (address-of compiled)))
@@ -206,7 +210,7 @@ checked: I32 -> Ref Compiled -> String -> [IO] Result Error Unit
 checked code compiled sql = if code == 0 then Ok () else wrong compiled sql
 
 -- | Compile a statement or find a compiled one, use it, and return it to the cache.
-with-statement: forall access a. Ref (Conn access) -> String -> List String -> (forall (s: Region). Ref s Compiled -> [IO] Result Error a) -> [IO] Result Error a
+with-statement: forall access a. Ref (Conn access) -> String -> Columns -> (forall (s: Region). Ref s Compiled -> [IO] Result Error a) -> [IO] Result Error a
 with-statement conn sql columns act = do
   compiled <-? acquire (conn/raw conn) (conn/statements conn) sql
   outcome <- (do
@@ -222,23 +226,23 @@ with-statement conn sql columns act = do
 -- This is called before a run, so that nothing is written by a statement with other columns. If a
 -- table has changed since the last run, the statement is only compiled again in its first step, so
 -- it's also called before the first row is read.
-check-columns: Ref Compiled -> String -> List String -> [IO] Result Error Unit
+check-columns: Ref Compiled -> String -> Columns -> [IO] Result Error Unit
 check-columns compiled sql columns = case columns of
-  [] -> Ok ()
-  _ -> check-once compiled (\_ -> same-columns compiled sql columns 0)
+  None -> Ok ()
+  Some names -> check-once compiled (\_ -> same-columns compiled sql (names ()) 0)
 
-same-columns: Ref Compiled -> String -> List String -> I32 -> [IO] Result Error Unit
+same-columns: Ref Compiled -> String -> List (Option String) -> I32 -> [IO] Result Error Unit
 same-columns compiled sql expected at = case expected of
   [] -> do
     count <- ffi/column-count (address-of compiled)
     if at == count then Ok () else unfit sql (string/concat-all ["the number of columns should be ", number at, ", and is ", number count])
-  name : rest -> do
+  wanted : rest -> do
     address <- ffi/column-name (address-of compiled) at
     found <- ffi/text-at address
-    case found of
-      Some known | known == name || name == "" -> same-columns compiled sql rest (wrapping-add-i32 at 1)
-      Some known -> unfit sql (string/concat-all ["column ", number at, " should be \"", name, "\", and is \"", known, "\""])
-      None -> unfit sql (string/concat-all ["there is no column \"", name, "\""])
+    case (wanted, found) of
+      (Some name, None) -> unfit sql (string/concat-all ["there is no column \"", name, "\""])
+      (Some name, Some known) | known /= name -> unfit sql (string/concat-all ["column ", number at, " should be \"", name, "\", and is \"", known, "\""])
+      _ -> same-columns compiled sql rest (wrapping-add-i32 at 1)
 
 number: I32 -> String
 number count = string/from-i64 (i32-to-i64 count)
@@ -344,7 +348,7 @@ lent = 0
 -- read two queries side by side. The connection is borrowed until the cursor is closed, and the
 -- cursor is linear, so it has to be read to the end or closed.
 data %1 Cursor (r: Region) a
-  | MkCursor Compiled String (List String) (Reader a)
+  | MkCursor Compiled String Columns (Reader a)
 
 -- | The next step of a cursor. After `End` and `Broken`, the cursor is closed.
 data %1 Step (r: Region) a
@@ -368,7 +372,7 @@ next: forall (r: Region) a. Cursor r a %1 -> [IO] Step r a
 next (MkCursor compiled sql columns decode) = do
   found <- next-row (borrow compiled) sql columns decode
   case found of
-    Ok (Some one) -> Next one (MkCursor compiled sql [] decode)
+    Ok (Some one) -> Next one (MkCursor compiled sql None decode)
     Ok None -> do
       release compiled
       End

@@ -21,8 +21,8 @@ import sqlite/migration as migration
 import sqlite/row (Reader, Row, View)
 import sqlite/row as row
 import sqlite/statement (
-  AtMostOne, Broken, Cursor, End, ExactlyOne, ManyRows, Named, Next, Positional, Statement, Step,
-  Values, ZeroRows
+  AtMostOne, Broken, Columns, Cursor, End, ExactlyOne, ManyRows, Named, Next, Positional, Statement,
+  Step, Values, ZeroRows
 )
 import sqlite/statement as statement
 import sqlite/stored (Stored, from-stored, to-stored)
@@ -44,7 +44,7 @@ export error/message, error/explain
 export error/is-busy, error/is-constraint, error/is-interrupted, error/is-read-only, error/is-unique
 
 export Value (..), value/or-null
-export Statement (..), Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
+export Statement (..), Columns, Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
 export statement/dynamic, statement/dynamic-named, statement/command, statement/command-named
 export statement/query, statement/query-opt, statement/query-one, statement/query-unique
 export statement/query-fold, statement/query-each

@@ -1,20 +1,20 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE release (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL COLLATE by_number UNIQUE,\n  seconds REAL NOT NULL,\n  changed TEXT NOT NULL\n) STRICT;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE release (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL COLLATE by_number UNIQUE,\n  seconds REAL NOT NULL,\n  changed TEXT NOT NULL\n) STRICT;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
-    {"table_name":"release","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Release","value_name":"release","sql":"CREATE TABLE release (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL COLLATE by_number UNIQUE,\n  seconds REAL NOT NULL,\n  changed TEXT NOT NULL\n) STRICT"}
+    {"table_name":"release","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":"Release","value_name":"release","sql":"CREATE TABLE release (\n  id INTEGER PRIMARY KEY,\n  version TEXT NOT NULL COLLATE by_number UNIQUE,\n  seconds REAL NOT NULL,\n  changed TEXT NOT NULL\n) STRICT"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"release","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"release","ordinal":1,"column_name":"version","field_name":"version","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"release","ordinal":2,"column_name":"seconds","field_name":"seconds","declared_type":"REAL","holds":"REAL","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"release","ordinal":3,"column_name":"changed","field_name":"changed","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"release","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"release","ordinal":1,"column_name":"version","field_name":"version","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"release","ordinal":2,"column_name":"seconds","field_name":"seconds","declared_type":"REAL","holds":"REAL","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"release","ordinal":3,"column_name":"changed","field_name":"changed","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
-    {"index_name":"sqlite_autoindex_release_1","table_name":"release","is_unique":true,"is_partial":false,"origin":"unique","sql":""}
+    {"index_name":"sqlite_autoindex_release_1","table_name":"release","is_unique":true,"is_partial":false,"origin":"unique","sql":null}
   ],
   "SqliteIndexColumnFact": [
     {"index_name":"sqlite_autoindex_release_1","ordinal":0,"column_name":"version","is_descending":false,"collation":"by_number"}
@@ -22,34 +22,34 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"by_number","field_name":"by-number","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"split","field_name":"split","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"","type_name":"","is_nullable":false}
+    {"function_name":"by_number","field_name":"by-number","kind":"collation","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"median","field_name":"median","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"REAL","custom_type":null,"is_nullable":true},
+    {"function_name":"split","field_name":"split","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"ANY","custom_type":null,"is_nullable":true}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"by_number","ordinal":0,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"by_number","ordinal":1,"argument_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"median","ordinal":0,"argument_name":"","holds":"REAL","type_name":"","is_nullable":false},
-    {"function_name":"split","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"split","ordinal":1,"argument_name":"separator","holds":"TEXT","type_name":"","is_nullable":false}
+    {"function_name":"by_number","ordinal":0,"argument_name":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"by_number","ordinal":1,"argument_name":null,"holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"median","ordinal":0,"argument_name":null,"holds":"REAL","custom_type":null,"is_nullable":false},
+    {"function_name":"split","ordinal":0,"argument_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"split","ordinal":1,"argument_name":"separator","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [
-    {"function_name":"split","ordinal":0,"sql_name":"part","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"function_name":"split","ordinal":0,"sql_name":"part","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"since","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT version FROM release WHERE version >= :version ORDER BY version"},
-    {"statement_name":"usual-time","reads_only":true,"rows":"one","params_type":"","row_type":"","makes_row":false,"sql":"SELECT format('%.1f seconds', median(seconds)) FROM release"},
-    {"statement_name":"changes","reads_only":true,"rows":"many","params_type":"","row_type":"ChangesRow","makes_row":true,"sql":"SELECT part, count(*) AS releases\nFROM release, split(changed, ', ')\nGROUP BY part\nORDER BY releases DESC, part"}
+    {"statement_name":"since","reads_only":true,"rows":"many","params_record":null,"row_record":null,"makes_row":false,"sql":"SELECT version FROM release WHERE version >= :version ORDER BY version"},
+    {"statement_name":"usual-time","reads_only":true,"rows":"one","params_record":null,"row_record":null,"makes_row":false,"sql":"SELECT format('%.1f seconds', median(seconds)) FROM release"},
+    {"statement_name":"changes","reads_only":true,"rows":"many","params_record":null,"row_record":"ChangesRow","makes_row":true,"sql":"SELECT part, count(*) AS releases\nFROM release, split(changed, ', ')\nGROUP BY part\nORDER BY releases DESC, part"}
   ],
   "SqliteParameterFact": [
-    {"statement_name":"since","ordinal":0,"sql_name":":version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"statement_name":"since","ordinal":0,"sql_name":":version","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteResultFact": [
-    {"statement_name":"since","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"usual-time","ordinal":0,"sql_name":"","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"changes","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"changes","ordinal":1,"sql_name":"releases","field_name":"releases","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"statement_name":"since","ordinal":0,"sql_name":"version","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"usual-time","ordinal":0,"sql_name":null,"field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"changes","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"changes","ordinal":1,"sql_name":"releases","field_name":"releases","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ]
 }

@@ -1,18 +1,18 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"-- The days on which somebody did something.\nCREATE TABLE habit (\n  name TEXT NOT NULL,\n  day TEXT NOT NULL,\n  PRIMARY KEY (name, day)\n) STRICT, WITHOUT ROWID;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"-- The days on which somebody did something.\nCREATE TABLE habit (\n  name TEXT NOT NULL,\n  day TEXT NOT NULL,\n  PRIMARY KEY (name, day)\n) STRICT, WITHOUT ROWID;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
-    {"table_name":"habit","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"habit","sql":"CREATE TABLE habit (\n  name TEXT NOT NULL,\n  day TEXT NOT NULL,\n  PRIMARY KEY (name, day)\n) STRICT, WITHOUT ROWID"}
+    {"table_name":"habit","kind":"table","is_strict":true,"has_rowid":false,"types_prefix":null,"value_name":"habit","sql":"CREATE TABLE habit (\n  name TEXT NOT NULL,\n  day TEXT NOT NULL,\n  PRIMARY KEY (name, day)\n) STRICT, WITHOUT ROWID"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"habit","ordinal":0,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"habit","ordinal":1,"column_name":"day","field_name":"day","declared_type":"TEXT","holds":"TEXT","type_name":"Date","is_nullable":false,"key_position":2,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"habit","ordinal":0,"column_name":"name","field_name":"name","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"habit","ordinal":1,"column_name":"day","field_name":"day","declared_type":"TEXT","holds":"TEXT","custom_type":"Date","is_nullable":false,"key_position":2,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
-    {"index_name":"sqlite_autoindex_habit_1","table_name":"habit","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+    {"index_name":"sqlite_autoindex_habit_1","table_name":"habit","is_unique":true,"is_partial":false,"origin":"primary key","sql":null}
   ],
   "SqliteIndexColumnFact": [
     {"index_name":"sqlite_autoindex_habit_1","ordinal":0,"column_name":"name","is_descending":false,"collation":"BINARY"},
@@ -21,29 +21,29 @@
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"streak","field_name":"streak","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"streak","ordinal":0,"argument_name":"day","holds":"TEXT","type_name":"Date","is_nullable":false}
+    {"function_name":"streak","ordinal":0,"argument_name":"day","holds":"TEXT","custom_type":"Date","is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"add-day","reads_only":false,"rows":"none","params_type":"AddDayParams","row_type":"","makes_row":false,"sql":"INSERT INTO habit (name, day) VALUES (:name, :day)"},
-    {"statement_name":"streaks","reads_only":true,"rows":"many","params_type":"","row_type":"StreaksRow","makes_row":true,"sql":"SELECT name, count(*) AS days, streak(day ORDER BY day) AS longest\nFROM habit\nGROUP BY name\nORDER BY longest DESC"},
-    {"statement_name":"day-by-day","reads_only":true,"rows":"many","params_type":"","row_type":"DayByDayRow","makes_row":true,"sql":"SELECT day, streak(day) OVER (ORDER BY day) AS longest FROM habit WHERE name = :name"}
+    {"statement_name":"add-day","reads_only":false,"rows":"none","params_record":"AddDayParams","row_record":null,"makes_row":false,"sql":"INSERT INTO habit (name, day) VALUES (:name, :day)"},
+    {"statement_name":"streaks","reads_only":true,"rows":"many","params_record":null,"row_record":"StreaksRow","makes_row":true,"sql":"SELECT name, count(*) AS days, streak(day ORDER BY day) AS longest\nFROM habit\nGROUP BY name\nORDER BY longest DESC"},
+    {"statement_name":"day-by-day","reads_only":true,"rows":"many","params_record":null,"row_record":"DayByDayRow","makes_row":true,"sql":"SELECT day, streak(day) OVER (ORDER BY day) AS longest FROM habit WHERE name = :name"}
   ],
   "SqliteParameterFact": [
-    {"statement_name":"add-day","ordinal":0,"sql_name":":name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"add-day","ordinal":1,"sql_name":":day","field_name":"day","holds":"TEXT","type_name":"Date","is_nullable":false},
-    {"statement_name":"day-by-day","ordinal":0,"sql_name":":name","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"statement_name":"add-day","ordinal":0,"sql_name":":name","field_name":"name","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"add-day","ordinal":1,"sql_name":":day","field_name":"day","holds":"TEXT","custom_type":"Date","is_nullable":false},
+    {"statement_name":"day-by-day","ordinal":0,"sql_name":":name","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteResultFact": [
-    {"statement_name":"streaks","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"streaks","ordinal":1,"sql_name":"days","field_name":"days","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"streaks","ordinal":2,"sql_name":"longest","field_name":"longest","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"day-by-day","ordinal":0,"sql_name":"day","field_name":"day","holds":"TEXT","type_name":"Date","is_nullable":false},
-    {"statement_name":"day-by-day","ordinal":1,"sql_name":"longest","field_name":"longest","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"statement_name":"streaks","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"streaks","ordinal":1,"sql_name":"days","field_name":"days","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"streaks","ordinal":2,"sql_name":"longest","field_name":"longest","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"day-by-day","ordinal":0,"sql_name":"day","field_name":"day","holds":"TEXT","custom_type":"Date","is_nullable":false},
+    {"statement_name":"day-by-day","ordinal":1,"sql_name":"longest","field_name":"longest","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ]
 }

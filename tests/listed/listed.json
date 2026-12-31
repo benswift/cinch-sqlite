@@ -1,25 +1,25 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL,\n  tags TEXT\n) STRICT;\n\nCREATE TABLE tag (\n  note INTEGER NOT NULL REFERENCES note (id),\n  tag TEXT NOT NULL,\n  PRIMARY KEY (note, tag)\n) STRICT, WITHOUT ROWID;\n\nCREATE TRIGGER note_tags AFTER INSERT ON note BEGIN\n  INSERT INTO tag SELECT new.id, part FROM split(new.tags, ' ') WHERE true ON CONFLICT DO NOTHING;\nEND;\n\nCREATE VIEW word_in AS SELECT note.id, word.word FROM note, words(note.body) AS word;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL,\n  tags TEXT\n) STRICT;\n\nCREATE TABLE tag (\n  note INTEGER NOT NULL REFERENCES note (id),\n  tag TEXT NOT NULL,\n  PRIMARY KEY (note, tag)\n) STRICT, WITHOUT ROWID;\n\nCREATE TRIGGER note_tags AFTER INSERT ON note BEGIN\n  INSERT INTO tag SELECT new.id, part FROM split(new.tags, ' ') WHERE true ON CONFLICT DO NOTHING;\nEND;\n\nCREATE VIEW word_in AS SELECT note.id, word.word FROM note, words(note.body) AS word;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
-    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_name":"Note","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL,\n  tags TEXT\n) STRICT"},
-    {"table_name":"tag","kind":"table","is_strict":true,"has_rowid":false,"types_name":"","value_name":"tag","sql":"CREATE TABLE tag (\n  note INTEGER NOT NULL REFERENCES note (id),\n  tag TEXT NOT NULL,\n  PRIMARY KEY (note, tag)\n) STRICT, WITHOUT ROWID"},
-    {"table_name":"word_in","kind":"view","is_strict":false,"has_rowid":false,"types_name":"","value_name":"word-in","sql":"CREATE VIEW word_in AS SELECT note.id, word.word FROM note, words(note.body) AS word"}
+    {"table_name":"note","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":"Note","value_name":"note","sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL,\n  tags TEXT\n) STRICT"},
+    {"table_name":"tag","kind":"table","is_strict":true,"has_rowid":false,"types_prefix":null,"value_name":"tag","sql":"CREATE TABLE tag (\n  note INTEGER NOT NULL REFERENCES note (id),\n  tag TEXT NOT NULL,\n  PRIMARY KEY (note, tag)\n) STRICT, WITHOUT ROWID"},
+    {"table_name":"word_in","kind":"view","is_strict":false,"has_rowid":false,"types_prefix":null,"value_name":"word-in","sql":"CREATE VIEW word_in AS SELECT note.id, word.word FROM note, words(note.body) AS word"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"note","ordinal":1,"column_name":"body","field_name":"body","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"note","ordinal":2,"column_name":"tags","field_name":"tags","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"tag","ordinal":0,"column_name":"note","field_name":"note","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"tag","ordinal":1,"column_name":"tag","field_name":"tag","declared_type":"TEXT","holds":"TEXT","type_name":"","is_nullable":false,"key_position":2,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"word_in","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"word_in","ordinal":1,"column_name":"word","field_name":"word","declared_type":"TEXT","holds":"","type_name":"","is_nullable":true,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"note","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":1,"column_name":"body","field_name":"body","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"note","ordinal":2,"column_name":"tags","field_name":"tags","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":true,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"tag","ordinal":0,"column_name":"note","field_name":"note","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"tag","ordinal":1,"column_name":"tag","field_name":"tag","declared_type":"TEXT","holds":"TEXT","custom_type":null,"is_nullable":false,"key_position":2,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"word_in","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"ANY","custom_type":null,"is_nullable":true,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"word_in","ordinal":1,"column_name":"word","field_name":"word","declared_type":"TEXT","holds":"ANY","custom_type":null,"is_nullable":true,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [
-    {"index_name":"sqlite_autoindex_tag_1","table_name":"tag","is_unique":true,"is_partial":false,"origin":"primary key","sql":""}
+    {"index_name":"sqlite_autoindex_tag_1","table_name":"tag","is_unique":true,"is_partial":false,"origin":"primary key","sql":null}
   ],
   "SqliteIndexColumnFact": [
     {"index_name":"sqlite_autoindex_tag_1","ordinal":0,"column_name":"note","is_descending":false,"collation":"BINARY"},
@@ -32,69 +32,69 @@
     {"type_name":"Mood","named_for":"rated"}
   ],
   "SqliteFunctionFact": [
-    {"function_name":"split","field_name":"split","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_type":"SplitRow","holds":"","type_name":"","is_nullable":false},
-    {"function_name":"words","field_name":"words","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"","type_name":"","is_nullable":false},
-    {"function_name":"rated","field_name":"rated","kind":"table","is_pure":true,"can_fail":true,"repeats":false,"row_type":"RatedRow","holds":"","type_name":"","is_nullable":false},
-    {"function_name":"files","field_name":"files","kind":"table","is_pure":false,"can_fail":true,"repeats":false,"row_type":"FilesRow","holds":"","type_name":"","is_nullable":false},
-    {"function_name":"now","field_name":"now","kind":"table","is_pure":false,"can_fail":false,"repeats":false,"row_type":"","holds":"","type_name":"","is_nullable":false}
+    {"function_name":"split","field_name":"split","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_record":"SplitRow","holds":"ANY","custom_type":null,"is_nullable":true},
+    {"function_name":"words","field_name":"words","kind":"table","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"ANY","custom_type":null,"is_nullable":true},
+    {"function_name":"rated","field_name":"rated","kind":"table","is_pure":true,"can_fail":true,"repeats":false,"row_record":"RatedRow","holds":"ANY","custom_type":null,"is_nullable":true},
+    {"function_name":"files","field_name":"files","kind":"table","is_pure":false,"can_fail":true,"repeats":false,"row_record":"FilesRow","holds":"ANY","custom_type":null,"is_nullable":true},
+    {"function_name":"now","field_name":"now","kind":"table","is_pure":false,"can_fail":false,"repeats":false,"row_record":null,"holds":"ANY","custom_type":null,"is_nullable":true}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"split","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"split","ordinal":1,"argument_name":"separator","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"words","ordinal":0,"argument_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"rated","ordinal":0,"argument_name":"mood","holds":"TEXT","type_name":"Mood","is_nullable":false},
-    {"function_name":"rated","ordinal":1,"argument_name":"from","holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"files","ordinal":0,"argument_name":"folder","holds":"TEXT","type_name":"","is_nullable":false}
+    {"function_name":"split","ordinal":0,"argument_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"split","ordinal":1,"argument_name":"separator","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"words","ordinal":0,"argument_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"rated","ordinal":0,"argument_name":"mood","holds":"TEXT","custom_type":"Mood","is_nullable":false},
+    {"function_name":"rated","ordinal":1,"argument_name":"from","holds":"REAL","custom_type":null,"is_nullable":true},
+    {"function_name":"files","ordinal":0,"argument_name":"folder","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [
-    {"function_name":"split","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"split","ordinal":1,"sql_name":"position","field_name":"position","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"words","ordinal":0,"sql_name":"word","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"rated","ordinal":0,"sql_name":"mood","field_name":"mood","holds":"TEXT","type_name":"Mood","is_nullable":false},
-    {"function_name":"rated","ordinal":1,"sql_name":"day","field_name":"day","holds":"TEXT","type_name":"Date","is_nullable":true},
-    {"function_name":"rated","ordinal":2,"sql_name":"score","field_name":"score","holds":"REAL","type_name":"","is_nullable":false},
-    {"function_name":"rated","ordinal":3,"sql_name":"raw","field_name":"raw","holds":"ANY","type_name":"","is_nullable":false},
-    {"function_name":"rated","ordinal":4,"sql_name":"done","field_name":"done","holds":"INTEGER","type_name":"Bool","is_nullable":false},
-    {"function_name":"files","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","type_name":"","is_nullable":false},
-    {"function_name":"files","ordinal":1,"sql_name":"size","field_name":"size","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"function_name":"now","ordinal":0,"sql_name":"seconds","field_name":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"split","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"split","ordinal":1,"sql_name":"position","field_name":"position","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"words","ordinal":0,"sql_name":"word","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"rated","ordinal":0,"sql_name":"mood","field_name":"mood","holds":"TEXT","custom_type":"Mood","is_nullable":false},
+    {"function_name":"rated","ordinal":1,"sql_name":"day","field_name":"day","holds":"TEXT","custom_type":"Date","is_nullable":true},
+    {"function_name":"rated","ordinal":2,"sql_name":"score","field_name":"score","holds":"REAL","custom_type":null,"is_nullable":false},
+    {"function_name":"rated","ordinal":3,"sql_name":"raw","field_name":"raw","holds":"ANY","custom_type":null,"is_nullable":false},
+    {"function_name":"rated","ordinal":4,"sql_name":"done","field_name":"done","holds":"INTEGER","custom_type":"Bool","is_nullable":false},
+    {"function_name":"files","ordinal":0,"sql_name":"name","field_name":"name","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"function_name":"files","ordinal":1,"sql_name":"size","field_name":"size","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"function_name":"now","ordinal":0,"sql_name":"seconds","field_name":"","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"tags","reads_only":true,"rows":"many","params_type":"","row_type":"TagsRow","makes_row":true,"sql":"SELECT tag, count(*) AS notes FROM tag GROUP BY tag ORDER BY tag"},
-    {"statement_name":"parts","reads_only":true,"rows":"many","params_type":"PartsParams","row_type":"SplitRow","makes_row":false,"sql":"SELECT * FROM split(:text, :separator)"},
-    {"statement_name":"notes-with","reads_only":true,"rows":"many","params_type":"","row_type":"NotesWithRow","makes_row":true,"sql":"SELECT id, word FROM word_in WHERE word NOT IN words(:without) ORDER BY id, word"},
-    {"statement_name":"first-tag","reads_only":true,"rows":"many","params_type":"","row_type":"FirstTagRow","makes_row":true,"sql":"SELECT note.id, s.part, s.rowid AS at FROM note LEFT JOIN split(note.tags, ' ') AS s ON s.position = 1 ORDER BY note.id"},
-    {"statement_name":"as-rated","reads_only":true,"rows":"many","params_type":"AsRatedParams","row_type":"AsRatedRow","makes_row":true,"sql":"SELECT * FROM rated(:mood, :since)"},
-    {"statement_name":"in-folder","reads_only":true,"rows":"one","params_type":"","row_type":"InFolderRow","makes_row":true,"sql":"SELECT sum(size) AS size, count(*) AS files FROM files(:folder)"},
-    {"statement_name":"ticks","reads_only":true,"rows":"many","params_type":"","row_type":"","makes_row":false,"sql":"SELECT seconds FROM now()"}
+    {"statement_name":"tags","reads_only":true,"rows":"many","params_record":null,"row_record":"TagsRow","makes_row":true,"sql":"SELECT tag, count(*) AS notes FROM tag GROUP BY tag ORDER BY tag"},
+    {"statement_name":"parts","reads_only":true,"rows":"many","params_record":"PartsParams","row_record":"SplitRow","makes_row":false,"sql":"SELECT * FROM split(:text, :separator)"},
+    {"statement_name":"notes-with","reads_only":true,"rows":"many","params_record":null,"row_record":"NotesWithRow","makes_row":true,"sql":"SELECT id, word FROM word_in WHERE word NOT IN words(:without) ORDER BY id, word"},
+    {"statement_name":"first-tag","reads_only":true,"rows":"many","params_record":null,"row_record":"FirstTagRow","makes_row":true,"sql":"SELECT note.id, s.part, s.rowid AS at FROM note LEFT JOIN split(note.tags, ' ') AS s ON s.position = 1 ORDER BY note.id"},
+    {"statement_name":"as-rated","reads_only":true,"rows":"many","params_record":"AsRatedParams","row_record":"AsRatedRow","makes_row":true,"sql":"SELECT * FROM rated(:mood, :since)"},
+    {"statement_name":"in-folder","reads_only":true,"rows":"one","params_record":null,"row_record":"InFolderRow","makes_row":true,"sql":"SELECT sum(size) AS size, count(*) AS files FROM files(:folder)"},
+    {"statement_name":"ticks","reads_only":true,"rows":"many","params_record":null,"row_record":null,"makes_row":false,"sql":"SELECT seconds FROM now()"}
   ],
   "SqliteParameterFact": [
-    {"statement_name":"parts","ordinal":0,"sql_name":":text","field_name":"text","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"parts","ordinal":1,"sql_name":":separator","field_name":"separator","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"notes-with","ordinal":0,"sql_name":":without","field_name":"","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"as-rated","ordinal":0,"sql_name":":mood","field_name":"mood","holds":"TEXT","type_name":"Mood","is_nullable":false},
-    {"statement_name":"as-rated","ordinal":1,"sql_name":":since","field_name":"since","holds":"REAL","type_name":"","is_nullable":true},
-    {"statement_name":"in-folder","ordinal":0,"sql_name":":folder","field_name":"","holds":"TEXT","type_name":"","is_nullable":false}
+    {"statement_name":"parts","ordinal":0,"sql_name":":text","field_name":"text","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"parts","ordinal":1,"sql_name":":separator","field_name":"separator","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"notes-with","ordinal":0,"sql_name":":without","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"as-rated","ordinal":0,"sql_name":":mood","field_name":"mood","holds":"TEXT","custom_type":"Mood","is_nullable":false},
+    {"statement_name":"as-rated","ordinal":1,"sql_name":":since","field_name":"since","holds":"REAL","custom_type":null,"is_nullable":true},
+    {"statement_name":"in-folder","ordinal":0,"sql_name":":folder","field_name":"","holds":"TEXT","custom_type":null,"is_nullable":false}
   ],
   "SqliteResultFact": [
-    {"statement_name":"tags","ordinal":0,"sql_name":"tag","field_name":"tag","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"tags","ordinal":1,"sql_name":"notes","field_name":"notes","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"parts","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"parts","ordinal":1,"sql_name":"position","field_name":"position","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"notes-with","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"notes-with","ordinal":1,"sql_name":"word","field_name":"word","holds":"TEXT","type_name":"","is_nullable":false},
-    {"statement_name":"first-tag","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"first-tag","ordinal":1,"sql_name":"part","field_name":"part","holds":"TEXT","type_name":"","is_nullable":true},
-    {"statement_name":"first-tag","ordinal":2,"sql_name":"at","field_name":"at","holds":"INTEGER","type_name":"","is_nullable":true},
-    {"statement_name":"as-rated","ordinal":0,"sql_name":"mood","field_name":"mood","holds":"TEXT","type_name":"Mood","is_nullable":false},
-    {"statement_name":"as-rated","ordinal":1,"sql_name":"day","field_name":"day","holds":"TEXT","type_name":"Date","is_nullable":true},
-    {"statement_name":"as-rated","ordinal":2,"sql_name":"score","field_name":"score","holds":"REAL","type_name":"","is_nullable":false},
-    {"statement_name":"as-rated","ordinal":3,"sql_name":"raw","field_name":"raw","holds":"ANY","type_name":"","is_nullable":true},
-    {"statement_name":"as-rated","ordinal":4,"sql_name":"done","field_name":"done","holds":"INTEGER","type_name":"Bool","is_nullable":false},
-    {"statement_name":"in-folder","ordinal":0,"sql_name":"size","field_name":"size","holds":"INTEGER","type_name":"","is_nullable":true},
-    {"statement_name":"in-folder","ordinal":1,"sql_name":"files","field_name":"files","holds":"INTEGER","type_name":"","is_nullable":false},
-    {"statement_name":"ticks","ordinal":0,"sql_name":"seconds","field_name":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"statement_name":"tags","ordinal":0,"sql_name":"tag","field_name":"tag","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"tags","ordinal":1,"sql_name":"notes","field_name":"notes","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"parts","ordinal":0,"sql_name":"part","field_name":"part","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"parts","ordinal":1,"sql_name":"position","field_name":"position","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"notes-with","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"notes-with","ordinal":1,"sql_name":"word","field_name":"word","holds":"TEXT","custom_type":null,"is_nullable":false},
+    {"statement_name":"first-tag","ordinal":0,"sql_name":"id","field_name":"id","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"first-tag","ordinal":1,"sql_name":"part","field_name":"part","holds":"TEXT","custom_type":null,"is_nullable":true},
+    {"statement_name":"first-tag","ordinal":2,"sql_name":"at","field_name":"at","holds":"INTEGER","custom_type":null,"is_nullable":true},
+    {"statement_name":"as-rated","ordinal":0,"sql_name":"mood","field_name":"mood","holds":"TEXT","custom_type":"Mood","is_nullable":false},
+    {"statement_name":"as-rated","ordinal":1,"sql_name":"day","field_name":"day","holds":"TEXT","custom_type":"Date","is_nullable":true},
+    {"statement_name":"as-rated","ordinal":2,"sql_name":"score","field_name":"score","holds":"REAL","custom_type":null,"is_nullable":false},
+    {"statement_name":"as-rated","ordinal":3,"sql_name":"raw","field_name":"raw","holds":"ANY","custom_type":null,"is_nullable":true},
+    {"statement_name":"as-rated","ordinal":4,"sql_name":"done","field_name":"done","holds":"INTEGER","custom_type":"Bool","is_nullable":false},
+    {"statement_name":"in-folder","ordinal":0,"sql_name":"size","field_name":"size","holds":"INTEGER","custom_type":null,"is_nullable":true},
+    {"statement_name":"in-folder","ordinal":1,"sql_name":"files","field_name":"files","holds":"INTEGER","custom_type":null,"is_nullable":false},
+    {"statement_name":"ticks","ordinal":0,"sql_name":"seconds","field_name":"","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ]
 }

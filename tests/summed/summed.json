@@ -1,38 +1,38 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE visit (id INTEGER PRIMARY KEY, seconds REAL NOT NULL, pages INTEGER NOT NULL) STRICT;\n"}
+    {"format":4,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE visit (id INTEGER PRIMARY KEY, seconds REAL NOT NULL, pages INTEGER NOT NULL) STRICT;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],
   "SqliteTableFact": [
-    {"table_name":"visit","kind":"table","is_strict":true,"has_rowid":true,"types_name":"","value_name":"visit","sql":"CREATE TABLE visit (id INTEGER PRIMARY KEY, seconds REAL NOT NULL, pages INTEGER NOT NULL) STRICT"}
+    {"table_name":"visit","kind":"table","is_strict":true,"has_rowid":true,"types_prefix":null,"value_name":"visit","sql":"CREATE TABLE visit (id INTEGER PRIMARY KEY, seconds REAL NOT NULL, pages INTEGER NOT NULL) STRICT"}
   ],
   "SqliteColumnFact": [
-    {"table_name":"visit","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":1,"numbers_rows":true,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"visit","ordinal":1,"column_name":"seconds","field_name":"seconds","declared_type":"REAL","holds":"REAL","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false},
-    {"table_name":"visit","ordinal":2,"column_name":"pages","field_name":"pages","declared_type":"INTEGER","holds":"INTEGER","type_name":"","is_nullable":false,"key_position":0,"numbers_rows":false,"has_default":false,"default_sql":"","is_generated":false,"is_hidden":false}
+    {"table_name":"visit","ordinal":0,"column_name":"id","field_name":"id","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":1,"numbers_rows":true,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"visit","ordinal":1,"column_name":"seconds","field_name":"seconds","declared_type":"REAL","holds":"REAL","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false},
+    {"table_name":"visit","ordinal":2,"column_name":"pages","field_name":"pages","declared_type":"INTEGER","holds":"INTEGER","custom_type":null,"is_nullable":false,"key_position":0,"numbers_rows":false,"default_sql":null,"is_generated":false,"is_hidden":false}
   ],
   "SqliteIndexFact": [],
   "SqliteIndexColumnFact": [],
   "SqliteForeignKeyFact": [],
   "SqliteTypeFact": [],
   "SqliteFunctionFact": [
-    {"function_name":"middle","field_name":"middle","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"REAL","type_name":"","is_nullable":true},
-    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_type":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"middle","field_name":"middle","kind":"group","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"REAL","custom_type":null,"is_nullable":true},
+    {"function_name":"total_of","field_name":"total-of","kind":"window","is_pure":true,"can_fail":false,"repeats":false,"row_record":null,"holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteArgumentFact": [
-    {"function_name":"middle","ordinal":0,"argument_name":"","holds":"REAL","type_name":"","is_nullable":false},
-    {"function_name":"total_of","ordinal":0,"argument_name":"","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"function_name":"middle","ordinal":0,"argument_name":null,"holds":"REAL","custom_type":null,"is_nullable":false},
+    {"function_name":"total_of","ordinal":0,"argument_name":null,"holds":"INTEGER","custom_type":null,"is_nullable":false}
   ],
   "SqliteFunctionColumnFact": [],
   "SqliteEnumFact": [],
   "SqliteEnumValueFact": [],
   "SqliteStatementFact": [
-    {"statement_name":"usual","reads_only":true,"rows":"one","params_type":"","row_type":"UsualRow","makes_row":true,"sql":"SELECT middle(seconds) AS seconds, total_of(pages) AS pages FROM visit"}
+    {"statement_name":"usual","reads_only":true,"rows":"one","params_record":null,"row_record":"UsualRow","makes_row":true,"sql":"SELECT middle(seconds) AS seconds, total_of(pages) AS pages FROM visit"}
   ],
   "SqliteParameterFact": [],
   "SqliteResultFact": [
-    {"statement_name":"usual","ordinal":0,"sql_name":"seconds","field_name":"seconds","holds":"REAL","type_name":"","is_nullable":true},
-    {"statement_name":"usual","ordinal":1,"sql_name":"pages","field_name":"pages","holds":"INTEGER","type_name":"","is_nullable":false}
+    {"statement_name":"usual","ordinal":0,"sql_name":"seconds","field_name":"seconds","holds":"REAL","custom_type":null,"is_nullable":true},
+    {"statement_name":"usual","ordinal":1,"sql_name":"pages","field_name":"pages","holds":"INTEGER","custom_type":null,"is_nullable":false}
   ]
 }

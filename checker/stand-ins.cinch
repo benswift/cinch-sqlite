@@ -16,7 +16,6 @@ import data/machine
 import data/nat as nat
 import data/option as option
 import data/string as string
-import text/scan as scan
 import text/show (show)
 
 import checker/functions (
@@ -260,27 +259,30 @@ foreign export ccall "cinch_export_sqlite_rows_drop" rows-drop: I64 -> [IO] Unit
 
 -- | The data for stand-ins, from the functions in the text of a snapshot.
 declared-in: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Declared)
-declared-in db snapshot = sqlite/query db (sqlite/dynamic """
-  SELECT f.value ->> 'function_name', f.value ->> 'holds', f.value ->> 'type_name', f.value ->> 'is_pure', f.value ->> 'repeats',
-    ifnull(f.value ->> 'kind', 'row'),
-    (SELECT count(*) FROM json_each(?1, '$.SqliteArgumentFact') a WHERE a.value ->> 'function_name' = f.value ->> 'function_name'),
-    (SELECT group_concat((c.value ->> 'sql_name') || ' ' || (c.value ->> 'holds') || ' ' || (c.value ->> 'type_name'))
-      FROM json_each(?1, '$.SqliteFunctionColumnFact') c WHERE c.value ->> 'function_name' = f.value ->> 'function_name')
-  FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionFact') f
-  """ (\row -> do
-  name <-? sqlite/text row 0
-  holds <-? sqlite/text row 1
-  type-of <-? sqlite/text row 2
-  is-pure <-? sqlite/integer row 3
-  repeats <-? sqlite/integer row 4
-  kind <-? sqlite/text row 5
-  count <-? sqlite/integer row 6
-  listed <-? sqlite/nullable sqlite/text row 7
-  let
-    gives = held-as holds type-of
-    arguments = list/replicate (option/from 0 (nat/checked-from-i64 count)) (Argument { label = None, held = gives })
-    columns = option/maybe [] (\all -> map column-in (scan/string-split-on "," all)) listed
-  Ok (Declared { name, kind = kind-called kind, arguments, repeats = repeats == 1, gives, columns, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
+declared-in db snapshot = do
+  columns <-? sqlite/query db (sqlite/dynamic """
+    SELECT value ->> 'holds', value ->> 'custom_type', value ->> 'function_name', value ->> 'sql_name'
+    FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionColumnFact')
+    """ (\row -> do
+    held <-? held-in row
+    function <-? sqlite/text row 2
+    name <-? sqlite/text row 3
+    Ok (function, Argument { label = Some name, held }))) [Text snapshot]
+  sqlite/query db (sqlite/dynamic """
+    SELECT f.value ->> 'holds', f.value ->> 'custom_type', f.value ->> 'function_name', f.value ->> 'kind', f.value ->> 'is_pure', f.value ->> 'repeats',
+      (SELECT count(*) FROM json_each(?1, '$.SqliteArgumentFact') a WHERE a.value ->> 'function_name' = f.value ->> 'function_name')
+    FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteFunctionFact') f
+    """ (\row -> do
+    gives <-? held-in row
+    name <-? sqlite/text row 2
+    kind <-? sqlite/text row 3
+    is-pure <-? sqlite/integer row 4
+    repeats <-? sqlite/integer row 5
+    count <-? sqlite/integer row 6
+    let
+      arguments = list/replicate (option/from 0 (nat/checked-from-i64 count)) (Argument { label = None, held = gives })
+      its-own = list/filter-map (\(function, one) -> if function == name then Some one else None) columns
+    Ok (Declared { name, kind = kind-called kind, arguments, repeats = repeats == 1, gives, columns = its-own, is-pure = is-pure == 1, can-fail = False }))) [Text snapshot]
 
 kind-called: String -> Kind
 kind-called name = case name of
@@ -290,14 +292,12 @@ kind-called name = case name of
   "table" -> OfTable
   _ -> OfRow
 
-held-as: (holds: String) -> (type-of: String) -> Held
-held-as holds type-of = Held { holds = option/from Anything (class-named holds), typed = if type-of == "" then None else Some type-of, nullable = False }
-
--- | A column as `word TEXT Slug`.
-column-in: String -> Argument
-column-in text = case scan/string-words text of
-  name : holds : type-of -> Argument { label = Some name, held = held-as holds (string/concat-all type-of) }
-  _ -> Argument { label = None, held = held-as "" "" }
+-- | How a value is stored, from the first two columns.
+held-in: Ref Row -> [IO] Result Error Held
+held-in row = do
+  holds <-? sqlite/text row 0
+  typed <-? sqlite/nullable sqlite/text row 1
+  Ok (Held { holds = option/from Anything (class-named holds), typed, nullable = False })
 
 -- | An addition to the message about some SQL in which functions are called.
 stood-in: List Declared -> String -> String

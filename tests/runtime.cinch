@@ -132,7 +132,7 @@ shape db = do
   mistaken <- ask "DELETE FROM persons"
   left <-? count db "person"
   let
-    expecting columns = Statement { sql = "SELECT * FROM person", columns, encode = \_ -> sqlite/Positional [], decode = \_ -> Ok () }
+    expecting names = Statement { sql = "SELECT * FROM person", columns = Some (\_ -> map Some names), encode = \_ -> sqlite/Positional [], decode = \_ -> Ok () }
   _ <-? sqlite/exec-script db "INSERT INTO person (name) VALUES ('Ada')"
   _ <-? sqlite/query db (expecting ["id", "name"]) ()
   _ <-? sqlite/exec-script db "ALTER TABLE person ADD COLUMN nick TEXT"

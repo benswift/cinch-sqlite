@@ -34,8 +34,8 @@ export bindings
 
 -- | A field of a record, or a single value.
 data Field =
-  { sql: String
-  -- ^ the name in SQL, or an empty string if it's only the text of an expression
+  { sql: Option String
+  -- ^ the name in SQL, if it's more than the text of an expression
   , field: String
   -- ^ empty for a single value
   , held: Held
@@ -123,7 +123,7 @@ function-binding one =
     , gives = if is-record then gives else map (\column -> Field { ..column, field = "" }) gives }
 
 column-field: Argument -> Option Field
-column-field column = option/map (\name -> Field { sql = name, field = field-name name, held = column.held }) column.label
+column-field column = option/map (\name -> Field { sql = Some name, field = field-name name, held = column.held }) column.label
 
 row-of: Function-binding -> Option String
 row-of one = one.row
@@ -198,7 +198,7 @@ table-row binding = case binding.base of
 
 row-field: (Column, String) -> Option Field
 row-field (column, field) = case schema/holds column of
-  Some holds | not column.hidden -> Some (Field { sql = column.name, field, held = Held { holds, typed = (schema/taken column).typed, nullable = column.value.null } })
+  Some holds | not column.hidden -> Some (Field { sql = Some column.name, field, held = Held { holds, typed = (schema/taken column).typed, nullable = column.value.null } })
   _ -> None
 
 -- Statements
@@ -222,8 +222,8 @@ statement-binding db syntax scope asked =
             takes = parameters scope statement asked.takes description.parameters
             (columns, rows) = known (with-types scope takes.types) statement description
             (outcomes, wrong-gives) = decided columns asked.gives
-            gives = map (\one -> Field { sql = one.name, field = field-name one.name, held = one.held }) outcomes
-            problems = misuses (with-types scope takes.types) statement <> takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed gives <> same-field "columns" gives else [])
+            gives = map (\one -> Field { sql = if is-plain one.name then Some one.name else None, field = field-name one.name, held = one.held }) outcomes
+            problems = misuses (with-types scope takes.types) statement <> takes.problems <> wrong-gives <> (if list/is-empty wrong-gives then unnamed (map (\one -> one.name) outcomes) <> same-field "columns" gives else [])
               <> (case fixed of
                 Ok names -> map left-behind names
                 Err failed -> [with-hint scope.schema.functions failed])
@@ -233,7 +233,7 @@ statement-binding db syntax scope asked =
               { name = asked.name, place = asked.place, sql = asked.sql, reads-only = description.reads-only, makes-row = True
               , takes = if list/length takes.fields > 1 then takes.fields else map (\one -> Field { ..one, field = "" }) takes.fields
               , params = if list/length takes.fields > 1 then Some (type-name asked.name <> "Params") else None
-              , gives = map (\one -> Field { ..one, sql = if is-plain one.sql then one.sql else "", field = if is-record then one.field else "" }) gives
+              , gives = if is-record then gives else map (\one -> Field { ..one, field = "" }) gives
               , rows, row = if is-record then Some (begins <> "Row") else None
               })
             else Err (map wrong (list/nub problems))
@@ -279,14 +279,14 @@ parameter-field: Bool -> List Given -> String -> Result String Held -> Result St
 parameter-field is-one given name found = case (given, found) of
   (_ : _ : _, _) -> Err (name <> " is declared twice")
   _ | not is-one && not (is-plain (bare name)) -> Err (string/concat-all ["a name is required for parameter ", name, ", as in :id, because there are several"])
-  (_, Ok held) -> Ok (Field { sql = name, field = field-name (bare name), held })
+  (_, Ok held) -> Ok (Field { sql = Some name, field = field-name (bare name), held })
   (_, Err why) -> Err why
 
 -- | Columns whose names are only the text of an expression. Such a name can be different in another
 -- version of SQLite.
-unnamed: List Field -> List String
-unnamed fields = if list/length fields < 2 then [] else list/filter-map (\one ->
-  if is-plain one.sql then None else Some (string/concat-all ["a name is required for column \"", one.sql, "\", as in \"", one.sql, " AS total\""])) fields
+unnamed: List String -> List String
+unnamed names = if list/length names < 2 then [] else list/filter-map (\name ->
+  if is-plain name then None else Some (string/concat-all ["a name is required for column \"", name, "\", as in \"", name, " AS total\""])) names
 
 same-field: String -> List Field -> List String
 same-field what fields = case fields of
