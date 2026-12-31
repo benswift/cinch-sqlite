@@ -19,7 +19,7 @@ backup from to = do
     copied <- ffi/backup-step copying (-1)
     finished <- ffi/backup-finish copying
     if finished /= 0 then failure target ""
-      else if copied == 101 then Ok ()
+      else if copied == ffi/done then Ok ()
       -- If either database is locked, the error is in the result of `backup-step`, and not in that
       -- of `backup-finish`
       else coded copied

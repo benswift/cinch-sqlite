@@ -104,7 +104,7 @@ connect connection block _ _ into message = do
       -- Whether it can be used in a view and a trigger, regardless of SQLite's setting for them
       _ <- vtab-config connection (if is-direct == 0 then 2 else 3)
       table <- ffi/zeroed 32
-      if table == 0 then 7 else do
+      if table == 0 then ffi/no-memory else do
         ffi/store table 24 block
         ffi/store into 0 table
         0
@@ -176,7 +176,7 @@ open table into = do
   block <- block-of table
   arguments <- ffi/load block 16
   cursor <- ffi/zeroed (wrapping-add-i64 32 (wrapping-mul-i64 arguments 8))
-  if cursor == 0 then 7 else do
+  if cursor == 0 then ffi/no-memory else do
     ffi/store into 0 cursor
     0
 
@@ -226,7 +226,7 @@ copy-each into values count at =
       value <- ffi/load values offset
       copy <- value-dup value
       ffi/store into offset copy
-      if copy == 0 then 7 else copy-each into values count (wrapping-add-i64 at 1)
+      if copy == 0 then ffi/no-memory else copy-each into values count (wrapping-add-i64 at 1)
     else 0
 
 kept-in: (cursor: I64) -> [IO] I64

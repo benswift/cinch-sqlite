@@ -78,7 +78,7 @@ open-with (MkMode flags) path = if ffi/has-zero path then Err (said 14 "there ca
     -- There's a connection to close even if the file can't be opened
     let conn = MkConn connection table
     ready <- (if code /= 0 then failure connection ""
-      else if table == 0 then coded 7
+      else if table == 0 then coded ffi/no-memory
       else do
         busy-timeout (borrow conn) 5000
         pragma (borrow conn) "foreign_keys = ON")
@@ -101,7 +101,7 @@ lend: (connection: I64) -> (calls: I64) -> (forall (r: Region). Ref r (Conn Read
 lend connection calls use = do
   table <- cache/create calls
   if table == 0 then do
-      failed <- coded 7
+      failed <- coded ffi/no-memory
       map-err message failed
     else do
       let conn = MkConn connection table

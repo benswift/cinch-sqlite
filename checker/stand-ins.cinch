@@ -64,7 +64,7 @@ add db varied one = do
     OfTable -> do
       words <- words-for varied one
       block <- virtual/described one.name (map column-text one.columns) count one.is-pure words
-      if words == 0 || block == 0 then 7 else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
+      if words == 0 || block == 0 then ffi/no-memory else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
     _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) steps values values steps 0)
   if code == 0 then Ok () else returned (sqlite/raw db) code
 

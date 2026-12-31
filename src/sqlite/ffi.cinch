@@ -9,6 +9,7 @@ import data/nat as nat
 import data/string as string
 import foreign/managed (with-alive)
 
+export no-memory, misuse, row-ready, done
 export open-v2, close-v2, busy-timeout, interrupt, get-autocommit
 export errmsg, errstr, extended-errcode, error-offset, system-errno, strerror, libversion
 export changes, last-insert-rowid
@@ -22,6 +23,23 @@ export result-error, result-error-code
 export backup-init, backup-step, backup-finish
 export malloc64, zeroed, free, load, store, load-byte, copy-from
 export text-at, with-text, owned-text, has-zero, with-slot
+
+-- Result codes. 0 is success.
+
+no-memory: I32
+no-memory = 7
+
+-- | An argument is wrong.
+misuse: I32
+misuse = 21
+
+-- | A step of a statement has reached a row.
+row-ready: I32
+row-ready = 100
+
+-- | A statement has reached the end of its rows, or a backup is complete.
+done: I32
+done = 101
 
 -- Connections
 

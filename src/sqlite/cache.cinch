@@ -129,12 +129,11 @@ occupy table slot = do
   ffi/store slot 24 now
   ffi/store slot 32 1
 
--- | Go to the next row, and return whether there is one. The code is 100 for a row, and 101 after
--- the last one.
+-- | Go to the next row, and return whether there is one.
 step: Ref Compiled -> String -> [IO] Result Error Bool
 step compiled sql = do
   code <- ffi/step (address-of compiled)
-  if code == 100 then Ok True else if code == 101 then Ok False else wrong compiled sql
+  if code == ffi/row-ready then Ok True else if code == ffi/done then Ok False else wrong compiled sql
 
 -- | More rows than any statement can return. The loops count down from this number, so that they
 -- are proved to terminate and can be used in a task.

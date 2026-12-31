@@ -52,7 +52,7 @@ add-each connection calls all = case all of
 -- | The function is released by SQLite when the connection is closed, when the function is
 -- replaced, and if it can't be added.
 add: (connection: I64) -> (calls: I64) -> Function -> [IO] Result Error Unit
-add connection calls one = if ffi/has-zero one.name then coded 21
+add connection calls one = if ffi/has-zero one.name then coded ffi/misuse
   else do
     drops <- address calls 6
     code <- case one.run of
@@ -72,7 +72,7 @@ add connection calls one = if ffi/has-zero one.name then coded 21
         -- function
         _ <- if added == 0 then () else let-go order
         added
-      EachTable columns run -> if one.arguments < 0 then 21 else do
+      EachTable columns run -> if one.arguments < 0 then ffi/misuse else do
         -- When a table-valued function is replaced, statements aren't compiled again by SQLite,
         -- unlike for a scalar function. So a scalar function is added as well, which is also the
         -- one that's called outside of a FROM clause.
@@ -93,7 +93,7 @@ add-table connection calls one columns run = do
   block <- virtual/described one.name columns one.arguments one.is-pure callback.word
   if block == 0 then do
       let-go callback
-      7
+      ffi/no-memory
     else do
       drops <- address calls 7
       ffi/with-text one.name (\name _ -> create-module connection name (wrapping-add-i64 calls 64) block drops)
@@ -128,7 +128,7 @@ callbacks name group = Callbacks
 change: forall s. (name: String) -> Group s -> Change s -> (context: I64) -> I32 -> I64 -> [IO] Unit
 change name group (Change by-row) context count values = do
   slot <- aggregate-context context 8
-  if slot == 0 then ffi/result-error-code context 7 else do
+  if slot == 0 then ffi/result-error-code context ffi/no-memory else do
     before <- state-from group.first slot
     after <- by-row (borrow (MkArguments values count)) before
     case after of
