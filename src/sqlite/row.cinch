@@ -9,7 +9,7 @@ import data/option as option
 import data/result (map)
 import data/string as string
 
-import sqlite/error (Error, Mismatch, Mismatched)
+import sqlite/error (Error, Mismatch, Mismatched, coded)
 import sqlite/ffi as ffi
 import sqlite/value (Blob, Integer, Null, Real, Text, Value)
 
@@ -55,6 +55,10 @@ real row column = do
       Ok found
     else mismatch row column class "REAL"
 
+-- A string may have to be converted from UTF-16, and a blob of zeros can be stored as only its
+-- length. If there isn't enough memory for that, the address is 0, which is also the address of an
+-- empty blob.
+
 text: Ref Row -> I32 -> [IO] Result Error String
 text row column = do
   place <- place-of row column
@@ -63,10 +67,11 @@ text row column = do
     Words -> do
       address <- ffi/value-text place
       size <- ffi/value-bytes place
-      raw <- ffi/copy-from address (i32-to-i64 size)
-      case string/from-bytes raw of
-        Some words -> Ok words
-        None -> mismatched row column "TEXT" (Some "TEXT that isn't valid UTF-8")
+      if address == 0 then coded ffi/no-memory else do
+        raw <- ffi/copy-from address (i32-to-i64 size)
+        case string/from-bytes raw of
+          Some words -> Ok words
+          None -> mismatched row column "TEXT" (Some "TEXT that isn't valid UTF-8")
     _ -> mismatch row column class "TEXT"
 
 blob: Ref Row -> I32 -> [IO] Result Error Bytes
@@ -75,10 +80,11 @@ blob row column = do
   class <- class-at place
   case class of
     Raw -> do
-      address <- ffi/value-blob place
       size <- ffi/value-bytes place
-      raw <- ffi/copy-from address (i32-to-i64 size)
-      Ok raw
+      address <- ffi/value-blob place
+      if address == 0 && size > 0 then coded ffi/no-memory else do
+        raw <- ffi/copy-from address (i32-to-i64 size)
+        Ok raw
     _ -> mismatch row column class "BLOB"
 
 -- | The value of a column, whatever its storage class.
@@ -196,9 +202,6 @@ unlike row column wanted = do
 data View (r: Region)
   | MkView I64 I64
 
--- The length is that of the form that was requested last, a string or a blob, so the address has to
--- be requested first.
-
 text-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
 text-view row column = do
   place <- place-of row column
@@ -207,7 +210,7 @@ text-view row column = do
     Words -> do
       address <- ffi/value-text place
       size <- ffi/value-bytes place
-      Ok (MkView address (i32-to-i64 size))
+      if address == 0 then coded ffi/no-memory else Ok (MkView address (i32-to-i64 size))
     _ -> mismatch row column class "TEXT"
 
 blob-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
@@ -216,9 +219,9 @@ blob-view row column = do
   class <- class-at place
   case class of
     Raw -> do
-      address <- ffi/value-blob place
       size <- ffi/value-bytes place
-      Ok (MkView address (i32-to-i64 size))
+      address <- ffi/value-blob place
+      if address == 0 && size > 0 then coded ffi/no-memory else Ok (MkView address (i32-to-i64 size))
     _ -> mismatch row column class "BLOB"
 
 -- | The length in bytes.

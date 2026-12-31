@@ -29,12 +29,13 @@ main = do
   cursors <- in-memory "cursors" cursors
   views <- in-memory "reading in place" views
   large <- in-memory "large values" large
+  scarce <- in-memory "too little memory for a value" scarcity
   kept <- in-memory "transactions" transactions
   lost <- in-memory "a transaction that was rolled back by SQLite" gone
   late <- in-memory "a transaction that can't be committed" late-failure
   stopped <- in-memory "interrupting" interruption
   files <- in-file
-  run-cases [values, strict, counted, shapes, results, nested, many, again, cursors, views, large, kept, lost, late, stopped, files]
+  run-cases [values, strict, counted, shapes, results, nested, many, again, cursors, views, large, scarce, kept, lost, late, stopped, files]
 
 one-value: Ref Row -> [IO] Result Error Value
 one-value row = sqlite/value row 0
@@ -417,6 +418,49 @@ large db = do
      , assert-eq "one that changes while the rows are read" [True, True, True, True, True] rows
      , assert-eq "one that changes before the last step" (Some 4) found
      , assert "one that changes once it's written" (written == many-of 8 && kept == many-of 8)]
+
+-- | A string in UTF-16 and a blob of zeros are only converted when they're read.
+scarcity: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
+scarcity db = do
+  _ <-? sqlite/pragma db "encoding = 'UTF-16'"
+  let
+    words = "SELECT printf('%100000s', '')"
+    zeros = "SELECT zeroblob(100000 + 0 * random())"
+  text <- without-memory db words (\row -> sqlite/text row 0)
+  blob <- without-memory db zeros (\row -> sqlite/blob row 0)
+  text-view <- without-memory db words (\row -> do
+    found <-? sqlite/text-view row 0
+    Ok (sqlite/view-length found))
+  blob-view <- without-memory db zeros (\row -> do
+    found <-? sqlite/blob-view row 0
+    Ok (sqlite/view-length found))
+  after <-? ask db words (\row -> sqlite/text row 0)
+  counted <- memory-used
+  let outcomes = [error-of text, error-of blob, error-of text-view, error-of blob-view]
+  Ok [assert-eq "without enough memory" (list/replicate 4 (if counted == 0 then "" else "out of memory")) (list/map (option/maybe "" sqlite/message) outcomes)
+     , assert-eq "with enough" 100000 (string/byte-length-i64 after)]
+
+-- | Read the first row of a statement while SQLite can't allocate any memory. The memory is only
+-- counted, and the limit only enforced, in the tests with SQLite's checks.
+without-memory: forall a. Ref (Conn ReadWrite) -> String -> Reader a -> [IO] Result Error a
+without-memory db sql read = do
+  cursor <-? sqlite/open-cursor db (sqlite/dynamic sql (\row -> do
+    used <- memory-used
+    _ <- heap-limit used
+    outcome <- read row
+    _ <- heap-limit 0
+    outcome)) []
+  step <- sqlite/next cursor
+  case step of
+    Next one rest -> do
+      closed <- sqlite/close-cursor rest
+      ignore closed
+      Ok one
+    End -> Err sqlite/NoRow
+    Broken failed -> Err failed
+
+foreign import ccall "sqlite3_memory_used" memory-used: [IO] I64
+foreign import ccall "sqlite3_hard_heap_limit64" heap-limit: I64 -> [IO] I64
 
 many-of: U8 -> Bytes
 many-of one = bytes/from-u8s (list/replicate 5000 one)
