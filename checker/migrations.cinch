@@ -278,19 +278,18 @@ rehearse db snapshot = do
   opened <- sqlite/open ""
   case opened of
     Err failed -> Err (sqlite/message failed)
-    Ok copy -> do
-      steps <- steps-in (borrow copy) snapshot
-      found <- declared-in (borrow copy) snapshot
-      shape <- sqlite/query-opt (borrow copy) (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
-      outcome <- (case (steps, (shape, found)) of
+    Ok new -> do
+      using copy <- new with sqlite/close
+      steps <- steps-in copy snapshot
+      found <- declared-in copy snapshot
+      shape <- sqlite/query-opt copy (sqlite/dynamic "SELECT value ->> 'shape' FROM json_each(iif(json_valid(?1), ?1, '{}'), '$.SqliteShapeFact')" (\row -> sqlite/text row 0)) [Text snapshot]
+      case (steps, (shape, found)) of
         (Some all, (Ok shape, Ok functions)) | not (list/is-empty all) -> do
-          run <- rehearse-on db functions (borrow copy) (Migrations { steps = all, shape })
+          run <- rehearse-on db functions copy (Migrations { steps = all, shape })
           case run of
             Ok known -> Ok known
             Err failed -> Err (sqlite/message failed <> stood-in functions (string/join (map sql-of all) ";"))
-        _ -> Err "there are no migrations in the snapshot")
-      sqlite/close copy
-      outcome
+        _ -> Err "there are no migrations in the snapshot"
 
 sql-of: Migration -> String
 sql-of one = one.sql
@@ -302,14 +301,11 @@ rehearse-on db functions copy known = do
   _ <-? sort-again copy functions
   lacking <-? sqlite/migrate copy known
   reached <-? made-by copy
-  new <-? sqlite/open-in-memory
-  added <- stand-in-for (borrow new) functions
-  migrated <- sqlite/migrate (borrow new) known
-  made <- made-by (borrow new)
-  sqlite/close new
-  _ <-? added
-  _ <-? migrated
-  goal <-? made
+  opened <-? sqlite/open-in-memory
+  using new <- opened with sqlite/close
+  _ <-? stand-in-for new functions
+  _ <-? sqlite/migrate new known
+  goal <-? made-by new
   let steps = known.steps
   Ok (Rehearsal { all = map (\one -> one.name) steps, lacking, unlike = list/filter-map (unlike-in reached) goal })
 

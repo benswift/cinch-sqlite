@@ -102,10 +102,9 @@ skipped sql =
 
 on-copy: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List Skip -> Rows -> [IO] Result Error (List (Nat, String))
 on-copy db functions tables sql skips rows = do
-  copy <-? sqlite/open-in-memory
-  outcome <- on db (borrow copy) functions tables sql skips rows
-  sqlite/close copy
-  outcome
+  opened <-? sqlite/open-in-memory
+  using copy <- opened with sqlite/close
+  on db copy functions tables sql skips rows
 
 on: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List Skip -> Rows -> [IO] Result Error (List (Nat, String))
 on db copy functions tables sql skips rows = do

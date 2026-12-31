@@ -24,9 +24,9 @@ in-memory name exercise = do
   opened <- sqlite/open-in-memory
   case opened of
     Err failed -> test/Case name (\_ -> [test/assert (sqlite/explain failed) False])
-    Ok db -> do
-      outcome <- exercise (borrow db)
-      sqlite/close db
+    Ok new -> do
+      using db <- new with sqlite/close
+      outcome <- exercise db
       case outcome of
         Ok checks -> test/Case name (\_ -> checks)
         Err failed -> test/Case name (\_ -> [test/assert (sqlite/explain failed) False])

@@ -36,10 +36,9 @@ with-day run day =
 
 fill-and-count: [IO] Result Error (List String)
 fill-and-count = do
-  db <-? sqlite/open-in-memory
-  found <- counted (borrow db)
-  sqlite/close db
-  found
+  opened <-? sqlite/open-in-memory
+  using db <- opened with sqlite/close
+  counted db
 
 counted: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 counted db = do

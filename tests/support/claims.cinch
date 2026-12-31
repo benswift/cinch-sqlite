@@ -58,13 +58,12 @@ on-database table statements fill = do
   opened <- sqlite/open-in-memory
   case opened of
     Err failed -> map (\_ -> Err (sqlite/explain failed)) statements
-    Ok db -> do
-      ready <- filled table (borrow db) fill
-      outcomes <- (case ready of
+    Ok new -> do
+      using db <- new with sqlite/close
+      ready <- filled table db fill
+      case ready of
         Err failed -> map (\_ -> Err (sqlite/explain failed)) statements
-        Ok scope -> each-compared table scope (borrow db) statements)
-      sqlite/close db
-      outcomes
+        Ok scope -> each-compared table scope db statements
 
 filled: Grammar -> Ref (Conn ReadWrite) -> String -> [IO] Result Error Scope
 filled table db fill = do

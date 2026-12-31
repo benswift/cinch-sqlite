@@ -20,10 +20,9 @@ main = do
 
 fill-and-ask: [IO] Result Error (List String)
 fill-and-ask = do
-  db <-? sqlite/open-in-memory
-  found <- answers (borrow db)
-  sqlite/close db
-  found
+  opened <-? sqlite/open-in-memory
+  using db <- opened with sqlite/close
+  answers db
 
 answers: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 answers db = do

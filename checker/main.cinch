@@ -169,10 +169,9 @@ on-schema source misread schemas act = do
   opened <- sqlite/open-in-memory
   case opened of
     Err failed -> Err [sqlite/message failed]
-    Ok db -> do
-      outcome <- with-functions (borrow db) source misread schemas act
-      sqlite/close db
-      outcome
+    Ok new -> do
+      using db <- new with sqlite/close
+      with-functions db source misread schemas act
 
 with-functions: Ref (Conn ReadWrite) -> Source -> (misread: List String) -> List Input -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
 with-functions db source misread schemas act = do
