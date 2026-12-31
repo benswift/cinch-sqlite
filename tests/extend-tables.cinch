@@ -11,7 +11,7 @@ import sqlite (
 )
 import sqlite as sqlite
 import sqlite/extend (add-functions)
-import support/check (assert-list, because, failing, in-memory, run-cases)
+import support/check (assert-list, because, in-memory, run-cases)
 
 main: [IO] Int
 main = do
@@ -154,7 +154,7 @@ errors db = do
   any-number <- add-functions db [sqlite/table-function "any" ["a"] (-1) (\_ -> Ok ()) (\_ -> Ok [])]
   Ok [because "its own" "counted() can't count backwards" at-once, because "for a later row" "counted() can't count backwards" later
      , assert-eq "it works after that" 3 after, because "columns that aren't allowed in SQLite" "duplicate column name: a" twice
-     , failing "any number of arguments" (\_ -> True) any-number]
+     , because "any number of arguments" "bad parameter or other API misuse" any-number]
 
 halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 halfway db = do

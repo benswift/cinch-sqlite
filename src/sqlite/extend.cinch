@@ -20,7 +20,7 @@ import data/string as string
 import sqlite/cache as cache
 import sqlite/conn (Conn)
 import sqlite/conn as conn
-import sqlite/error (Error, coded, failure)
+import sqlite/error (Error, coded, returned)
 import sqlite/ffi as ffi
 import sqlite/function (
   Call, Callbacks, Change, EachGroup, EachPair, EachRow, EachTable, Function, Group, Order, answer,
@@ -78,7 +78,7 @@ add connection calls one = if ffi/has-zero one.name then coded 21
         -- one that's called outside of a FROM clause.
         reserved <- add-row connection calls ({ ..one, arguments = -1, is-pure = True }) (\_ -> Err (refused (string/concat one.name "() returns rows, so it can only be used in a FROM clause")))
         if reserved /= 0 then reserved else add-table connection calls one columns run
-    if code == 0 then Ok () else failure connection ""
+    if code == 0 then Ok () else returned connection code
 
 add-row: (connection: I64) -> (calls: I64) -> Function -> Reader Value -> [IO] I32
 add-row connection calls one run = do

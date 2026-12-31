@@ -26,7 +26,7 @@ import checker/tokens (named, tokens)
 import checker/values (Anything, Fraction, Held, Raw, Whole, class-name, class-named)
 import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
 import sqlite as sqlite
-import sqlite/error (failure)
+import sqlite/error (returned)
 import sqlite/ffi as ffi
 import sqlite/function (answer, flags)
 import sqlite/row (MkArguments)
@@ -66,7 +66,7 @@ add db varied one = do
       block <- virtual/described one.name (map column-text one.columns) count one.is-pure words
       if words == 0 || block == 0 then 7 else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
     _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) steps values values steps 0)
-  if code == 0 then Ok () else failure (sqlite/raw db) ""
+  if code == 0 then Ok () else returned (sqlite/raw db) code
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32

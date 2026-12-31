@@ -11,7 +11,7 @@ import text/show (Show, show)
 import sqlite/ffi as ffi
 
 export Error (..), Failure (..), Unfit (..), Mismatch (..), Reason (..)
-export message, explain, line-at, failure, coded, said, unfit
+export message, explain, line-at, failure, returned, coded, said, unfit
 export FromError, from-error
 export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
 
@@ -187,6 +187,13 @@ failure connection sql = do
 -- | The error for a statement that can't be run.
 unfit: forall a. (sql: String) -> (reason: String) -> Result Error a
 unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))
+
+-- | The error of a call that returned this result code. If an argument is wrong, that isn't stored in
+-- the connection, whose last error is then an earlier one.
+returned: forall a. (connection: I64) -> (code: I32) -> [IO] Result Error a
+returned connection code = do
+  last <- ffi/extended-errcode connection
+  if bit-and-i32 last 255 == code then failure connection "" else coded code
 
 -- | The error of a call that only returns a result code.
 coded: forall a. I32 -> [IO] Result Error a
