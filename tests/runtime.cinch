@@ -10,8 +10,8 @@ import effect/file (fs-symlink)
 import effect/test (Case, Check, assert, assert-eq)
 
 import sqlite (
-  Blob, Broken, Conn, End, Error, Failed, Integer, ManyRows, Next, Null, ReadOnly, ReadWrite, Real,
-  Row, Statement, Text, Utf8, Value
+  Blob, Broken, Conn, End, Error, Failed, Integer, ManyRows, Next, Null, ReadOnly, ReadWrite,
+  Reader, Real, Row, Statement, Text, Utf8, Value
 )
 import sqlite as sqlite
 import support/check (assert-list, because, failing, in-memory, run-cases)
@@ -62,7 +62,7 @@ storage db = do
      , assert-eq "bytes as text" ("text", 2) bytes
      , assert-eq "no bytes as text" "text" nothing]
 
-ask: forall a. Ref (Conn ReadWrite) -> String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> [IO] Result Error a
+ask: forall a. Ref (Conn ReadWrite) -> String -> Reader a -> [IO] Result Error a
 ask db sql read = sqlite/query-one db (sqlite/dynamic sql read) []
 
 classes: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)

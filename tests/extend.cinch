@@ -8,7 +8,9 @@ import data/option as option
 import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 
-import sqlite (Blob, Conn, Error, Function, Integer, Null, ReadWrite, Real, Row, Text, Value)
+import sqlite (
+  Blob, Conn, Error, Function, Integer, Null, ReadWrite, Reader, Real, Row, Text, Value
+)
 import sqlite as sqlite
 import sqlite/extend (add-functions)
 import support/check (assert-list, because, failing, in-memory, run-cases)
@@ -23,7 +25,7 @@ main = do
   replaced <- in-memory "one function in place of another" replaced
   run-cases [values, wrong, given, stored, effects, replaced]
 
-ask: forall a. Ref (Conn ReadWrite) -> String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> [IO] Result Error a
+ask: forall a. Ref (Conn ReadWrite) -> String -> Reader a -> [IO] Result Error a
 ask db sql read = sqlite/query-one db (sqlite/dynamic sql read) []
 
 one-text: Ref (Conn ReadWrite) -> String -> [IO] Result Error String

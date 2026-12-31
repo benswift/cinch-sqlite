@@ -10,7 +10,7 @@ import data/string as string
 
 import sqlite/conn (Conn, ReadWrite, changes)
 import sqlite/error (Error)
-import sqlite/row (Row)
+import sqlite/row (Reader)
 import sqlite/statement (Positional, Statement, exec, query-one, query-opt)
 import sqlite/value (Value)
 
@@ -39,7 +39,7 @@ data Table row new change key =
   , from-key: key -> List Value
   , from-new: new -> List (String, Value)
   , from-change: change -> List (String, Value)
-  , decode: forall (s: Region). Ref s Row -> [IO] Result Error row
+  , decode: Reader row
   }
 
 -- | Add a row, and return it with the values that were chosen by SQLite. Changes by an AFTER

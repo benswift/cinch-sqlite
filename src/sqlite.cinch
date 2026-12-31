@@ -18,7 +18,7 @@ import sqlite/function (Aggregate, Function, Window)
 import sqlite/function as function
 import sqlite/migration (Migration, Migrations)
 import sqlite/migration as migration
-import sqlite/row (Row, View)
+import sqlite/row (Reader, Row, View)
 import sqlite/row as row
 import sqlite/statement (
   AtMostOne, Broken, Cursor, End, ExactlyOne, ManyRows, Named, Next, Positional, Statement, Step,
@@ -51,7 +51,7 @@ export statement/query-fold, statement/query-each
 export statement/exec, statement/exec-count, statement/exec-each
 export Cursor, Step (..), statement/open-cursor, statement/next, statement/close-cursor
 
-export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable, row/all-from
+export Row, Reader, row/integer, row/real, row/text, row/blob, row/value, row/nullable, row/all-from
 export Stored, to-stored, from-stored, stored/typed
 export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
 

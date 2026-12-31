@@ -27,7 +27,7 @@ import sqlite/function (
   call, explained, flags, ordered, refused
 )
 import sqlite/keep (Kept, keep, kept, let-go, put, taken)
-import sqlite/row (MkArguments, Row)
+import sqlite/row (MkArguments, Reader)
 import sqlite/value (Null, Value)
 import sqlite/virtual as virtual
 
@@ -84,14 +84,14 @@ add connection calls one = if ffi/has-zero one.name then do
       failed <- failure connection ""
       Err failed
 
-add-row: (connection: I64) -> (calls: I64) -> Function -> (forall (r: Region). Ref r Row -> [IO] Result Error Value) -> [IO] I32
+add-row: (connection: I64) -> (calls: I64) -> Function -> Reader Value -> [IO] I32
 add-row connection calls one run = do
   callback <- keep (call one.name run)
   rows <- address calls 0
   drops <- address calls 6
   ffi/with-text one.name (\name _ -> create-function connection name one.arguments (flags one.is-pure) callback.word rows 0 0 drops)
 
-add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> [IO] I32
+add-table: (connection: I64) -> (calls: I64) -> Function -> (columns: List String) -> Reader (List (I32 -> Value)) -> [IO] I32
 add-table connection calls one columns run = do
   callback <- keep (fill one.name run)
   block <- virtual/described one.name columns one.arguments one.is-pure callback.word
@@ -209,7 +209,7 @@ type Rows = Array (I32 -> Value)
 type Fill = (cursor: I64) -> (count: I32) -> (values: I64) -> [IO] I32
 
 -- | The callback that puts the rows of a call in its cursor.
-fill: (name: String) -> (forall (r: Region). Ref r Row -> [IO] Result Error (List (I32 -> Value))) -> Fill
+fill: (name: String) -> Reader (List (I32 -> Value)) -> Fill
 fill name run cursor count values = do
   found <- run (borrow (MkArguments values count))
   case found of

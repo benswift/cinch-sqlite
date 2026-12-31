@@ -12,7 +12,7 @@ import sqlite/error (Error, Mismatch, Mismatched)
 import sqlite/ffi as ffi
 import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
 
-export Row (..), integer, real, text, blob, value, nullable, all-from, unlike
+export Row (..), Reader, integer, real, text, blob, value, nullable, all-from, unlike
 export View, text-view, blob-view, view-length, view-byte, view-copy
 
 -- | The source of the values: a row, or the arguments of a function.
@@ -22,6 +22,9 @@ data Row
   | MkArguments I64 I32
   -- ^ the arguments of an application-defined function: their address and their number. It's only
   -- created in `sqlite/function`, `sqlite/extend` and `checker/stand-ins`.
+
+-- | A function that reads a row. The row can't be stored by it, because it's gone at the next step.
+type Reader a = forall (s: Region). Ref s Row -> [IO] Result Error a
 
 -- | The columns of a row are numbered from 0, and so are arguments.
 integer: Ref Row -> I32 -> [IO] Result Error I64
