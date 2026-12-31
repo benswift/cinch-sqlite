@@ -1,4 +1,4 @@
--- A column that can be NULL is an Option.
+-- A column that can be NULL, used without a test for it.
 -- refuse: type mismatch: expected Option String, got String
 
 import data/string as string

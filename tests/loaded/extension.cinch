@@ -1,4 +1,4 @@
--- An extension with one of each kind of function. tools/extension.py loads it.
+-- An extension with one of each kind of function. It's loaded in tools/extension.py.
 
 import algebra/semigroup
 import data/list as list
@@ -18,7 +18,8 @@ snapshot loaded = "loaded.json"
 init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
 init connection message api = start connection message api make
 
--- | It runs a statement as well. That fails if the connection has the extension already.
+-- | A statement is run here as well. It fails if the extension has already been loaded into the
+-- connection.
 make: forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String (List Function)
 make db = do
   made <- sqlite/exec-script db "CREATE TEMP TABLE loaded AS SELECT sqlite_version() AS version"
@@ -51,7 +52,8 @@ doubled given = case given of
     None -> Err "that isn't a text"
   None -> Err "there's nothing to double"
 
--- | The length of a list after sorting it, which both need a stack as deep as the list is long.
+-- | The length of a list after sorting it. For both, the stack has to be as deep as the list is
+-- long.
 sorted-count: I64 -> I64
 sorted-count size = list/foldl (\count _ -> wrapping-add-i64 count 1) 0 (list/append (list/sort-by smaller (numbers size 0 [])) [0])
 
@@ -78,7 +80,7 @@ lettered (at, letter) = LettersRow { letter = string/pack [letter], place = opti
 
 foreign import ccall "getpid" own-id: [IO] I32
 
--- | A statement on another connection, whose functions SQLite calls while this one runs.
+-- | A statement on another connection, whose functions are called by SQLite while this one runs.
 inside: String -> [IO] Result String String
 inside text = do
   opened <- sqlite/open-in-memory

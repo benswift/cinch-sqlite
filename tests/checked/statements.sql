@@ -6,7 +6,7 @@ INSERT INTO thing (whole, fraction, words, raw, anything, maybe_whole, maybe_fra
 VALUES (:whole, :fraction, :words, :raw, :anything, :maybe_whole, :maybe_fraction, :maybe_words, :maybe_raw, :maybe_anything)
 RETURNING id;
 
--- The table's own record, because it gives the same columns.
+-- The columns are the same as in the table, so its record is used.
 -- name: things
 -- row: thing
 SELECT * FROM thing ORDER BY id;
@@ -24,12 +24,12 @@ SELECT maybe_words FROM thing WHERE id = :id;
 -- name: having-anything
 SELECT count(*) FROM thing WHERE anything = :anything;
 
--- Columns with other types than the table's, and names that aren't words
+-- Columns with other types than in the table, and names that aren't identifiers
 -- name: retyped
 -- gives: anything INTEGER, whole REAL, words ANY
 SELECT anything, whole, words, id AS "row number", maybe_whole AS "maybe-whole" FROM thing WHERE id = ?;
 
--- One parameter, wherever it's used
+-- One parameter that's used twice
 -- name: called
 -- row: called
 SELECT id, name FROM person WHERE name = :name OR nick = :name ORDER BY id;
@@ -54,11 +54,11 @@ UPDATE person SET name = :name, nick = :nick WHERE id = :id;
 -- name: name-language
 REPLACE INTO language (code, name) VALUES (:code, :name);
 
--- A NULL stands for any name. The first page is 1.
+-- NULL stands for any name. The first page is 1.
 -- name: named-page
 SELECT id FROM person WHERE :name IS NULL OR name = :name ORDER BY id LIMIT :size OFFSET (:page - 1) * :size;
 
--- What the parameters hold says what the columns do.
+-- The types of the columns depend on the values of the parameters.
 -- name: calculated
 SELECT :words || '!' AS loud, fraction * :factor AS scaled, :whole % 10 AS digit FROM thing WHERE id = :id;
 

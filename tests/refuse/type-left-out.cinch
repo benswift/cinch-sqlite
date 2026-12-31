@@ -1,4 +1,4 @@
--- A plain number, where a statement takes the ID of an author.
+-- A plain number, where the parameter is the ID of an author.
 -- refuse: type mismatch: expected I64, got AuthorId
 
 import sqlite (Conn, Error, ReadWrite, Stored)

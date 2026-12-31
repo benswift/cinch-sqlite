@@ -1,5 +1,5 @@
--- Values that calculations and functions could go wrong with, and what the checker makes of
--- each by itself.
+-- Values with which something could go wrong in calculations and functions, with a description of
+-- each in the checker.
 
 import data/int as int
 import data/list as list
@@ -21,7 +21,7 @@ each act all = case all of
     others <- each act rest
     here : others
 
--- | The least and the greatest INTEGER are here, and REALs that are as large as those or
+-- | These include the least and the greatest INTEGER, and REALs that are as large as those or
 -- infinite.
 numbers: List String
 numbers =
@@ -34,7 +34,7 @@ words = ["''", "'0'", "'5'", "'-7'", "'2.5'", "'abc'", "'9e999'", "'922337203685
 others: List String
 others = ["x''", "x'30'", "x'0041'", "NULL"]
 
--- | The values of some literals, with what the checker makes of them.
+-- | The values of some literals, each with its description in the checker.
 read-all: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List (Value, Possible))
 read-all db literals = case literals of
   [] -> Ok []

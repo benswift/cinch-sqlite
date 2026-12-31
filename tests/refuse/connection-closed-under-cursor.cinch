@@ -1,4 +1,4 @@
--- A cursor borrows its connection, which has to stay open.
+-- A connection that's closed while it's borrowed by a cursor.
 -- refuse: cannot consume `db` while it is still borrowed
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

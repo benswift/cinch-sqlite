@@ -1,4 +1,4 @@
--- The compiler passes over a snapshot that isn't there. A rule reports it.
+-- A missing snapshot. It's reported by a rule, because it isn't an error for the compiler.
 -- refuse: there's no SQLite snapshot for the module entry
 
 import sqlite/reflect

@@ -25,7 +25,7 @@ filled db most = do
   each <-? sqlite/query-fold db (sqlite/dynamic "SELECT i FROM n" (\row -> sqlite/integer row 0)) [] 0 (\total i -> wrapping-add-i64 total i)
   Ok each
 
--- | A task can use what the compiler makes from a snapshot too.
+-- | Declarations that are generated from a snapshot can also be used in a task.
 named: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 named db = do
   _ <-? sqlite/exec-script db schema

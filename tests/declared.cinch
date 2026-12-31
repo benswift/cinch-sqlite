@@ -1,4 +1,4 @@
--- Functions that the SQL files declare, with the types that the compiler makes for them.
+-- Functions that are declared in SQL files, with the types that are generated for them.
 
 import algebra/semigroup
 import data/list as list
@@ -110,7 +110,7 @@ in-schema db = do
   Ok [assert-eq "computed" "a-post" first.slug
      , because "a unique index" "UNIQUE constraint failed: index 'post_slug'" again]
 
--- | SQL that no file has can give a function anything.
+-- | In SQL that isn't in a file, any value can be passed to a function.
 unfit: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 unfit db = do
   _ <-? add-functions db (functions mine)
@@ -144,7 +144,7 @@ unfit db = do
 gives: Ref (Conn ReadWrite) -> String -> [IO] Result Error Value
 gives db call = sqlite/query-one db (sqlite/dynamic ("SELECT " <> call) (\row -> sqlite/value row 0)) []
 
--- | The compiler can't see which functions a connection has.
+-- | Whether a function was added to a connection isn't checked at compile time.
 without: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 without db = do
   found <- sqlite/query-one db checked-text "a"

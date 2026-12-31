@@ -1,5 +1,5 @@
--- Orders of texts that are written in Cinch, on a connection. Three of them are SQLite's own,
--- so that everything SQL does with an order can be compared with those.
+-- Collations that are written in Cinch, on a connection. Three of them are the same as SQLite's
+-- own, so that the results can be compared wherever a collation is used in SQL.
 
 import data/list as list
 import data/machine
@@ -49,7 +49,7 @@ one-text db sql = sqlite/query-one db (sqlite/dynamic sql (\row -> sqlite/text r
 same: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 same db = do
   _ <-? add-functions db [own-binary, own-nocase, own-rtrim]
-  -- Texts of up to four of these, and each of them more than once
+  -- Strings of up to four of these, and each of them more than once
   _ <-? sqlite/exec-script db """
     CREATE TABLE sign (s TEXT NOT NULL) STRICT;
     INSERT INTO sign VALUES (''), ('a'), ('A'), ('b'), ('Z'), ('é'), ('É'), ('🦆'), (' '), ('_');
@@ -61,10 +61,10 @@ same db = do
   rtrim <-? alike db "RTRIM" "own_rtrim"
   Ok (list/concat [binary, nocase, rtrim])
 
--- | What two orders do with the same texts.
+-- | The results of two collations for the same strings.
 alike: Ref (Conn ReadWrite) -> String -> String -> [IO] Result Error (List Check)
 alike db one other = do
-  -- The name of an order goes where the @ is
+  -- The @ stands for the name of the collation
   let of-both sql = string/concat-all ["SELECT (", string/join (scan/string-split-on "@" sql) one, ") IS (", string/join (scan/string-split-on "@" sql) other, ")"]
   _ <-? sqlite/exec-script db (string/concat-all ["DROP INDEX IF EXISTS word_w; CREATE INDEX word_w ON word (w COLLATE ", other, ")"])
   pairs <-? count db (string/concat-all
@@ -90,7 +90,7 @@ strange db = do
   equal <-? count db "SELECT CAST(x'FF' AS TEXT) = CAST(x'FF' AS TEXT) COLLATE backwards"
   Ok [assert-eq "after all others, by their bytes" "C3A9 4200 42 41  C3 FF FF41" sorted, assert-eq "equal" 1 equal]
 
--- | SQLite says that the results are undefined, but it has to come back with some.
+-- | The results are undefined according to SQLite's documentation, but there have to be some.
 broken: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 broken db = do
   _ <-? add-functions db [sqlite/collation "always_later" (\_ _ -> GT), sqlite/collation "always_equal" (\_ _ -> EQ)]
@@ -123,7 +123,7 @@ wide db = do
   sorted <-? one-text db "SELECT group_concat(w, ' ' ORDER BY w) FROM word"
   Ok [assert (string/concat "it is: " encoding) (string/has-prefix "UTF-16" encoding), assert-eq "sorted" "🦆 é a" sorted]
 
--- | SQLite doesn't let go of an order that a statement is using.
+-- | A collation can't be replaced in SQLite while a statement is using it.
 replaced: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 replaced db = do
   let

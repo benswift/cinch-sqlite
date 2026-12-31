@@ -1,4 +1,4 @@
--- Names in a schema that Cinch reserves, or that something else has already.
+-- Names in a schema that are reserved in Cinch, or that are already used for something else.
 
 import effect/test (Check, assert-eq)
 import sqlite/reflect

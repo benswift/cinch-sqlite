@@ -1,6 +1,6 @@
--- SQLite can't change the type of a column, so this makes the table again
--- skip types: the program has only written text
--- skip losses: and only years as born
+-- The type of a column can't be changed in SQLite, so the table is created again
+-- skip types: only strings were stored
+-- skip losses: and those in born are all years
 CREATE TABLE new_person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, born INTEGER, nick TEXT) STRICT;
 
 INSERT INTO new_person (id, name, born, nick)

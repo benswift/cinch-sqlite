@@ -1,4 +1,4 @@
--- A function that gives texts, where the file declares rows of two columns.
+-- A function that returns strings, where rows of two columns are declared in the file.
 -- refuse: type mismatch: expected String, got SplitRow
 
 import data/time/date (Date)

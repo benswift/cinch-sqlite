@@ -1,4 +1,4 @@
--- A cursor has to be read to its end or closed.
+-- A cursor that's neither read to its end nor closed.
 -- refuse: cursor must be used exactly once on every path, but is never used
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

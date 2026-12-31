@@ -1,4 +1,4 @@
--- Names that the prelude, the library or the code around a statement uses as well
+-- Names that are also used in the prelude, in the library or in generated code
 -- table: reserved, io
 
 -- name: map

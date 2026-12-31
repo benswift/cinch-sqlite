@@ -295,7 +295,7 @@ beginning db from = do
     End -> Ok None
     Broken failed -> Err failed
 
--- | The rows of one statement twice, from different places.
+-- | The rows of one statement twice, with different starting points.
 side-by-side: Ref (Conn ReadWrite) -> Statement ReadWrite ManyRows (List Value) I64 -> [IO] Result Error (List (I64, I64))
 side-by-side db from = do
   every <-? sqlite/open-cursor db from [Integer 0]
@@ -350,8 +350,8 @@ views db = do
      , assert-eq "beyond the end, and another class" (None, "column 7 should be TEXT, and is INTEGER") second
      , assert-eq "a copy" (Blob (string/to-bytes "\u{1}\u{2}")) copy]
 
--- | A statement that runs in one go reads a large blob in the program's memory. That may not
--- show, whatever the program does with the blob afterwards.
+-- | A large blob isn't copied for a statement that runs in one step, so it's read from the
+-- program's memory. This must have no visible effect, whatever is done with the blob afterwards.
 large: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 large db = do
   _ <-? sqlite/exec-script db "CREATE TABLE big (at INTEGER PRIMARY KEY, body BLOB UNIQUE, note ANY) STRICT"
@@ -381,7 +381,7 @@ large db = do
     after = many-of 4
   change after
   _ <-? sqlite/exec db add [Integer 7, Blob after, Null]
-  -- This looks for another row once the program has changed the value
+  -- Another row is looked for here after the program has changed the value
   found <-? sqlite/query-opt db (sqlite/dynamic "SELECT at FROM big WHERE +body = ?1" (\row -> do
     change mislaid
     sqlite/integer row 0)) [Blob mislaid]
@@ -441,8 +441,8 @@ transactions db = do
      , failing "a savepoint alone" (\failed -> sqlite/is-unique failed) alone
      , assert-list "what stayed" [1, 4, 6] numbers]
 
--- | After some errors SQLite undoes the whole transaction, not only the statement. What the
--- body does next mustn't stay.
+-- | After some errors, the complete transaction is rolled back by SQLite, and not only the
+-- statement. Later changes in the same body must not be stored.
 gone: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 gone db = do
   _ <-? sqlite/exec-script db "CREATE TABLE n (i INTEGER PRIMARY KEY) STRICT; INSERT INTO n VALUES (1)"
@@ -478,13 +478,13 @@ gone db = do
 undo-all: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 undo-all db = sqlite/exec db (sqlite/command "INSERT OR ROLLBACK INTO n VALUES (1)") []
 
--- | A constraint that SQLite only checks at the end.
+-- | A constraint that's only checked at the end of a transaction.
 late-failure: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 late-failure db = do
   _ <-? sqlite/exec-script db "CREATE TABLE owner (id INTEGER PRIMARY KEY) STRICT; CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INTEGER REFERENCES owner (id) DEFERRABLE INITIALLY DEFERRED) STRICT"
   orphan <- sqlite/transaction db (\_ -> sqlite/exec db (sqlite/command "INSERT INTO pet (owner) VALUES (5)") [])
   open <- sqlite/in-transaction db
-  -- Outside a transaction, a statement that stops after a row is committed when it's reset
+  -- Outside a transaction, a statement that's stopped after a row is committed when it's reset
   let adding = sqlite/dynamic "INSERT INTO pet (owner) VALUES (?) RETURNING id" (\row -> sqlite/integer row 0)
   one <- sqlite/query-opt db adding [Integer 5]
   each <- sqlite/query-each db adding [[Integer 5], [Integer 6]]
@@ -521,7 +521,7 @@ interruption db = do
 
 -- Files
 
--- | The program runs in an empty folder of its own.
+-- | The working directory of the program is an empty folder.
 in-file: [IO] Case
 in-file = do
   outcome <- on-disk "runtime-test.db"
@@ -546,7 +546,7 @@ on-disk file = do
       others <-? second
       Ok (assert-eq "a file that isn't there" "unable to open database file: No such file or directory" absent : list/concat-map (\some -> some) [checks, others, links])
 
--- | Opening a file by way of symbolic links, one to the file and one to nothing.
+-- | Opening a file through symbolic links, one to the file and one to nothing.
 through-links: String -> [IO] List Check
 through-links file = do
   one <- fs-symlink (path/from-string file) (path/from-string "link.db")
@@ -593,7 +593,7 @@ filled db file = do
      , assert-eq "foreign keys" 1 keys
      , failing "a second writer" (\failed -> sqlite/is-busy failed) blocked]
 
--- | What a second writer gets while the first is at work.
+-- | The result for a second writer while the first is writing.
 two-writers: Ref (Conn ReadWrite) -> Ref (Conn ReadWrite) -> [IO] Result Error (Result Error Unit)
 two-writers one other = sqlite/transaction one (\_ -> do
   second <- sqlite/transaction other (\_ -> Ok ())

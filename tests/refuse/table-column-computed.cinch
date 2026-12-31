@@ -1,4 +1,4 @@
--- SQLite computes a generated column, so a new row can't set it.
+-- A value for a generated column, in a new row.
 -- refuse: unknown record field initial
 
 import sqlite (Conn, Error, ReadWrite, Unset)

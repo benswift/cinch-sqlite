@@ -1,4 +1,4 @@
--- A type that SQLite holds as TEXT, for a column of INTEGERs.
+-- A type that's stored as TEXT, for an INTEGER column.
 -- refuse: no instance for Stored BookId I64
 
 import sqlite (Conn, Error, ReadWrite, Stored)

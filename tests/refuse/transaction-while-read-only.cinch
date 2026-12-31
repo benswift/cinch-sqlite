@@ -1,4 +1,4 @@
--- Nor a transaction for writing.
+-- A transaction for writing, on a read-only connection.
 -- refuse: type mismatch: expected ReadOnly, got ReadWrite
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

@@ -1,5 +1,5 @@
--- Aggregates and window functions that the SQL files declare, with the types that the compiler
--- makes for them.
+-- Aggregates and window functions that are declared in SQL files, with the types that are generated
+-- for them.
 
 import data/list as list
 import data/machine
@@ -55,8 +55,8 @@ middle all =
     above : _ | count % 2 == 1 -> Some above
     above : _ -> option/map (\below -> mul-f64 (add-f64 below above) 0.5) (list/last (list/take (count / 2) all))
 
--- | The last day, how many days in a row there were up to that, and the most of those so far.
--- It takes the days in their order.
+-- | The last day, the number of days in a row up to it, and the largest such number so far. The
+-- days have to be in chronological order.
 onwards: (Option Date, I64, I64) -> Date -> (Option Date, I64, I64)
 onwards (last, run, most) day =
   let now = if last == Some day then run else if and-next last day then wrapping-add-i64 run 1 else 1
@@ -143,7 +143,7 @@ without-rows db = do
      , assert "one row all the same" (option/is-none all.middle && option/is-none all.last && not all.manual)
      , assert-list "the initial state" [0, 0] [all.days, all.weight]]
 
--- | SQL that no file has can give a function anything.
+-- | In SQL that isn't in a file, any value can be passed to a function.
 unfit: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 unfit db = do
   _ <-? ready db readings

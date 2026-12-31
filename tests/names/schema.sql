@@ -1,4 +1,4 @@
--- A column for each word that Cinch reserves
+-- A column for each reserved word of Cinch
 CREATE TABLE reserved (
   "as" INT, "case" INT, "catch" INT, "ccall" INT, "class" INT, "codata" INT, "component" INT,
   "contract" INT, "corec" INT, "data" INT, "do" INT, "effect" INT, "else" INT, "erased" INT,

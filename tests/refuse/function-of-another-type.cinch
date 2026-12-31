@@ -1,4 +1,4 @@
--- A function that gives a text, where the file declares a number.
+-- A function that returns a string, where an INTEGER is declared in the file.
 -- refuse: type mismatch: expected String, got I64
 
 import sqlite (Conn, Error, ReadWrite)

@@ -1,4 +1,4 @@
--- A failure cannot be ignored by accident.
+-- An error that's ignored.
 -- refuse: discarding a `Result`-typed expression
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

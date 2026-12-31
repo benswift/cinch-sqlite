@@ -1,4 +1,4 @@
--- What the checker learns of a schema.
+-- The description of a schema in the checker.
 
 import algebra/semigroup
 import data/list as list

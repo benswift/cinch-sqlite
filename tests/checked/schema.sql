@@ -1,4 +1,4 @@
--- Every kind of column, twice
+-- Every type of column, with and without NOT NULL
 CREATE TABLE thing (
   id INTEGER PRIMARY KEY,
   whole INT NOT NULL,
@@ -13,7 +13,7 @@ CREATE TABLE thing (
   maybe_anything ANY
 ) STRICT;
 
--- Defaults, a column that SQLite computes, and names that Cinch can't have
+-- Defaults, a generated column, and names that aren't valid in Cinch
 CREATE TABLE person (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,

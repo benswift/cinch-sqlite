@@ -1,4 +1,4 @@
--- Columns and parameters that have types of the program.
+-- Columns and parameters with custom types.
 
 import algebra/semigroup
 import data/list as list
@@ -38,7 +38,7 @@ data Extra
   | Extra Value
   deriving (Stored)
 
--- | One that can't be derived
+-- | A type whose instance can't be derived
 data BookId
   | BookId Uuid
 
@@ -198,7 +198,7 @@ others db = do
      , because "an ID" "column id should be BookId, and is BLOB that isn't valid for this type" id
      , because "another class" "column was_late should be INTEGER, and is TEXT" loose]
 
--- | What a call gives after a change, which is undone.
+-- | The result of a call after a change, which is rolled back.
 after: forall a. Ref (Conn ReadWrite) -> String -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Result Error a
 after db change act = do
   begun <- sqlite/exec-script db "SAVEPOINT here"
@@ -210,7 +210,7 @@ after db change act = do
   _ <-? ended
   outcome
 
--- | Days from the year -4713 to 9999, with what SQLite says of each
+-- | Days from the year -4713 to 9999, with SQLite's result for each
 dates: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 dates db = do
   let sql = "WITH RECURSIVE day (n) AS (VALUES (0.5) UNION ALL SELECT n + 1777 FROM day WHERE n < 5373484 - 1777) SELECT date(n), date(n), CAST(n - 2440587.5 AS INTEGER) FROM day UNION ALL SELECT date('9999-12-31'), '9999-12-31', 2932896 UNION ALL SELECT date('0000-01-01'), '0000-01-01', -719528"
@@ -240,7 +240,7 @@ times db = do
      , assert-list "the same moment" [] (list/filter-map (\(moment, text, parts) -> if numbers moment == parts then None else Some text) some)
      , assert-list "the same text" [] (list/filter-map (\(moment, text, _) -> let written = sqlite/to-stored moment in if written == text then None else Some (string/concat-all [text, " ", written])) some)]
 
--- | What the library writes for the fraction of a second that it has read.
+-- | The fraction of a second as it's written by the library after reading it.
 fraction-of: String -> String
 fraction-of text =
   let second = "2026-12-27 10:30:59"

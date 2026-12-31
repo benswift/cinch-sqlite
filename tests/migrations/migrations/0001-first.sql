@@ -1,4 +1,4 @@
--- The first version stored years as text
+-- In the first version, years were stored as strings
 CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, born TEXT);
 
 CREATE TABLE pet (

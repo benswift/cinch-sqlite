@@ -1,4 +1,4 @@
--- Two tasks cannot have one connection.
+-- A connection that's moved to two tasks.
 -- refuse: db must be used exactly once on every path, but is used 2 time(s)
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

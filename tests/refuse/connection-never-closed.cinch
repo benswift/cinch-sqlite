@@ -1,4 +1,4 @@
--- A connection has to be closed.
+-- A connection that's never closed.
 -- refuse: db must be used exactly once on every path, but is never used
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

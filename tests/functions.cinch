@@ -1,5 +1,5 @@
--- Whether checker/functions allows for everything that SQLite's functions give, for values
--- that they could go wrong with. A call that SQLite reports an error for gives nothing.
+-- Whether every result of SQLite's functions is possible according to checker/functions, for values
+-- with which something could go wrong. If there's an error in SQLite, there's no result.
 
 import algebra/semigroup
 import data/list as list
@@ -44,23 +44,23 @@ json-calls = string/join
   , "json_remove(?1) json_remove(?1,?2) jsonb_remove(?1,?2) json_insert(?1,?2,?3) json_replace(?1,?2,?3) json_set(?1,?2,?3) json_array_insert(?1,?2,?3) json_patch(?1,?2) json_pretty(?1) json_pretty(?1,?2)"
   , "jsonb_insert(?1,?2,?3) jsonb_replace(?1,?2,?3) jsonb_set(?1,?2,?3) jsonb_array_insert(?1,?2,?3) jsonb_patch(?1,?2)"] " "
 
--- | Every function has a rule, or is one of those that nobody can say anything of.
+-- | Every function has a rule, or is one of those about whose results nothing is known.
 all-known: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 all-known db = do
   scalars <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type = 's' ORDER BY name" (\row -> sqlite/text row 0)) []
   aggregates <-? sqlite/query db (sqlite/dynamic "SELECT DISTINCT name FROM pragma_function_list WHERE type <> 's' ORDER BY name" (\row -> sqlite/text row 0)) []
   let
     one = exact Null
-    -- These have rules of their own, are keywords, or have no use in most statements
+    -- These have rules of their own, are keywords, or aren't useful in most statements
     elsewhere = scan/string-words "iif if current_date current_time current_timestamp match fts5 fts5_get_locale fts5_insttoken fts5_locale fts5_source_id"
-      -- which is also so for those of a SQLite that checks itself
+      -- and these only exist in a build of SQLite for testing
       <> scan/string-words "datedebug fpdecode json_parse oom parseuri sqlite_filestat sqlite_walstat"
     strange = list/filter (\name -> option/is-none (scalar name [one, one]) && option/is-none (with-texts name [(one, None)]) && not (list/elem name elsewhere)) scalars
     stranger = list/filter (\name -> option/is-none (aggregate True name [one]) && option/is-none (windowed True name [one])) aggregates
   Ok [assert-eq "scalar" "" (string/join strange " "), assert-eq "aggregate" "" (string/join stranger " ")]
 
--- | Call a function with every choice of some values for its arguments. A claim has to be true
--- whether the texts of these are known or not.
+-- | Call a function with every combination of some values for its arguments. A claim has to be true
+-- whether the strings among these are known or not.
 tried: List String -> String -> [IO] Case
 tried literals sql = in-memory sql (\db -> do
   values <-? read-all db literals
@@ -86,7 +86,8 @@ choices: forall a. Nat -> List a -> List (List a)
 choices count all = if count == 0 then [[]] else
   let shorter = choices (count - 1) all in list/concat-map (\one -> list/map (\rest -> one : rest) shorter) all
 
--- | What's wrong with the result, or an empty text, or nothing if SQLite reports an error.
+-- | The error in the result, an empty string if there's none, or `None` if the call fails in
+-- SQLite.
 checked: Ref (Conn ReadWrite) -> String -> List Value -> Option Possible -> List Possible -> [IO] Option String
 checked db sql given claim needs = do
   outcome <- sqlite/query-one db (sqlite/dynamic ("SELECT " <> sql) (\row -> sqlite/value row 0)) given
@@ -119,7 +120,7 @@ taken-together name = in-memory name (\db -> do
   Ok (summary (outcomes <> singles <> nothings)))
 
 -- | A window function for the first, the second and the last of three rows, with frames that
--- hold the row itself and with frames that can be empty.
+-- contain the row itself and with frames that can be empty.
 over-rows: String -> [IO] Case
 over-rows sql = in-memory sql (\db -> do
   values <-? read-all db ["1", "2.5", "'x'", "NULL"]

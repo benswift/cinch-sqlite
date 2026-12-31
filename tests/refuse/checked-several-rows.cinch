@@ -1,4 +1,4 @@
--- A statement that can give several rows is not for a function that gives one.
+-- A statement that can return several rows, with a function that returns one at most.
 -- refuse: type mismatch: expected ManyRows, got AtMostOne
 
 import sqlite (Conn, Error, ReadWrite)

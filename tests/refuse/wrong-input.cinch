@@ -1,4 +1,4 @@
--- A statement takes the type that it says.
+-- An argument of another type than the parameter in the statement's type.
 -- refuse: type mismatch: expected String, got I64
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

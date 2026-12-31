@@ -1,4 +1,4 @@
--- A type of a program that SQLite holds as a number.
+-- A custom type that's stored as a number.
 
 import algebra/bits ((&), (|))
 import data/machine

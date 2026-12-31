@@ -1,5 +1,5 @@
--- That the tool can read the statements that SQLite can, and no others. SQLite is asked about each
--- one too, so nothing here says which they are.
+-- Whether the same statements are valid in the checker as in SQLite. The expected results come from
+-- SQLite, so they aren't listed here.
 
 import algebra/semigroup
 import data/list as list
@@ -29,10 +29,10 @@ all table db = do
     described <- describe db sql
     let is-sql = case described of
           Ok _ -> True
-          -- Another error comes after SQLite has read all of it
+          -- Any other error is only reported after SQLite has parsed the complete statement
           Err why -> not (list/any (\part -> scan/string-contains part (sqlite/message why)) ["syntax error", "unrecognized token", "incomplete input"])
     assert-eq sql is-sql (option/is-some (parsed table (tokens sql)))) statements
-  -- Otherwise a mistake above could pass each of them
+  -- Otherwise each of them could pass because of a mistake above
   Ok (assert "some are SQL" (list/any (\sql -> option/is-some (parsed table (tokens sql))) statements) : checks)
 
 statements: List String
@@ -82,7 +82,7 @@ shapes table = map (\(sql, expected) -> assert-eq sql expected (option/maybe "no
   , ("a IS NOT b = c", "((a IS NOT b) = c)")
   , ("a LIKE b COLLATE c", "(a LIKE (b COLLATE c))")]
 
--- | The first expression of a SELECT, with brackets around each that has an operator in it.
+-- | The first expression of a SELECT, with brackets around each expression with an operator.
 shown: Bool -> Node -> String
 shown inside node = case node of
   Written one -> if inside then one.text else ""

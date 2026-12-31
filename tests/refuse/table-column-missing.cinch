@@ -1,4 +1,4 @@
--- A new row needs a value for each column that has no default.
+-- A new row without a value for a column that has no default.
 -- refuse: record construction is missing field name
 
 import sqlite (Conn, Error, ReadWrite, Unset)

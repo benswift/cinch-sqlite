@@ -1,4 +1,4 @@
--- A connection for reading does not take a statement that writes.
+-- A statement that writes, on a read-only connection.
 -- refuse: type mismatch: expected ReadWrite, got ReadOnly
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

@@ -47,7 +47,7 @@ listed = sqlite/from-aggregate "listed" 2 (\row -> do
 listed-of: Aggregate (String, String) String
 listed-of = sqlite/aggregate [] (\all (word, sign) -> sign : word : all) (\all -> string/concat-all (list/reverse all))
 
--- | The state is a map of how often there was each word.
+-- | The state is a map with the number of times that each word occurred.
 most: Function
 most = sqlite/from-aggregate "most" 1 (\row -> sqlite/text row 0) (sqlite/aggregate hash-map/empty
   (\counts word -> hash-map/insert-str word (wrapping-add-i64 (count-in counts word) 1) counts)
@@ -58,7 +58,7 @@ count-in counts word = case hash-map/lookup-str word counts of
   Some count -> count
   None -> 0
 
--- | How many rows, and how many of those are NULL.
+-- | The number of rows, and the number of those that are NULL.
 nothings: Function
 nothings = sqlite/from-aggregate "nothings" 1 (\row -> sqlite/value row 0) (sqlite/aggregate (0, 0)
   (\(rows, missing) value -> (wrapping-add-i64 rows 1, if value == Null then wrapping-add-i64 missing 1 else missing))
@@ -67,7 +67,7 @@ nothings = sqlite/from-aggregate "nothings" 1 (\row -> sqlite/value row 0) (sqli
 rows: Function
 rows = sqlite/from-aggregate "rows" 0 (\_ -> Ok ()) (sqlite/aggregate 0 (\count _ -> wrapping-add-i64 count 1) (\count -> count)) (\count -> Ok (Integer count))
 
--- | One that can fail in the end.
+-- | One that can fail at the end.
 only: Function
 only = sqlite/from-aggregate "only" 1 (\row -> sqlite/text row 0) (sqlite/aggregate [] (\all word -> word : all) (\all -> all)) (\all -> case all of
   [word] -> Ok (Text word)
@@ -87,7 +87,7 @@ data Trend
   | Rising: I64 -> Trend
   | Mixed: Trend
 
--- | The state is one of several constructors, and some of those hold nothing.
+-- | The state is one of several constructors, some of which have no fields.
 rising: Function
 rising = sqlite/from-aggregate "rising" 1 (\row -> sqlite/integer row 0) (sqlite/aggregate Unknown onwards (\trend -> case trend of
   Rising _ -> 1
@@ -188,7 +188,7 @@ windows db = do
     , "ORDER BY id ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING EXCLUDE CURRENT ROW"]
   Ok found
 
--- | How many rows differ from what SQLite's own functions give for the same window.
+-- | The number of rows that differ from the results of SQLite's own functions for the same window.
 each-frame: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Check)
 each-frame db all = case all of
   [] -> Ok []
@@ -215,7 +215,8 @@ errors db = do
      , because "too many arguments" "wrong number of arguments to function total_of()" no-window
      , assert-eq "after an error" (Integer 3) after]
 
--- | SQLite finishes the groups that it has begun. `test:memory` finds what's left behind.
+-- | SQLite also finishes the groups that were started. Any memory that isn't freed is found in
+-- `test:memory`.
 halfway: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 halfway db = do
   let picky = sqlite/function "picky" 1 (\row -> sqlite/integer row 0) (\n -> if n == 50 then Err "fifty" else Ok (Integer n))

@@ -1,6 +1,6 @@
--- Whether SQLite keeps to what the tool reads from CHECK constraints. Each condition is tried
--- with columns of many types: whatever SQLite lets into one has to be something that the tool
--- says it can hold.
+-- Whether the limits that are read from CHECK constraints are also those in SQLite. Each condition
+-- is tested with columns of many types: every value that's accepted by SQLite has to be one of
+-- those that are possible according to the checker.
 
 import algebra/semigroup
 import data/list as list
@@ -53,13 +53,13 @@ conditions =
   , "x IS DISTINCT FROM 'a'", "x IS NULL OR x BETWEEN 1 AND 5"
   , "NOT x = 5", "NOT (x IN ('a', 1))", "NOT x IS NULL", "x", "NOT x", "abs(x) < 5", "x LIKE 'a%'", "x GLOB '[ab]'", "coalesce(x, 'a') = 'a'", "nullif(x, 'a') IS NULL", "iif(x = 'a', 1, 0)", "CASE x WHEN 'a' THEN 1 WHEN 'b' THEN 1 ELSE 0 END"
   , "length(x) = 1", "x % 2 = 0", "instr(x, 'a')", "x IN ('a', 'b') = TRUE", "(x IN ('a', 'b')) IS TRUE", "x IN ('a', 'b') OR y IS NULL"
-  -- SQLite looks for a column before it takes a name to be true
+  -- Other forms of the column's name
   , "it.x IN ('a', 1)", "\"x\" IN ('a', 1)", "[x] = 1 AND `x` = 1", "X IN (0, 1)"]
 
 values: List String
 values = numbers <> words <> others <> ["9223372036854774784.0", "-9223372036854775808.0", "'-0.0'", "-1.0", "16.0", "'a'", "'b'", "'A'", "'a '", "'c'", "'1'", "' 1'", "'1.0'", "'05'", "'0x10'", "'inf'", "'true'", "x'61'", "x'31'", "5", "5.0", "3", "100", "1.5", "'5'"]
 
--- | Make a table for each condition and each type, and put every value into all of them.
+-- | Create a table for each condition and each type, and insert every value into all of them.
 tried: Ref (Conn ReadWrite) -> String -> List (String, String) -> [IO] Result Error (List Check)
 tried db option types = do
   let tables = map (\(at, (type-of, condition)) -> (string/concat "t" (string/from-nat at), type-of, condition))
@@ -71,10 +71,10 @@ tried db option types = do
   wrong <- each (\(name, type-of, condition) -> misfits db known name (string/concat-all [type-of, " CHECK (", condition, ")"])) tables
   let narrowed = list/length (list/filter (\one -> is-narrowed one found) known.tables)
   Ok [assert-eq "stored values that aren't possible according to the checker" "" (string/join (list/take 12 (list/concat wrong)) "\n")
-     -- Otherwise this would test nothing
+     -- Otherwise nothing would be tested here
      , assert (string/concat "too few conditions with an effect: " (string/from-int narrowed)) (5 * narrowed > list/length tables)]
 
--- | A condition that names its table.
+-- | A condition with the name of its table.
 with-table: String -> String -> String
 with-table name condition = if string/has-prefix "it." condition then string/concat name (string/slice condition 2 (string/length condition)) else condition
 
@@ -89,12 +89,12 @@ run-each db all = case all of
     _ <-? sqlite/exec-script db sql
     run-each db rest
 
--- | What a column holds although the tool says that it can't.
+-- | The values that were stored in a column although they aren't possible according to the checker.
 misfits: Ref (Conn ReadWrite) -> Schema -> String -> String -> [IO] List String
 misfits db known name label = do
   let
     found = option/from None (option/map (\table -> schema/column-named table "x") (schema/table-named known name))
-    -- A computed column gets its value from the other one
+    -- The value of a computed column comes from the other one
     into = string/concat-all ["INSERT INTO ", name, if option/maybe False is-computed found then " (y) VALUES (" else " (x) VALUES ("]
   _ <- each (\value -> sqlite/exec-script db (string/concat-all [into, value, ")"])) values
   held <- sqlite/query db (sqlite/dynamic (string/concat "SELECT x FROM " name) (\row -> sqlite/value row 0)) []
@@ -119,7 +119,7 @@ examples db = do
         , ("INTEGER NOT NULL CHECK (x IN (1, 2))", "INTEGER 1 to 2")
         , ("INTEGER CHECK (x = TRUE)", "INTEGER 1 to 1, NULL")
         , ("BOOLEAN NOT NULL CHECK (x IN (-5, 5))", "INTEGER -5 to 5")
-        -- SQLite keeps a REAL that is -0.0
+        -- A REAL that's -0.0 stays one in SQLite
         , ("INTEGER NOT NULL CHECK (x IN (0, 1))", "INTEGER 0 to 1, REAL, 0.0")
         , ("INTEGER CHECK (x IN (0, 1) AND typeof(x) = 'integer')", "INTEGER 0 to 1")
         , ("NOT NULL CHECK (x IN (0, 1))", "INTEGER 0 to 1, REAL, 0.0, infinite")
@@ -132,7 +132,7 @@ examples db = do
         , ("TEXT CHECK (x IS 'a')", "TEXT 'a'")
         , ("INTEGER PRIMARY KEY CHECK (x = 1)", "INTEGER 1 to 1")
         , ("INTEGER CHECK (0 < x AND 10 >= x)", "INTEGER 1 to 10, REAL, 0.0, infinite, NULL")
-        -- Nothing fits these two, so only the declaration counts
+        -- No value is possible for these two, so only the declaration is used
         , ("INTEGER PRIMARY KEY CHECK (x = 1 AND x = 2)", "INTEGER -9223372036854775808 to 9223372036854775807")
         , ("INTEGER PRIMARY KEY CHECK (x IN ('a', 'b'))", "INTEGER -9223372036854775808 to 9223372036854775807")]
   _ <-? run-each db (map (\(at, (definition, _)) -> string/concat-all ["CREATE TABLE t", string/from-nat at, " (x ", definition, ")"]) (list/indexed cases))

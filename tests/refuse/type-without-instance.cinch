@@ -1,4 +1,4 @@
--- A type that doesn't say how SQLite holds it.
+-- A custom type without an instance of Stored.
 -- refuse: no instance for Stored BookId I64
 
 import sqlite (Conn, Error, ReadWrite, Stored)

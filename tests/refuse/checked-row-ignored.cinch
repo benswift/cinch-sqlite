@@ -1,4 +1,4 @@
--- One that gives a row is not for exec, which would drop it.
+-- A statement that returns a row, with exec, where the row would be lost.
 -- refuse: type mismatch: expected Bool, got Unit
 
 import sqlite (Conn, Error, ReadWrite)

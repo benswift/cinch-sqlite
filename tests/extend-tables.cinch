@@ -1,4 +1,4 @@
--- Functions that give rows, on a connection.
+-- Table-valued functions, on a connection.
 
 import data/list as list
 import data/machine
@@ -26,7 +26,7 @@ main = do
   replaced <- in-memory "one function in place of another" replaced
   run-cases [joined, numbers, values, arguments, conditions, wrong, halfway, stored, replaced]
 
--- | The parts of a text between separators, with their places.
+-- | The parts of a string between separators, with their positions.
 split: Function
 split = sqlite/table-function "split" ["part TEXT", "place INTEGER"] 2 (\row -> do
   text <-? sqlite/text row 0
@@ -46,7 +46,7 @@ counted = sqlite/table-function "counted" ["n INTEGER"] 1 (\row -> sqlite/intege
 up-to: I64 -> I64 -> List I64
 up-to count at = if at < count then wrapping-add-i64 at 1 : up-to count (wrapping-add-i64 at 1) else []
 
--- | What it's given, whatever that is. The second row has only one value.
+-- | The arguments, whatever they are. There's only one value in the second row.
 echoed: Function
 echoed = sqlite/table-function "echoed" ["one", "other"] 2 pair (\(one, other) -> Ok [[one, other], [one]])
 
@@ -128,14 +128,15 @@ arguments db = do
      , because "outside of a FROM" "split() returns rows, so it can only be used in a FROM clause" as-value
      , assert-eq "no rows for a NULL" 0 missing, assert-eq "unless it's allowed for the argument" 2 kept]
 
--- | SQLite passes on an argument as a condition on a hidden column, and can ask for that.
+-- | An argument is passed by SQLite as a condition on a hidden column, and such a condition can
+-- also be written in a statement.
 conditions: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 conditions db = do
   _ <-? add-functions db [split]
   read <-? texts db "SELECT DISTINCT \"argument 1\" || \"argument 2\" FROM split('a-b', '-')"
   written <-? texts db "SELECT part FROM split WHERE \"argument 2\" = '-' AND \"argument 1\" = 'a-b'"
   twice <-? texts db "SELECT part FROM split('a-b', '-') WHERE \"argument 1\" = 'a+b'"
-  -- SQLite only leaves out its own test of the first sixteen
+  -- Only the first sixteen conditions can be left out of SQLite's own test
   let more = string/repeat 20 " AND part <> 'c'"
   long <-? texts db (string/concat "SELECT part FROM split('a-b-c', '-') WHERE place < 9" more)
   chosen <-? texts db "SELECT part FROM split('a-b-c', '-') WHERE rowid IN (1, 3) ORDER BY part DESC"
@@ -160,7 +161,7 @@ halfway db = do
   _ <-? add-functions db [split, counted]
   first <-? texts db "SELECT part FROM split('a b c', ' ') LIMIT 1"
   exists <-? count db "SELECT EXISTS (SELECT * FROM counted(1000) WHERE n > 5)"
-  -- Two of one statement at a time, of which one never comes to its end
+  -- Two cursors for one statement at the same time, one of which never reaches the end
   cursor <-? sqlite/open-cursor db (sqlite/dynamic "SELECT part FROM split('d e f', ' ')" (\row -> sqlite/text row 0)) []
   stepped <- sqlite/next cursor
   other <- texts db "SELECT part FROM split('d e f', ' ')"

@@ -1,4 +1,4 @@
--- A snapshot that an older cinch-sqlite wrote, which doesn't say how many rows a statement gives.
+-- A snapshot from an older version of cinch-sqlite, without the number of rows of a statement.
 -- refuse: the snapshot of the module entry was written with another version of cinch-sqlite. Write it again
 
 import sqlite/reflect

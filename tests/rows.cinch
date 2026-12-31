@@ -1,4 +1,4 @@
--- How many rows the checker says that some statements give.
+-- The number of rows of some statements according to the checker.
 
 import data/list as list
 import effect/test (Case, Check, assert, assert-eq)
@@ -20,7 +20,7 @@ statements =
   [("one",
     ["SELECT 1"
     , "VALUES (1)"
-    -- Without a GROUP BY, an aggregate gives a row for an empty table too
+    -- Without a GROUP BY, an aggregate returns a row for an empty table too
     , "SELECT count(*) FROM person"
     , "SELECT max(age), name FROM person"
     , "SELECT middling(age) FROM person WHERE id > 5"
@@ -34,7 +34,7 @@ statements =
     , "SELECT 1 UNION ALL SELECT 2 LIMIT 1"
     , "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT max(i) FROM n"
     , "SELECT count(*) FROM setting"
-    -- What an INSERT gives back
+    -- Rows from the RETURNING clause of an INSERT
     , "INSERT INTO pet (owner, name) VALUES (1, 'x') RETURNING id"
     , "INSERT INTO pet (owner, name) SELECT count(*), 'x' FROM person RETURNING id"
     , "INSERT INTO gaps DEFAULT VALUES RETURNING a"
@@ -78,13 +78,13 @@ statements =
     , "SELECT * FROM label WHERE kind = 1"
     , "SELECT * FROM label WHERE owner = 1 AND place = 0"
     , "SELECT * FROM label WHERE owner IS 1 AND place IS 0"
-    -- By how it's compared
+    -- By the collation
     , "SELECT * FROM label WHERE name = 'A'"
     , "SELECT * FROM label WHERE name = 'A' COLLATE BINARY"
     , "SELECT * FROM label WHERE alias = 'x' COLLATE BINARY"
     , "SELECT * FROM label WHERE 'x' = alias COLLATE BINARY"
     , "SELECT * FROM label AS a JOIN label AS b ON b.code = a.kind WHERE a.id = 1"
-    -- By what a CHECK leaves
+    -- By a CHECK constraint
     , "SELECT * FROM setting"
     , "SELECT * FROM setting WHERE id = 1"
     , "SELECT person.name FROM setting JOIN person ON person.id = setting.level"
@@ -94,7 +94,7 @@ statements =
     , "SELECT * FROM task WHERE state = 'x' AND owner = 1"
     , "DELETE FROM setting RETURNING theme"
     , "UPDATE setting SET level = 1 RETURNING level"
-    -- With a value from somewhere else
+    -- With a value from another query
     , "SELECT * FROM person WHERE id = (SELECT max(owner) FROM pet)"
     , "SELECT * FROM person WHERE id = (SELECT id FROM person ORDER BY random() LIMIT 1)"
     , "SELECT * FROM person WHERE id = (SELECT last_insert_rowid())"
@@ -137,7 +137,7 @@ statements =
     , "SELECT * FROM (SELECT id, random() AS at FROM person) WHERE id = 1"
     , "SELECT * FROM (SELECT pet.id AS pet FROM person LEFT JOIN pet ON pet.owner = person.id WHERE person.id = 1) WHERE pet IS :pet"
     , "SELECT * FROM (SELECT place, count(*) FROM label GROUP BY place) WHERE place IS :place"
-    -- Rows that are taken together
+    -- Aggregated rows
     , "SELECT age, count(*) FROM person WHERE age = 36 GROUP BY age"
     , "SELECT count(*) FROM person WHERE id = 1 GROUP BY age"
     , "SELECT person.name, count(*) FROM person JOIN pet ON pet.owner = person.id WHERE person.id = 1 GROUP BY person.id"
@@ -151,7 +151,7 @@ statements =
     , "SELECT * FROM (SELECT place, count(*) FROM label WHERE owner = 1 GROUP BY owner, place) WHERE place = 0"
     , "SELECT 1 EXCEPT SELECT id FROM person"
     , "SELECT id FROM person INTERSECT SELECT 1"
-    -- What a change gives back
+    -- Rows from the RETURNING clause of a change
     , "INSERT OR IGNORE INTO pet (id, owner, name) VALUES (1, 1, 'x') RETURNING id"
     , "INSERT INTO pet (id, owner, name) VALUES (1, 1, 'x') ON CONFLICT DO NOTHING RETURNING id"
     , "INSERT INTO pet (id, owner, name) VALUES (1, 1, 'x') ON CONFLICT (id) DO UPDATE SET name = 'y' WHERE weight > 3 RETURNING id"
@@ -181,7 +181,7 @@ statements =
     , "SELECT name FROM person LIMIT :most"
     , "SELECT count(*) FROM person GROUP BY age"
     , "SELECT count(*) OVER () FROM person"
-    -- What isn't enough of a key
+    -- Conditions that aren't enough for a key
     , "SELECT * FROM task WHERE state = 'x'"
     , "SELECT * FROM only WHERE m = 5"
     , "SELECT * FROM only WHERE note IS '5'"
@@ -209,7 +209,7 @@ statements =
     , "SELECT * FROM label WHERE place = 1"
     , "SELECT * FROM label WHERE place = 9"
     , "SELECT * FROM words WHERE rowid = 1"
-    -- What one value can be equal to several of
+    -- Conditions in which several values can be equal to one
     , "SELECT * FROM label WHERE alias = 'x'"
     , "SELECT * FROM label WHERE code = 'x' COLLATE NOCASE"
     , "SELECT * FROM label WHERE code = 'x' COLLATE loosely"
@@ -230,9 +230,9 @@ statements =
     , "SELECT * FROM (SELECT other COLLATE NOCASE AS code FROM (SELECT alias COLLATE BINARY AS other FROM label) GROUP BY other) WHERE code = 'x'"
     , "SELECT * FROM (SELECT code COLLATE NOCASE AS code FROM label) WHERE code = 'x'"
     , "SELECT DISTINCT d.id FROM (SELECT alias AS name FROM label) RIGHT JOIN (SELECT code AS name FROM label WHERE id = 1) USING (name) JOIN (SELECT id, code AS name FROM label) AS d USING (name)"
-    -- Versions of SQLite differ in how they compare a column that a FULL JOIN shares
+    -- The comparison for a shared column of a FULL JOIN depends on the version of SQLite
     , "SELECT other FROM label AS a FULL JOIN label AS b USING (code) JOIN (SELECT alias AS other FROM label) ON code = other WHERE a.id = 1 AND b.id = 1"
-    -- What isn't the same for every row
+    -- Values that aren't the same for every row
     , "SELECT * FROM person WHERE id = age"
     , "SELECT * FROM person WHERE id = random()"
     , "SELECT * FROM person WHERE id = last_insert_rowid()"
@@ -257,7 +257,7 @@ statements =
     , "SELECT * FROM (SELECT count(*) AS n FROM pet) RIGHT JOIN person ON person.id = n"
     , "SELECT * FROM (SELECT count(*) AS n FROM pet) FULL JOIN person ON person.id = n"
     , "SELECT * FROM (SELECT count(*) AS n FROM pet) AS a FULL JOIN (SELECT -1 AS n) AS b ON a.n = b.n"
-    -- SQLite leaves out the mistake in this
+    -- The mistake in this isn't reported by SQLite
     , "SELECT * FROM person WHERE (SELECT max(person.id)) = 1 AND name IN ()"
     , "SELECT (SELECT count(columns.cid) FROM pragma_table_info('pet') AS columns) FROM person"
     , "SELECT * FROM pet LEFT JOIN (person JOIN loose ON loose.id = 1) ON person.id = pet.owner WHERE person.id = 1"
@@ -278,7 +278,7 @@ statements =
     , "SELECT * FROM (SELECT id FROM person UNION ALL SELECT id FROM pet) WHERE id = 1"
     , "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT i FROM n"
     , "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i FROM n LIMIT 5) SELECT i FROM n"
-    -- Rows that are taken together
+    -- Aggregated rows
     , "SELECT age, count(*) FROM person WHERE age > 3 GROUP BY 1"
     , "SELECT code, count(*) FROM label WHERE code = 'x' COLLATE NOCASE GROUP BY code"
     , "SELECT DISTINCT count(*) FROM pet GROUP BY owner"
@@ -289,7 +289,7 @@ statements =
     , "SELECT DISTINCT random() FROM person"
     , "SELECT 1 UNION SELECT 2"
     , "SELECT id FROM person EXCEPT SELECT 1"
-    -- What a change gives back
+    -- Rows from the RETURNING clause of a change
     , "INSERT INTO pet (owner, name) VALUES (1, 'x'), (2, 'y') RETURNING id"
     , "INSERT INTO pet (owner, name) SELECT id, name FROM person RETURNING id"
     , "UPDATE person SET age = 5 RETURNING id"

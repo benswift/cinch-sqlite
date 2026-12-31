@@ -1,4 +1,4 @@
--- Functions with rows that the SQL files declare.
+-- Table-valued functions that are declared in SQL files.
 
 import algebra/semigroup
 import data/machine
@@ -116,7 +116,7 @@ acting db = do
 
 without: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 without db = do
-  -- SQLite only looks for them once something uses the trigger
+  -- They are only looked up once the trigger is used
   _ <-? sqlite/exec-script db schema
   added <- sqlite/insert db note-table (NoteNew { id = sqlite/Unset, body = "The cat sat", tags = None })
   asked <- sqlite/query db parts (PartsParams { text = "a", separator = "-" })

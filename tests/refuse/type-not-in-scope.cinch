@@ -1,4 +1,4 @@
--- A type that the statements name, and the program neither defines nor imports.
+-- A type that's used in the statements, but neither defined nor imported in the program.
 -- refuse: the type BookId isn't defined. It's declared for book.id in the SQL files. Define it in the module entry or import it there
 
 import sqlite (Conn, Error, ReadWrite, Stored)

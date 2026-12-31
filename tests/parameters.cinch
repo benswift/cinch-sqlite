@@ -1,4 +1,4 @@
--- What the parameters of a statement hold, going by what's around them.
+-- The types of a statement's parameters, as inferred from their uses.
 
 import algebra/semigroup
 
@@ -38,7 +38,7 @@ cases known = map (\(sql, expected) -> used known sql expected) (compared <> com
 failure: Error -> Case
 failure failed = Case "a schema" (\_ -> [assert (sqlite/explain failed) False])
 
--- | A schema, and what reads statements for it.
+-- | A schema, and the grammar for its statements.
 data Known = { syntax: Grammar, scope: Scope }
 
 with-schema: Ref (Conn ReadWrite) -> [IO] Result Error Known
@@ -65,8 +65,8 @@ used-in known sql = option/maybe [] (\one -> uses known.scope one) (read known.s
 used: Known -> String -> String -> Case
 used known sql expected = Case sql (\_ -> [assert-eq "uses" expected (string/join (map shown (used-in known sql)) ", ")])
 
--- | A parameter, what it holds there and what says so. A question mark is for a NULL that's
--- stored or looked for, and an exclamation mark for one that's an error.
+-- | A parameter with its type for this use, and the origin of the type. A question mark stands for
+-- a NULL that's stored or tested for, and an exclamation mark for one that's an error.
 shown: Use -> String
 shown one = case one of
   Use parameter slot -> string/concat-all [parameter, " ", case slot.holds of
@@ -150,7 +150,7 @@ names =
   , ("SELECT 1 FROM pet WHERE EXISTS (SELECT 1 FROM person WHERE id = owner AND weight > :weight)", ":weight REAL pet.weight")
   , ("SELECT 1 FROM grown WHERE age = :age AND name = :name", ":age INTEGER person.age, :name TEXT person.name")]
 
--- Tables that hold anything
+-- Tables whose columns can contain anything
 
 loose: List (String, String)
 loose =
@@ -160,7 +160,7 @@ loose =
   , ("SELECT 1 FROM words WHERE rowid = :id AND name = :name AND words MATCH :words AND rank > :rank", ":id INTEGER words.rowid, :name TEXT words.name, :words TEXT MATCH, :rank -")
   , ("SELECT 1 FROM words(:words)", ":words TEXT words")]
 
--- Looked for as a NULL
+-- Tested for NULL
 
 tested: List (String, String)
 tested =
@@ -190,7 +190,7 @@ operators =
   , ("SELECT 1 FROM person WHERE :a AND NOT :b OR :c", ":a Bool a condition, :b Bool a condition, :c Bool a condition")
   , ("SELECT CAST(:a AS INTEGER), CAST(:b AS VARCHAR(80)), CAST(:c AS NUMERIC)", ":a INTEGER CAST, :b TEXT CAST, :c -")]
 
--- A CASE and what's like one
+-- A CASE and similar functions
 
 branches: List (String, String)
 branches =
@@ -253,7 +253,7 @@ inserted =
   , ("INSERT INTO grown (name, age) VALUES (:name, :age)", ":name TEXT? stored in grown.name, :age INTEGER? stored in grown.age")
   , ("INSERT INTO main.person (NAME) VALUES (:name)", ":name TEXT! stored in person.name")]
 
--- Stored by an UPDATE, and the rest of changes
+-- Stored by an UPDATE, and other changes
 
 updated: List (String, String)
 updated =
@@ -266,10 +266,10 @@ updated =
   , ("WITH a AS (SELECT :x AS x) UPDATE person SET rowid = :id WHERE age IN (SELECT x FROM a WHERE x > :y)", ":x -, :id INTEGER stored in person.rowid, :y -")
   , ("DELETE FROM person WHERE name = :name RETURNING id", ":name TEXT person.name")]
 
--- Deciding
+-- Choosing a type
 
--- | A statement with the parameter `:x`, what the file says of it, and what comes of that. The
--- file says that `:y` is a REAL.
+-- | A statement with the parameter `:x`, the declaration for it in the file, and the result. `:y`
+-- is declared as a REAL.
 data Decision = { about: String, sql: String, given: Option Given, expected: String }
 
 decided: Known -> Decision -> Case

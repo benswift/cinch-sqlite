@@ -1,4 +1,5 @@
--- Migrations: from nothing, from each earlier schema, and what keeps them from running.
+-- Migrations: from an empty database, from each earlier schema, and the reasons why they can't be
+-- run.
 
 import data/list as list
 import data/option as option
@@ -40,7 +41,7 @@ all-names = ["0001-first", "0002-emails", "0003-years", "0004-nicks"]
 texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
 texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
 
--- | What a database's record says, with a question mark if it doesn't say when.
+-- | The records of migrations in a database, with a question mark for one without a time.
 recorded: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 recorded db = texts db "SELECT number || ' ' || name || iif(applied IS NULL, ' ?', iif(applied LIKE '20__-__-__T__:__:__Z', '', ' at ' || applied)) FROM _cinch_migrations ORDER BY number"
 
@@ -72,7 +73,7 @@ from-the-first db = do
   then-all <-? sqlite/migrate db migrations
   found <-? sqlite/query db people ()
   kept <-? sqlite/query db pets ()
-  -- The table that has been made again is the one that its references mean
+  -- The references have to refer to the new table, which was created again
   _ <-? sqlite/exec-script db "DELETE FROM person WHERE id = 1"
   left <-? sqlite/query db pets ()
   Ok [assert-list "the first" ["0001-first"] begun
@@ -86,7 +87,8 @@ from-the-first db = do
 birth: PeopleRow -> (String, Option I64)
 birth one = (one.name, one.born)
 
--- | Tables that a program made before it had migrations, with the same SQL written otherwise.
+-- | Tables that were created by a program before it had migrations, with the same SQL in another
+-- form.
 from-elsewhere: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 from-elsewhere db = do
   _ <-? sqlite/exec-script db "CREATE TABLE IF NOT EXISTS pet(\"id\" integer primary key,owner INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,name text NOT NULL) strict; CREATE INDEX pet_owner ON pet(owner)"
@@ -143,7 +145,7 @@ orphans db = do
   outcome <- sqlite/migrate db (and-then "DELETE FROM person")
   known <-? recorded db
   more <- sqlite/migrate db (and-then "DELETE FROM person WHERE id = 1")
-  -- Eve's owner was missing before, which isn't the fault of a migration
+  -- Eve's owner was already missing, which isn't the fault of a migration
   after <-? sqlite/migrate db migrations
   _ <-? sqlite/pragma db "foreign_keys = OFF"
   without <-? sqlite/migrate db (Migrations { ..migrations, steps = list/append migrations.steps [emptying migrations "DELETE FROM person"] })
@@ -153,17 +155,17 @@ orphans db = do
      , assert-list "one that was broken before" ["0002-emails", "0003-years", "0004-nicks"] after
      , assert-list "without a check of foreign keys" ["0005-empty"] without]
 
--- | The first migration, and then one with this SQL.
+-- | The first migration, followed by one with this SQL.
 and-then: String -> Migrations
 and-then sql =
   let first = sqlite/up-to 1 migrations
   in Migrations { steps = list/append first.steps [emptying first sql], shape = None }
 
--- | A migration that leaves the tables as they are.
+-- | A migration that doesn't change the tables.
 emptying: Migrations -> String -> Migration
 emptying before sql = Migration { name = "0005-empty", checksum = "empty", fingerprint = option/maybe "" (\one -> one.fingerprint) (list/last before.steps), sql }
 
--- | SQLite can't check such references, and a migration can add the key.
+-- | Such references can't be checked in SQLite, and the key can be added in a migration.
 keyless: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 keyless db = do
   let mend = "CREATE UNIQUE INDEX person_name ON person (name)"
@@ -197,7 +199,7 @@ rewritten db = do
      , because "under another" "the migration 0002-emails was run on the database in place of 0002-phones" other-name
      , assert-list "nothing has run" ["1 0001-first", "2 0002-emails"] known]
 
--- | The migrations with other SQL in the second, under a name.
+-- | The migrations with other SQL in the second one, which has this name.
 with-another: String -> Migrations
 with-another name = Migrations { ..migrations, steps = map (\one -> another name one) migrations.steps }
 
@@ -243,7 +245,7 @@ early-end db = do
   Ok [because "it isn't reported as a success" "the transaction was rolled back after an earlier error" outcome
      , assert-list "and isn't recorded" [] known]
 
--- | A database can have the tables of a file from before that was laid out again.
+-- | The tables of a database can be from a file that was formatted differently.
 respelled: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 respelled db = do
   first <-? shape-of db "CREATE TABLE a (b DECIMAL(10,5) DEFAULT -1, c TEXT DEFAULT current_date, d TEXT DEFAULT (strftime('%Y','now')), e TEXT DEFAULT 'It''s  so', f BLOB DEFAULT x'0a', g TEXT DEFAULT ('a'||'b'), h TEXT DEFAULT '')"

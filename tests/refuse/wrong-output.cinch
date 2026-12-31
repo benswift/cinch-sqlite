@@ -1,4 +1,4 @@
--- And gives the type that it says.
+-- A result of another type than the one in the statement's type.
 -- refuse: type mismatch: expected I64, got String
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

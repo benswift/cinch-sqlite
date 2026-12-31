@@ -1,4 +1,4 @@
--- A function with effects, where the file declares none, so that an index could use it.
+-- A function with effects that are missing in its declaration, so it could be used in an index.
 -- refuse: effect rows do not match: [IO] vs []
 
 import sqlite (Conn, Error, ReadWrite)

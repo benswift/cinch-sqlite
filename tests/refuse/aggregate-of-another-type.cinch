@@ -1,4 +1,4 @@
--- An aggregate of numbers, where the file declares one of fractions.
+-- An aggregate of INTEGERs, where one of REALs is declared in the file.
 -- refuse: while unifying `Aggregate I64 (Option I64)` with `Aggregate F64 (Option F64)`
 
 import data/machine

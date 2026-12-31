@@ -1,4 +1,4 @@
--- An early exit must not skip the close.
+-- A connection that isn't closed after an error.
 -- refuse: is used 0 to 1 time(s) (unused on some path)
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

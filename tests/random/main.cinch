@@ -1,6 +1,6 @@
--- Statements from a file, one on each line. This prints those of which the checker claims
--- something false. The last line has how many statements there were of each kind, how many of
--- their columns the checker knows the type of, and how many give one row at most.
+-- A test of the checker's claims about the statements in a file, one on each line. A statement is
+-- printed if a claim about it is false. The last line contains the numbers of statements of each
+-- kind, of columns, of those with a known type, and of statements that return at most one row.
 
 import algebra/semigroup
 import data/list as list
@@ -44,7 +44,8 @@ try-all statements = do
   print (string/join ("total" : map string/from-int [all.right, all.wrong, all.failed, all.columns, all.typed, all.single]) " ")
   if all.wrong > 0 then 1 else 0
 
--- | What became of a statement on all of the databases, and what to print if a claim is false.
+-- | The outcome for a statement on all of the databases, and the lines to print if a claim is
+-- false.
 outcome-of: String -> List (String, Result String Tried) -> (Counts, List String)
 outcome-of sql tries =
   let

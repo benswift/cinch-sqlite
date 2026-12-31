@@ -1,4 +1,4 @@
--- A checked statement takes the type that its parameter is compared with.
+-- A parameter of another type than the column that it's compared with.
 -- refuse: type mismatch: expected String, got I64
 
 import sqlite (Conn, Error, ReadWrite)

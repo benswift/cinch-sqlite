@@ -1,4 +1,4 @@
--- One that can give none is not for a function that always gives a row.
+-- A statement that can return no row, with a function that always returns one.
 -- refuse: type mismatch: expected AtMostOne, got ExactlyOne
 
 import sqlite (Conn, Error, ReadWrite)

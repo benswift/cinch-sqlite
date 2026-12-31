@@ -1,5 +1,5 @@
--- What the checker claims of the parameters and the columns of some statements. A dash is what
--- the file has to say.
+-- The types of the parameters and columns of some statements according to the checker. A dash
+-- stands for a type that has to be declared in the file.
 
 import effect/test (Case, Check, assert, assert-eq)
 
@@ -34,7 +34,7 @@ statements =
   , ("SELECT rowid, body, rank FROM words", "rowid INTEGER, body -, rank -")
   , ("SELECT rowid, rank FROM words WHERE words MATCH 'a' ORDER BY rank", "rowid INTEGER, rank -")
   , ("SELECT DISTINCT name, height FROM person ORDER BY height DESC LIMIT 2", "name TEXT, height REAL")
-  -- What a CHECK says
+  -- CHECK constraints
   , ("SELECT * FROM task", "id INTEGER, state State, done Bool, effort Effort?, owner INTEGER")
   , ("SELECT * FROM setting", "id INTEGER, theme Theme, level INTEGER?")
   , ("SELECT done + 1 AS a, effort * 1000 AS b, -done AS c, owner + 1 AS d, sum(effort) AS e FROM task", "a INTEGER?, b INTEGER?, c INTEGER?, d -, e INTEGER?")
@@ -50,7 +50,7 @@ statements =
   , ("SELECT age > 5 AS a FROM person UNION ALL SELECT 1", "a Bool?")
   , ("SELECT age > 5 AS a FROM person UNION ALL SELECT 2", "a INTEGER?")
   , ("SELECT done AS a, done + 1 AS b, NOT done AS c, min(done, 0) AS d, abs(done) AS e FROM task", "a Bool, b INTEGER, c Bool, d Bool, e INTEGER")
-  -- The program's types
+  -- Custom types
   , ("SELECT state AS a, upper(state) AS b, min(state, 'x') AS c, coalesce(state, 'y') AS d, state || '' AS e, nullif(state, 'x') AS f, (SELECT state) AS g, CAST(state AS TEXT) AS h FROM task"
     , "a State, b TEXT, c State, d TEXT, e TEXT, f State?, g State, h TEXT")
   , ("SELECT max(state) AS a, group_concat(state) AS b, min(effort) AS c, sum(effort) AS d, avg(effort) AS e FROM task", "a State?, b TEXT?, c Effort?, d INTEGER?, e REAL?")
@@ -238,7 +238,7 @@ statements =
     , "CASE WHEN age IS NULL THEN 0 ELSE age END INTEGER, CASE WHEN age IS NOT NULL THEN age ELSE id END INTEGER, CASE WHEN age > 1 THEN 0 ELSE age END INTEGER?")
   , ("SELECT CASE WHEN a > 1 AND b < 5 THEN a + b END, CASE WHEN a > 1 OR b < 5 THEN a ELSE b END, iif(a BETWEEN 0 AND 5, a + 1, 0) FROM gaps"
     , "CASE WHEN a > 1 AND b < 5 THEN a + b END -, CASE WHEN a > 1 OR b < 5 THEN a ELSE b END INTEGER?, iif(a BETWEEN 0 AND 5, a + 1, 0) INTEGER")
-  -- What conditions say
+  -- Conditions
   , ("SELECT age, age + 1 FROM person WHERE age > 17 AND age < 65", "age INTEGER, age + 1 INTEGER")
   , ("SELECT age FROM person WHERE age", "age INTEGER")
   , ("SELECT age FROM person WHERE NOT age IS NULL", "age INTEGER")
@@ -272,7 +272,7 @@ statements =
     , "n INTEGER, oldest INTEGER?, load REAL?, n INTEGER, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
   , ("SELECT * FROM (loose JOIN pet) AS g RIGHT JOIN json_each('[1]') USING (id)"
     , "id INTEGER, name -, n -, id:1 INTEGER?, owner INTEGER?, name:1 TEXT?, weight REAL?, key -, value -, type TEXT, atom -, parent INTEGER?, fullkey TEXT, path TEXT")
-  -- Aggregates that belong to a query further out
+  -- Aggregates that belong to an outer query
   , ("SELECT name, (SELECT x FROM (SELECT count(person.id) AS x)) FROM person", "name TEXT?, (SELECT x FROM (SELECT count(person.id) AS x)) INTEGER")
   , ("SELECT name, (WITH c AS (SELECT count(person.id) AS x) SELECT x FROM c) FROM person"
     , "name TEXT?, (WITH c AS (SELECT count(person.id) AS x) SELECT x FROM c) INTEGER")
@@ -280,7 +280,7 @@ statements =
     , "(SELECT count((SELECT x FROM (SELECT person.id AS x))) FROM pet) INTEGER?")
   , ("SELECT (SELECT max(person.id)), (SELECT max(pet.id) FROM pet), (SELECT count(person.id) FROM pet) FROM person"
     , "(SELECT max(person.id)) INTEGER?, (SELECT max(pet.id) FROM pet) INTEGER?, (SELECT count(person.id) FROM pet) INTEGER?")
-  -- Rows that are always there
+  -- Rows that always exist
   , ("SELECT (SELECT count(*) FROM pet), (SELECT max(id) FROM pet), (SELECT count(*) FROM pet HAVING 1), (SELECT count(*) FROM pet LIMIT 0), (SELECT 1), (SELECT 1 WHERE id) FROM person"
     , "(SELECT count(*) FROM pet) INTEGER, (SELECT max(id) FROM pet) INTEGER?, (SELECT count(*) FROM pet HAVING 1) INTEGER?, (SELECT count(*) FROM pet LIMIT 0) INTEGER?, (SELECT 1) INTEGER, (SELECT 1 WHERE id) INTEGER?")
   , ("SELECT (SELECT n FROM totals), (SELECT totals.n FROM pet LEFT JOIN totals ON 1), (SELECT totals.n FROM totals LEFT JOIN pet ON 1), (SELECT 1 FROM totals JOIN totals AS t ON 0)"
@@ -295,13 +295,14 @@ statements =
     , "first_value(name) OVER (ORDER BY id) TEXT, last_value(name) OVER w TEXT?, nth_value(name, 2) OVER () TEXT?, sum(age) OVER (ORDER BY id) INTEGER?, sum(id) OVER () INTEGER")
   , ("SELECT max(id) OVER w, max(id) OVER (w), count(*) FILTER (WHERE 0) OVER w, max(id) FILTER (WHERE 0) OVER w FROM person WINDOW w AS (ORDER BY id)"
     , "max(id) OVER w INTEGER, max(id) OVER (w) INTEGER, count(*) FILTER (WHERE 0) OVER w INTEGER, max(id) FILTER (WHERE 0) OVER w INTEGER?")
-  -- Tables that a statement makes
+  -- Tables that are defined in a statement
   , ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 10) SELECT n FROM c", "n INTEGER")
   , ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c LIMIT 5) SELECT n FROM c", "n -")
   , ("WITH RECURSIVE c(id, path) AS (SELECT id, name FROM person UNION ALL SELECT pet.id, path || '/' || pet.name FROM c JOIN pet ON pet.owner = c.id WHERE length(path) < 9) SELECT * FROM c"
     , "id INTEGER, path TEXT")
   , ("WITH a AS (SELECT x FROM b), b AS (SELECT name AS x FROM pet) SELECT x FROM a", "x TEXT")
-  -- A REAL column makes a REAL of an INTEGER beside it, even if it can only be NULL there
+  -- An INTEGER beside a REAL column is converted to a REAL, even if the column can only be NULL
+  -- there
   , ("SELECT x FROM (SELECT 1 AS x UNION ALL SELECT weight FROM pet WHERE weight IS NULL)", "x -")
   , ("SELECT x FROM (SELECT weight AS x FROM pet WHERE weight IS NULL UNION ALL SELECT 1)", "x -")
   , ("SELECT x FROM (SELECT 1 AS x EXCEPT SELECT weight FROM pet WHERE weight IS NULL)", "x -")
@@ -317,13 +318,13 @@ statements =
     , "column1 INTEGER, column2 TEXT?, id INTEGER, owner INTEGER, name TEXT, weight REAL?")
   , ("SELECT * FROM owners", "owner INTEGER, pets INTEGER, first TEXT, load REAL?")
   , ("SELECT n, oldest, load FROM totals", "n INTEGER, oldest INTEGER?, load REAL?")
-  -- What changes give back
+  -- The RETURNING clause of a change
   , ("UPDATE pet SET weight = 2 RETURNING weight, coalesce(weight, 0.5), weight * 2, owner + 1, owner / 2"
     , "weight REAL?, coalesce(weight, 0.5) -, weight * 2 -, owner + 1 -, owner / 2 INTEGER")
   , ("DELETE FROM pet RETURNING id, coalesce(weight, 0.5), (SELECT count(*) FROM pet)"
     , "id INTEGER, coalesce(weight, 0.5) REAL, (SELECT count(*) FROM pet) INTEGER")
   , ("INSERT INTO other (id, name) SELECT name, owner FROM pet RETURNING *, upper(id)", "id TEXT, name INTEGER, upper(id) TEXT")
-  -- Functions of the program
+  -- Application-defined functions
   , ("SELECT slugged(name) AS a, slugged(initial) AS b, halved(age) AS c, packed(photo, id) AS d, packed(photo, age) AS e, is_odd(id) AS f, whatever(id) AS g FROM person"
     , "a TEXT, b TEXT?, c REAL?, d BLOB, e BLOB?, f Bool, g ANY?")
   , ("SELECT tallied() AS a, tallied(age) AS b, tallied(age, NULL, name) AS c, noisy(name) AS d, noisy(NULL) AS e FROM person", "a INTEGER, b INTEGER, c INTEGER, d TEXT, e TEXT?")
@@ -357,7 +358,7 @@ statements =
   , ("INSERT INTO other (id, name) SELECT part, place FROM parted(:text) RETURNING *", ":text TEXT, id TEXT, name INTEGER")
   , ("UPDATE pet SET name = p.part FROM parted(:text) AS p WHERE p.place = pet.id RETURNING name", ":text TEXT, name TEXT")
   , ("WITH parted (part) AS (SELECT id FROM pet) SELECT * FROM parted", "part INTEGER")
-  -- What a wrong rule would get past the others
+  -- Results for which a wrong rule would go unnoticed elsewhere
   , ("SELECT max(id) FILTER (WHERE id > 5) FROM person GROUP BY name", "max(id) FILTER (WHERE id > 5) INTEGER?")
   , ("SELECT (SELECT max(person.id) FILTER (WHERE person.id > 5)) FROM person GROUP BY name", "(SELECT max(person.id) FILTER (WHERE person.id > 5)) INTEGER?")
   , ("SELECT id, CASE WHEN id < 2 THEN 0 ELSE id END FROM person WHERE NOT id < 2", "id INTEGER, CASE WHEN id < 2 THEN 0 ELSE id END INTEGER")

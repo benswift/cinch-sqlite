@@ -1,4 +1,4 @@
--- Only a type that wraps one value can derive how SQLite holds it.
+-- An instance of Stored that can't be derived, because the type has two fields.
 -- refuse: Stored can only be derived for a type with one constructor and one field
 
 import sqlite (Conn, Error, ReadWrite, Stored)

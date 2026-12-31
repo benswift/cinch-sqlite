@@ -1,4 +1,4 @@
--- So is a view of a text.
+-- A view of a string that's returned by the function in which the row is read.
 -- refuse: would escape its `forall` (through View s
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

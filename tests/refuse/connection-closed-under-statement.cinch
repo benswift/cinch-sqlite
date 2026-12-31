@@ -1,4 +1,4 @@
--- So does a statement that reads its rows with the connection.
+-- A connection that's closed while it's borrowed by a statement, to read its rows.
 -- refuse: cannot consume `db` while it is still borrowed
 
 import sqlite (Conn, Error, ExactlyOne, ReadWrite, Statement, Value)

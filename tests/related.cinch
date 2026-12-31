@@ -30,7 +30,7 @@ reason found = case found of
   Ok _ -> "a model"
   Err why -> why
 
--- | What version 0.13.0 of model2vec gives for the same model and texts, in ten thousandths.
+-- | The results of version 0.13.0 of model2vec for the same model and texts, in ten thousandths.
 about: Shimmer -> List Check
 about model = map (\(text, expected) -> assert-eq text expected (shown (related model text)))
   [("my teeth hurt", "teeth 9296, hurt 9199, tooth 8168, my 8097, hurting 7906, hurts 7847, dental 6831, pain 6727, dentist 6143, dentistry 5934, painful 5577, injured 5215, your 4929, mouth 4852, injury 4607, dent 4236, injuries 4099, inj 4093, periodontal 1606")
@@ -44,7 +44,7 @@ of-questions model = map (\(text, expected) -> assert-eq text expected (shown (a
   , ("the car, the CAR, the car", "car 10059, the 482, , 88")
   , ("xyzzy", "")]
 
--- | The words, from the one with the largest weight on.
+-- | The words, starting with the one that has the largest weight.
 shown: List (String, F64) -> String
 shown words = string/join (map with-weight (list/sort-by by-weight words)) ", "
 

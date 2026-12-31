@@ -1,4 +1,4 @@
--- Functions that can't be declared like this. declared.txt has what the tool says of them.
+-- Functions that can't be declared like this. The output for them is in declared.txt.
 
 -- function: lower(TEXT) TEXT
 -- function: JSON(TEXT) TEXT

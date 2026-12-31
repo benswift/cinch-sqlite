@@ -1,6 +1,6 @@
--- Functions for SQL in several tasks at the same time, each with a connection of its own. Two
--- connections have the very same functions, and go to other tasks. All functions use the same
--- words. So the tasks count together how often each of these is in use.
+-- Application-defined functions in several tasks at the same time, each with a connection of its
+-- own. Two connections have the very same functions, and are moved to other tasks. The words are
+-- the same in all functions, so their reference counts are changed by all tasks.
 
 import data/list as list
 import data/machine
@@ -20,7 +20,7 @@ nth-of words at = case words of
   [] -> "none"
   one : rest -> if at > 0 then nth-of rest (wrapping-sub-i64 at 1) else one
 
--- | How often a word is found, out of so many times.
+-- | The number of times that a word is found, out of this many.
 count: Ref (Conn ReadWrite) -> I64 -> [IO] Result Error I64
 count db most = sqlite/query-one db (sqlite/dynamic "WITH RECURSIVE up (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM up WHERE i < ?) SELECT sum(known(word(i % 5))) FROM up" (\row -> sqlite/integer row 0)) [Integer most]
 

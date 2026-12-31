@@ -1,4 +1,4 @@
--- A step takes the cursor and gives another.
+-- A cursor that's used again after it was closed.
 -- refuse: cursor must be used exactly once on every path, but is used 1 to 2 time(s)
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

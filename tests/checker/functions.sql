@@ -1,5 +1,5 @@
--- Each of these is wrong in how it uses functions of the program. functions.txt has what the
--- tool says of them.
+-- Statements in which application-defined functions are used in a wrong way, apart from one. The
+-- output for them is in functions.txt.
 -- type: post.id PostId
 -- enum: post.state State
 

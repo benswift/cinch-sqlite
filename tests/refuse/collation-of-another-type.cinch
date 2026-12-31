@@ -1,4 +1,4 @@
--- A collation that says whether two texts are equal, and not which comes first.
+-- A collation with a Bool as its result, in place of an Ordering.
 -- refuse: type mismatch: expected Bool, got Ordering
 
 import sqlite (Conn, Error, ReadWrite)

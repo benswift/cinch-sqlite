@@ -1,4 +1,4 @@
--- A task that goes on with a cursor, while this one still has the connection.
+-- A cursor that's moved to another task, while its connection stays in this one.
 -- refuse: cursor holds a callback or suspended computation
 
 import sqlite (Conn, Cursor, ReadWrite)

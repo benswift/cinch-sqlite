@@ -1,4 +1,4 @@
--- Functions for SQL that are written in Cinch, on a connection.
+-- Application-defined functions, on a connection.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -29,7 +29,7 @@ ask db sql read = sqlite/query-one db (sqlite/dynamic sql read) []
 one-text: Ref (Conn ReadWrite) -> String -> [IO] Result Error String
 one-text db sql = ask db sql (\row -> sqlite/text row 0)
 
--- | Whatever it gets.
+-- | The argument, whatever it is.
 same: Function
 same = sqlite/function "same" 1 (\row -> sqlite/value row 0) (\value -> Ok value)
 
@@ -110,7 +110,7 @@ results db = do
      , assert-eq "no error" "a" something
      , failing "a name with a zero in it" (\_ -> True) zero]
 
--- | SQLite only takes a function that always gives the same there.
+-- | Only functions whose result is always the same are allowed there.
 schema: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 schema db = do
   let loud = sqlite/action "loud" 1 (\row -> sqlite/text row 0) (\words -> Ok (Text (string/concat words "!")))
@@ -142,7 +142,7 @@ effects db = do
   failed <- ask db "SELECT fetched()" (\row -> sqlite/integer row 0)
   Ok [assert-eq "it ran" 1 found, because "it failed" "the server is away" failed]
 
--- | The connection has compiled a statement with the first already.
+-- | The connection has already compiled a statement with the first one.
 replaced: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 replaced db = do
   _ <-? add-functions db [shout]

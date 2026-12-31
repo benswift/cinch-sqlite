@@ -1,26 +1,26 @@
--- Each of these is wrong, except for the types that say so. types.txt has what the tool says
--- of them.
+-- There's an error in each of these, apart from the types that are marked as right. The output
+-- for them is in types.txt.
 -- type: people.id PersonId, person.nane Name, grown.id PersonId
 
 -- These two are right.
 -- type: person.id PersonId, pet.id PetId
 -- type: Person.ID PersonId
 
--- What SQLite makes sure of, and something else
+-- Other types than those that are enforced by SQLite
 -- type: person.name INTEGER, loose.size Date
 -- type: person.age REAL AS Weight, pet.owner TEXT AS Bool, loose.id INTEGER AS Date
 
--- What SQLite doesn't make sure of
+-- Types that aren't enforced by SQLite
 -- type: loose.what Thing, loose.at Moment, loose.is_new Newness
 
--- Lists of texts. `State` has a constructor for "person row", which can't be `PersonRow`.
+-- Lists of strings. `State` has a constructor for "person row", which can't be `PersonRow`.
 -- enum: pet.owner Owner, pet.name Pet, loose.word Kind, told.what What, told.is_new Type, told.id Date, folded.state Folded
 -- enum: person.state State
 -- type: person.before State
 
 -- table: grown, page, loose, told, person
 
--- A second type with a name, a second constructor, and a type with a record's name
+-- A second type with the same name, a second constructor, and a type with the name of a record
 -- enum: twins.one Kind, twins.two Twin, twins.three TwinsRow
 -- table: twins
 

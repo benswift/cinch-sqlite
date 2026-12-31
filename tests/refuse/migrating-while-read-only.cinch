@@ -1,4 +1,4 @@
--- Migrations write, so they need a connection that can.
+-- Migrations on a read-only connection.
 -- refuse: type mismatch: expected ReadOnly, got ReadWrite
 
 import sqlite (Conn, Error, Migrations, ReadOnly, ReadWrite)

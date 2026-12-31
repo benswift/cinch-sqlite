@@ -1,4 +1,4 @@
--- A function that uses the connection keeps it borrowed, also inside something else.
+-- A connection that's closed while it's borrowed by a function, which is a field of a value.
 -- refuse: cannot consume `db` while it is still borrowed
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

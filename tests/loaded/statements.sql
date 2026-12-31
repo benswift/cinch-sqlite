@@ -1,4 +1,4 @@
--- What the extension in this folder gives to a program that loads it
+-- The functions that are added when the extension in this folder is loaded
 
 -- function: sorted_count(size INTEGER) INTEGER
 -- function: joined(sign TEXT, ANY...) TEXT

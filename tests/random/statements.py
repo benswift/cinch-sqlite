@@ -6,10 +6,10 @@
 
     statements.py SEED COUNT
 
-They have what the checker has to be careful with: conditions that say something of a column,
-or that only one row can fit, outer joins, aggregates, windows, subqueries, recursion, views,
-compound statements, parameters, and names that are also keywords. SQLite reports a mistake in
-about a third of them.
+They contain what's difficult for the checker: conditions that limit the values of a column, or
+that match one row at most, outer joins, aggregates, windows, subqueries, recursion, views,
+compound statements, parameters, and names that are also keywords. About a third of them are
+errors in SQLite.
 """
 
 import random
@@ -23,14 +23,14 @@ TABLES = {
     "other": ["id", "name"],
     "keyed": ["code", "n"],
     "loose": ["id", "name", "n"],
-    # This has all combinations of a few values and NULL
+    # All combinations of a few values and NULL
     "gaps": ["a", "b", "c", "d", "e"],
     "words": ["body"],
-    # This has several kinds of unique columns, and the next two pass over some new rows
+    # Several kinds of unique columns. In the next two tables, some new rows are ignored
     "label": ["id", "name", "code", "kind", "owner", "place", "alias"],
     "picky": ["id", "name"],
     "guarded": ["id", "name"],
-    # CHECKs say more of these
+    # The values of these are limited by CHECK constraints
     "task": ["id", "state", "done", "effort", "owner"],
     "setting": ["id", "theme", "level"],
     "only": ["kind", "n", "note", "m"],
@@ -49,7 +49,7 @@ NUMBERED = {
     *["person", "pet", "other", "loose", "gaps", "words", "label", "picky", "guarded"],
     *["task", "setting", "only"],
 }
-# What tells the rows of a table apart, or almost does
+# The columns by which a row can be identified, or almost
 KEYS = {
     "person": [["id"], ["rowid"]],
     "pet": [["id"], ["rowid"]],
@@ -73,7 +73,7 @@ KEYS = {
     "both": [["id"]],
 }
 COMPUTED = {"initial", "size", "e"}
-# SQLite takes these as names where a keyword can't be
+# These are valid as names in SQLite, except where a keyword is possible
 KEYWORDS = [
     *["over", "filter", "window", "replace", "left", "full", "natural", "by", "rows"],
     *["with", "desc", "end"],
@@ -102,7 +102,7 @@ NUMBERS = [
     *["1e300", "9e999", "9223372036854775807", "-9223372036854775808"],
     *["9223372036854775808", "4611686018427387904"],
 ]
-# Some that are in many rows, for the columns whose type is known by their name
+# Values that are in many rows, for columns with these names
 FAMILIAR = {
     **dict.fromkeys(
         ["id", "age", "n", "owner", "pets", "a", "b", "d"], ["0", "1", "5"]
@@ -123,7 +123,7 @@ JSON = [
 ]
 PATHS = ["'$'", "'$.a'", "'$.b[1]'", "'$[0]'", "'$[1]'", "'$.c'", "'a'"]
 JSON_COLUMNS = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"]
-# Functions of the program that give rows, with how many arguments they have
+# Table-valued functions from the program, each with its number of arguments and its columns
 LISTINGS = {
     "parted": (1, ["part", "place"]),
     "spread": (2, ["n", "odd", "extra", "name", "half"]),
@@ -136,7 +136,7 @@ OPERATORS = [
     *["IS", "IS NOT", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "NOT GLOB"],
     "REGEXP",
 ]
-# The functions, with how many arguments each can have
+# Functions, each with the possible numbers of its arguments
 FUNCTIONS = {
     **dict.fromkeys(["abs", "length", "lower", "upper", "hex", "typeof"], [1]),
     **dict.fromkeys(["octet_length", "quote", "unicode", "sign", "likely"], [1]),
@@ -149,7 +149,7 @@ FUNCTIONS = {
     **dict.fromkeys(["concat", "format", "printf", "json_array"], [1, 2, 3]),
     "concat_ws": [2, 3],
     "replace": [3],
-    # Those of the program
+    # Application-defined functions
     **dict.fromkeys(["slugged", "noisy", "halved", "is_odd", "whatever"], [1]),
     "tallied": [0, 1, 2, 3],
     "packed": [2],
@@ -164,13 +164,13 @@ EXCLUDED = ["CURRENT ROW", "GROUP", "TIES", "NO OTHERS"]
 CASTS = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC", "VARCHAR(5)", "DECIMAL"]
 
 R = random.Random()
-# How many parameters the statement has so far, and how likely another one is
+# The number of parameters in the statement so far, and the probability of another one
 PARAMETERS = {"made": 0, "chance": 0.0}
 
 
 @dataclass
 class Source:
-    """Something that a FROM names, or the columns that a join shares, which has no name."""
+    """A source in a FROM clause, or the shared columns of a join, for which the name is empty."""
 
     name: str
     columns: list[str]
@@ -212,7 +212,7 @@ def column(scope: list[Source]) -> str:
 
 
 def parameter() -> str:
-    """A new one, or now and then one that the statement has already."""
+    """A new parameter, or sometimes one that's already in the statement."""
     if not PARAMETERS["made"] or chance(0.8):
         PARAMETERS["made"] += 1
         return f":p{PARAMETERS['made']}"
@@ -289,7 +289,7 @@ def call(inner) -> str:
 
 
 def condition(scope: list[Source], depth: int) -> str:
-    """Something that says more of its columns where it's true, or where it's false."""
+    """A condition that limits the values of its columns if it's true, or if it's false."""
     if depth > 0 and chance(0.45):
         some, more = condition(scope, depth - 1), condition(scope, depth - 1)
         truth = one("TRUE", "NOT TRUE", "FALSE", "NOT FALSE", "1", "NULL", "NOT NULL")
@@ -350,7 +350,7 @@ def aggregate(scope: list[Source], depth: int) -> str:
     name = one(
         *["count", "max", "min", "sum", "total", "avg", "group_concat"],
         "json_group_array",
-        # Those of the program
+        # Application-defined ones
         *["middling", "amount", "any_odd"],
     )
     made = one(
@@ -385,7 +385,7 @@ def window_parts(scope: list[Source]) -> str:
 
 
 def listing(scope: list[Source], depth: int) -> tuple[str, list[Source]]:
-    """The rows of a function of the program."""
+    """The rows of an application-defined function."""
     name, alias = R.choice(list(LISTINGS)), some_name()
     count, columns = LISTINGS[name]
     given = ", ".join(expression(scope, depth) for _ in range(count))
@@ -449,7 +449,7 @@ def joined(
     for _ in range(R.choice([0, 0, 1, 1, 2])):
         more, others = source(depth, withs, outer)
         if named(sources) and chance(0.04):
-            # A function can use the tables on its left
+            # The arguments of a function can be columns of the tables on the left
             alias = some_name()
             more = (
                 f"json_each(json_array({column(sources)}, {column(sources)})) {alias}"
@@ -500,7 +500,7 @@ def select(
     names: list[str] | None = None,
     withs: list[Source] | None = None,
 ) -> str:
-    """A query with so many columns, or any number. It can use the columns of an outer one."""
+    """A query with this many columns, or any number. Columns of an outer one can be used in it."""
 
     def arm() -> str:
         if width and chance(0.05):
@@ -559,7 +559,7 @@ def core(
 
 
 def recursive(name: str, columns: list[str]) -> str:
-    """Rows that are made from the ones before. There are 20 at most."""
+    """Rows that are calculated from the ones before. There are 20 at most."""
     made = Source(name, columns)
 
     def step(column: str) -> str:
@@ -594,7 +594,7 @@ def with_tables(
         else:
             body = select(depth - 1, len(columns), outer, columns, withs)
             if re.search(rf"\b{made.name}\b", body, re.IGNORECASE):
-                # This can make the table recursive, and its rows endless.
+                # The table can be recursive, and then it could have rows without end
                 body += " LIMIT 20"
         parts.append(f"{made.name}{listed} AS {one('', 'MATERIALIZED ')}({body})")
         withs.append(made)
@@ -611,7 +611,7 @@ def query(depth: int) -> str:
 
 
 def fixed(scope: list[Source], of: str) -> str:
-    """Something that a column of a key can be equal to."""
+    """A value to which a column of a key can be equal."""
     here = familiar(of)
     known = one("'Ada'", "'5'", "5", "1", ":p1") if chance(0.2) else here
     if not scope:
@@ -638,7 +638,7 @@ def fixed(scope: list[Source], of: str) -> str:
 
 
 def same(scope: list[Source], source: Source) -> str:
-    """That a row of a source is the one with some values in its key."""
+    """A condition that's true for the row of a source with some values in its key."""
     pairs = []
     for name in R.choice(source.keys or [[each] for each in source.columns]):
         prefix = f"{source.name}." if source.name else ""
@@ -663,7 +663,7 @@ def same(scope: list[Source], source: Source) -> str:
 
 
 def keyed_source(alias: str) -> tuple[str, Source]:
-    """A table with a key, or something that's made from one."""
+    """A table with a key, or a subquery on one."""
     name = one(*KEYS, *["label"] * 6, *["person", "pet"] * 2)
     columns, keys = TABLES[name], KEYS[name]
     if chance(0.88):
@@ -683,7 +683,7 @@ def keyed_source(alias: str) -> tuple[str, Source]:
 
 
 def single() -> str:
-    """Rows that some conditions leave one of, or almost."""
+    """A query with conditions that match at most one row, or almost."""
     text, first = keyed_source("t0")
     sources = [first]
     joins: list[tuple[str, str, str]] = []
@@ -724,7 +724,7 @@ def single() -> str:
 
 
 def changing_one(text: str, sources: list[Source]) -> str:
-    """A change to what can be one row, with the rest of a query after its FROM."""
+    """A change to at most one row, or almost, with the rest of a query after its FROM."""
     name, key = one(("person", "id"), ("label", "id"), ("label", "code"), ("pet", "id"))
     value = f"(SELECT {column(sources)} FROM {text})"
     other = one(sources[0].name, "'x'", "5")
@@ -742,7 +742,7 @@ def changing_one(text: str, sources: list[Source]) -> str:
 
 
 def narrowing() -> str:
-    """Rows of which a condition says something, and nothing else that's difficult."""
+    """A query with a condition that limits its values, and nothing else that's difficult."""
     text, sources = joined(0, [], [])
     said, here, there = condition(sources, 2), column(sources), column(sources)
     return one(

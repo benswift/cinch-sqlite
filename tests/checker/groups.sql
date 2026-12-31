@@ -1,5 +1,5 @@
--- Statements that use the program's aggregates in ways that can't work. groups.txt has what the
--- tool says of them.
+-- Statements in which application-defined aggregates are used in a wrong way. The output for
+-- them is in groups.txt.
 
 -- aggregate: middle(REAL) REAL?
 -- aggregate: joined(TEXT, ANY...) TEXT

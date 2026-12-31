@@ -1,4 +1,4 @@
--- What the tests share: running their cases, and showing what they compare.
+-- Functions for all tests: running the cases, and printing the values that are compared.
 
 import algebra/semigroup
 import data/list as list
@@ -11,14 +11,14 @@ import sqlite as sqlite
 
 export run-cases, in-memory, failing, because, assert-list
 
--- | Print what happened, and give the process its exit code.
+-- | Print the results, and return the exit code of the process.
 run-cases: List test/Case -> [IO] Int
 run-cases cases = do
   report <- test/run-suite cases
   ioWrite (string/to-bytes (test/render-report report))
   if test/report-ok report then 0 else 1
 
--- | A case whose checks need an empty database. An error fails it.
+-- | A case with checks for an empty database. An error is a failure.
 in-memory: String -> (Ref (Conn ReadWrite) -> [IO] Result Error (List test/Check)) -> [IO] test/Case
 in-memory name exercise = do
   opened <- sqlite/open-in-memory
@@ -37,8 +37,8 @@ failing label expected outcome = case outcome of
   Ok _ -> test/assert (string/concat label ": it didn't fail") False
   Err failed -> test/assert (string/concat-all [label, ": ", sqlite/message failed]) (expected failed)
 
--- | `assert-eq` for lists. The compiler that's written in Cinch can't tell what a list in
--- brackets is if any type would do.
+-- | `assert-eq` for lists. With the compiler that's written in Cinch, the type of a list in
+-- brackets isn't known if any type is allowed.
 assert-list: (shown: Show a) => (comparable: Eq a) => String -> List a -> List a -> test/Check
 assert-list label expected found = test/assert-eq label expected found
 

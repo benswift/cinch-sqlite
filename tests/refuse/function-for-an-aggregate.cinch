@@ -1,4 +1,4 @@
--- A function of one row, where the file declares an aggregate.
+-- A scalar function, where an aggregate is declared in the file.
 -- refuse: lambda parameter against non-function type Aggregate F64 (Option F64)
 
 import data/machine

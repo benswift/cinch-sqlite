@@ -1,4 +1,4 @@
--- Words that SQL doesn't take as the name of a collation or a function
+-- Words that can't be the name of a collation or a function in SQL
 -- collation: natural
 -- collation: by_number
 -- function: left(TEXT, INTEGER) TEXT

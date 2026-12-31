@@ -1,4 +1,4 @@
--- A row is only lent to the function that reads it.
+-- A row that's returned by the function in which it's read.
 -- refuse: would escape its `forall` (through Ref s
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

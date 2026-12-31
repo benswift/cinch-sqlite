@@ -1,4 +1,4 @@
--- Collations that the SQL files declare.
+-- Collations that are declared in SQL files.
 
 import data/char as char
 import data/list as list

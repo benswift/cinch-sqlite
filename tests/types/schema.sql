@@ -24,7 +24,7 @@ CREATE TABLE loan (
   PRIMARY KEY (reader, book)
 ) STRICT, WITHOUT ROWID;
 
--- The types of these two come from book and author, by way of loan.
+-- The types of these two are those of the keys of book and author, by way of loan.
 CREATE TABLE reminder (
   id INTEGER PRIMARY KEY,
   who INTEGER NOT NULL,
@@ -32,10 +32,10 @@ CREATE TABLE reminder (
   FOREIGN KEY (who, about) REFERENCES loan
 ) STRICT;
 
--- What an author has is their number, here as a text. SQLite compares it as a number.
+-- The ID of an author, stored as TEXT here. In a comparison, it's converted to an INTEGER.
 CREATE TABLE note (id INTEGER PRIMARY KEY, author TEXT NOT NULL REFERENCES author) STRICT;
 
--- SQLite lets anything into most of these.
+-- Most of these can contain any value.
 CREATE TABLE visit (
   id INTEGER PRIMARY KEY,
   reader INTEGER REFERENCES author (id),

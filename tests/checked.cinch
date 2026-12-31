@@ -1,4 +1,4 @@
--- What the compiler makes of a schema and its statements.
+-- The types and statements that are generated from a schema and its statements.
 
 import data/bytes as bytes
 import data/list as list
@@ -86,7 +86,7 @@ statements db = do
   _ <-? sqlite/exec db rename (RenameParams { id = 3, name = "Di", nick = None })
   renamed <-? sqlite/query db called "Di"
   loose <-? sqlite/query-one db loosely (Integer 5)
-  -- One that always gives a row is also one that gives one at most
+  -- A statement that always returns one row can also be used where there's at most one
   age <-? sqlite/query-one db average-age 2000
   ages <-? sqlite/query-each db average-age [2000, 2015]
   _ <-? sqlite/exec db forget-everybody ()

@@ -1,4 +1,4 @@
--- A `case` that leaves out one of the texts that a CHECK lists.
+-- A `case` without one of the strings that are listed in a CHECK constraint.
 -- refuse: constructor Lent is not covered
 
 import sqlite (Conn, Error, ReadWrite, Stored)

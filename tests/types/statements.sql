@@ -4,7 +4,7 @@
 -- enum: book.state State
 -- enum: visit.mood Mood
 
--- What SQLite could hold differently
+-- Columns whose types aren't enforced by SQLite
 -- type: visit.reader INTEGER AS AuthorId, visit.day TEXT AS Date, visit.was_late Bool, visit.note TEXT
 
 -- table: author, book, loan, reminder, visit
@@ -26,7 +26,7 @@ SELECT EXISTS (SELECT 1 FROM loan WHERE book = :book);
 -- name: lend
 UPDATE book SET state = 'lent-out', genres = :genres, extra = :extra WHERE id = :id;
 
--- What SQLite calculates is plain again, unless the file says something else.
+-- Calculated values have plain types again, unless another type is declared.
 -- name: summary
 -- gives: first_day Date?, name TEXT
 SELECT max(rating) AS best, max(rating) + 1 AS more, genres | 1 AS bits, date(min(joined)) AS first_day, name, author.id AS author, max(joined) AS latest
@@ -46,7 +46,7 @@ SELECT who, about FROM reminder;
 -- name: how-they-feel
 SELECT mood, coalesce(mood, 'bad') AS surely, was_late FROM visit WHERE reader = :reader;
 
--- Neither of these has a type of its own.
+-- There's no custom type in either of these.
 -- name: note-authors
 SELECT author FROM note;
 

@@ -1,5 +1,5 @@
--- Whether checker/possible allows for everything that SQLite makes of some values, also if
--- less is known of them.
+-- Whether every value that's calculated in SQLite from some others is possible according to
+-- checker/possible, also if less is known about those.
 
 import algebra/semigroup
 import data/list as list
@@ -36,7 +36,7 @@ calculated db sql act = do
   wrong <-? misfits db sql (list/concat-map (\one -> map (\other -> ([one, other], act (known-of one) (known-of other))) values) values)
   let
     known = map known-of values
-    -- A third of the values is enough for this
+    -- A third of the values is enough here
     some = every-third known
     pairs = list/concat-map (\one -> map (\other -> (one, other)) some) some
     lost = list/concat-map (\(one, more) -> list/filter-map (\other ->
@@ -73,7 +73,7 @@ literally db written = do
 some-of: List String -> String
 some-of all = string/join (list/take 5 all) "; "
 
--- | Those values that SQLite gives and that weren't possible.
+-- | The results in SQLite that aren't possible according to a claim.
 misfits: Ref (Conn ReadWrite) -> String -> List (List (Value, Possible), Possible) -> [IO] Result Error (List String)
 misfits db sql claims = case claims of
   [] -> Ok []

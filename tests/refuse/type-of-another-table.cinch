@@ -1,4 +1,4 @@
--- The ID of a book, where a statement takes that of an author.
+-- The ID of a book, where the parameter is that of an author.
 -- refuse: type mismatch: expected BookId, got AuthorId
 
 import sqlite (Conn, Error, ReadWrite, Stored)

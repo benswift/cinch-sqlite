@@ -1,8 +1,8 @@
--- What the checker claims of statements, and whether it's true. Each statement runs on
+-- The claims of the checker about statements, and whether they are true. Each statement is run on
 -- databases with different rows. Every value has to be one of those that are possible for its
--- column, and there can't be more or fewer rows than the checker says. Parameters get values
--- of the types that the checker finds for them. Some columns have types of a program, which
--- only a few values are of. Its functions have stand-ins, as they do in the checker.
+-- column, and the number of rows has to be within the limits. The values for the parameters are of
+-- the types that were inferred for them. Some columns have custom types with only a few values. As
+-- in the checker, stand-ins are used for the application-defined functions.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -47,11 +47,11 @@ data Tried =
   -- ^ for each parameter and column
   , rows: Count
   , wrong: List String
-  -- ^ what shows that a claim is false
+  -- ^ the evidence that a claim is false
   }
 
--- | What's claimed of each statement, for each of the databases. If SQLite can't run it, its
--- error is in place of the claims.
+-- | The claims about each statement, for each of the databases, or the error if the statement can't
+-- be run in SQLite.
 tried: List String -> [IO] List (List (String, Result String Tried))
 tried statements = do
   let table = grammar ()
@@ -82,7 +82,7 @@ filled table db fill = do
   let (found, _, _) = typed (checked table known-schema) typings
   Ok (outermost table found)
 
--- | Functions of a program.
+-- | Application-defined functions.
 functions: List Declared
 functions =
   let
@@ -150,13 +150,14 @@ name-of one = case one of
   Use parameter _ -> Some parameter
   Misuse _ -> None
 
--- | Run a statement with other values in each turn. The claims are those of the first.
+-- | Run a statement several times with different values. The result contains the claims of the
+-- first time.
 each-turn: Scope -> Option Statement -> Description -> Ref (Conn ReadWrite) -> String -> List String -> List Int -> [IO] Result Error Tried
 each-turn scope statement described db sql names turns = case turns of
   [] -> Ok (Tried { claims = [], rows = AnyNumber, wrong = [] })
   turn : rest -> do
     let
-      -- Other statements begin with other values
+      -- The first values are different for other statements
       start = nat/to-int (string/length sql) + 3 * turn
       types = chosen scope statement names start
       (claims, count) = known (with-types scope types) statement described
@@ -173,8 +174,7 @@ is-right count found = case count of
   OneAtMost -> found <= 1
   AnyNumber -> True
 
--- | The rows that a statement gives. What it changes is undone, so that the next one finds
--- the same.
+-- | The rows of a statement. Its changes are rolled back, so that they don't affect the next one.
 undone: Ref (Conn ReadWrite) -> String -> Int -> List (String, Value) -> [IO] Result Error (List (List Value))
 undone db sql width given = do
   _ <-? sqlite/exec-script db "BEGIN"
@@ -184,8 +184,8 @@ undone db sql width given = do
   _ <-? ended
   Ok rows
 
--- | The types that the checker finds. If one isn't clear, it's as if the file said something,
--- and if that doesn't fit the others, as if it said ANY.
+-- | The inferred types. If a parameter has none, a type is chosen for it, as if it was declared in
+-- the file. If that type isn't valid for all of its uses either, ANY is chosen.
 chosen: Scope -> Option Statement -> List String -> Int -> List (String, Held)
 chosen scope statement names start =
   let
@@ -205,7 +205,7 @@ instead holds (name, given, found) = case found of
 classes: List Class
 classes = [Whole, Words, Fraction, Raw, Anything, RawWords, Whole, Fraction]
 
--- | A value for a parameter. The second turn is for NULLs.
+-- | A value for a parameter. The second time, it's NULL if that's allowed.
 value-in: Int -> Int -> Held -> Value
 value-in turn at held = if held.nullable && turn == 1 then Null else value-for held at
 
@@ -255,14 +255,14 @@ values row left column = if left <= 0 then Ok [] else do
   others <-? values row (left - 1) (wrapping-add-i32 column 1)
   Ok (here : others)
 
--- | What's wrong with a claim, if a value shows it.
+-- | The error if a value isn't possible according to a claim.
 broken: (Known, Value) -> Option String
 broken (one, found) = if not (fits one.value found) then Some (string/concat-all [one.name, " can be ", shown one.value, ", and is ", shown (exact found)])
   else case one.value.typed of
     Some name | found /= Null && not (list/elem found (values-of name)) -> Some (string/concat-all [one.name, " should be a value of ", name, ", and is ", shown (exact found)])
     _ -> None
 
--- | What the checker finds for a parameter. It asks about one with a dash.
+-- | The inferred type of a parameter, or a dash if it has to be declared.
 found-claim: String -> Result String Held -> String
 found-claim name found = case found of
   Ok held -> string/concat-all [name, " ", held-name held]
@@ -273,7 +273,7 @@ claim one = case claimed one.value of
   Some (holds, nullable) -> string/concat-all [one.name, " ", held-name (Held { holds, typed = one.value.typed, nullable })]
   None -> one.name <> " -"
 
--- | As a file would say it.
+-- | A type as it's declared in a file.
 held-name: Held -> String
 held-name held = string/concat (option/from (class-name held.holds) held.typed) (if held.nullable then "?" else "")
 
@@ -294,7 +294,7 @@ tables = string/join
   , "CREATE TABLE loose (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n)"
   , "CREATE TABLE gaps (a INT, b INT, c TEXT, d REAL, e REAL AS (b / 2)) STRICT"
   , "CREATE VIRTUAL TABLE words USING fts5 (body)"
-  -- What's unique here isn't always what it looks like
+  -- Some of these aren't as unique as they look
   , "CREATE TABLE label (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE NOT NULL UNIQUE, code TEXT UNIQUE, kind ANY UNIQUE, owner INT, place INT, alias TEXT COLLATE NOCASE) STRICT"
   , "CREATE UNIQUE INDEX spots ON label (owner, place)"
   , "CREATE UNIQUE INDEX aliases ON label (alias COLLATE BINARY)"
@@ -303,11 +303,11 @@ tables = string/join
   , "CREATE TABLE picky (id INTEGER PRIMARY KEY, name TEXT UNIQUE ON CONFLICT IGNORE) STRICT"
   , "CREATE TABLE guarded (id INTEGER PRIMARY KEY, name TEXT) STRICT"
   , "CREATE TRIGGER guards BEFORE INSERT ON guarded WHEN new.name = 'x' BEGIN SELECT raise(IGNORE); END"
-  -- What CHECKs say of a column
+  -- Limits from CHECK constraints
   , "CREATE TABLE task (id INTEGER PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('open', 'x', '5')), done INT NOT NULL CHECK (done IN (0, 1)), effort INT CHECK (effort > 0 AND effort <= 5), owner INT NOT NULL, UNIQUE (state, owner)) STRICT"
   , "CREATE TABLE setting (id INTEGER PRIMARY KEY CHECK (id = 1), theme TEXT NOT NULL CHECK (theme IN ('light', 'x')), level CHECK (typeof(level) IN ('integer', 'null') AND level BETWEEN 0 AND 9))"
   , "CREATE TABLE only (kind TEXT NOT NULL CHECK (kind = 'x'), n INT NOT NULL, note TEXT CHECK (note = '5' OR note IS NULL), m INT, UNIQUE (n, kind), UNIQUE (note, m)) STRICT"
-  -- SQLite can read these instead of a table
+  -- Indexes that can be read in place of a table
   , "CREATE INDEX heights ON person (height, age)"
   , "CREATE INDEX ages ON person (age) WHERE age > 5"
   , "CREATE INDEX weights ON pet (weight)"

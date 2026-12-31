@@ -1,4 +1,4 @@
--- A statement that gives rows is not for exec.
+-- A statement that returns rows, with exec.
 -- refuse: type mismatch: expected ManyRows, got ZeroRows
 
 import sqlite (Conn, Error, ManyRows, ReadWrite, Statement)

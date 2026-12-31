@@ -1,5 +1,5 @@
--- The vectors of examples/vectors: how a text is split into words and pieces, what becomes of
--- their rows, and one that the model's own library made.
+-- The vectors of examples/vectors: splitting a text into words and pieces, the vector for their
+-- rows, and one that was computed with the model's own library.
 
 import data/bytes as bytes
 import data/list as list
@@ -111,7 +111,7 @@ similar =
     , assert-eq "nothing" "0" (compared [] [])
     , assert-eq "different lengths" "one vector has 2 numbers, and the other 3" (compared [1, 1] [1, 1, 1])]
 
--- | What version 0.13.0 of model2vec gives for the same model and text, scaled in the same way.
+-- | The result of version 0.13.0 of model2vec for the same model and text, scaled in the same way.
 as-in-model2vec: Result String Model -> List Check
 as-in-model2vec found = case found of
   Err why -> [assert why False]
@@ -130,7 +130,7 @@ expected = string/concat-all
   , "9605b7436943e7ffdc14e8f8fde9f7fbc44f1bade4c9cd190d034ff6dc03c2bd13dbf2d4e823e30101d724b5d9b1"
   , "34ebedf92704daf70caff22426c9d0cf4f09fe9bcafbc00305be"]
 
--- | How similar two vectors are, in hundredths.
+-- | The similarity of two vectors, in hundredths.
 hundredths: Bytes -> Bytes -> String
 hundredths a b = case similarity a b of
   Ok score -> string/from-i64 (saturating-f64-to-i64 (round-f64 (mul-f64 score 100.0)))

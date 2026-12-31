@@ -1,4 +1,4 @@
--- The ranking of examples/search, compared with that of SQLite's FTS5 on made-up texts.
+-- The ranking of examples/search, compared with that of SQLite's FTS5 on generated texts.
 
 import data/machine
 import data/string as string
@@ -35,7 +35,7 @@ each db questions = case questions of
     others <-? each db rest
     Ok (assert question here : others)
 
--- | Whether both find the same texts, with the same scores.
+-- | Whether the same texts are found by both, with the same scores.
 is-same: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Bool
 is-same db asked = sqlite/query-one db (sqlite/dynamic """
   WITH
@@ -52,7 +52,7 @@ is-same db asked = sqlite/query-one db (sqlite/dynamic """
   same <-? sqlite/integer row 0
   Ok (same == 1))) [Text (string/concat-all ["[\"", string/join asked "\", \"", "\"]"]), Text (string/join asked " OR ")]
 
--- | Add so many texts, going by a number that decides what's in them.
+-- | Add this many texts, whose words depend on a number.
 add-each: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error Unit
 add-each db left seed = if left > 0 then do
     let
@@ -64,7 +64,7 @@ add-each db left seed = if left > 0 then do
     add-each db (wrapping-sub-i64 left 1) (next (wrapping-add-i64 seed left))
   else Ok ()
 
--- | Words from `w0` to `w39`, of which the first are the most frequent.
+-- | Words from `w0` to `w39`, of which the first occur most often.
 some-words: I64 -> I64 -> List String
 some-words left seed = if left > 0 then
     let

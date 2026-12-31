@@ -1,4 +1,4 @@
--- An aggregate where the file declares a window function.
+-- An aggregate, where a window function is declared in the file.
 -- refuse: type mismatch: expected Aggregate I64 I64, got Window I64 I64
 
 import data/list as list

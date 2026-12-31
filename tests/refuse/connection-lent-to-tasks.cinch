@@ -1,4 +1,4 @@
--- Nor borrow one at the same time.
+-- A connection that's borrowed by two tasks at the same time.
 -- refuse: db is shared across tasks without shareable evidence
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

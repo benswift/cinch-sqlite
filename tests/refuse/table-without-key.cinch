@@ -1,4 +1,4 @@
--- A table without a primary key has nothing to find a row by.
+-- A search by key in a table without a primary key.
 -- refuse: integer literal cannot have type NoKey
 
 import sqlite (Conn, Error, ReadWrite)

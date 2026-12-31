@@ -1,4 +1,4 @@
--- Each of these is wrong. mistakes.txt has what the tool says of them.
+-- There's an error in each of these. The output for them is in mistakes.txt.
 -- table: people, loose, grown, person, my_pet, MyPet
 
 -- name: unknown-column
@@ -106,8 +106,8 @@ PRAGMA user_version;
 -- row: person
 SELECT id, name FROM person;
 
--- The rows of these three differ from the first by a type, by whether one can be NULL, and
--- by a name.
+-- The rows of the next three differ from those of the first in a type, in whether a column can
+-- be NULL, and in a name.
 -- name: titled
 -- row: titled
 SELECT id, name FROM person;

@@ -1,4 +1,4 @@
--- Nothing can use it after that.
+-- A connection that's used after it was closed.
 -- refuse: cannot borrow `db` after it was consumed
 
 import sqlite (Conn, Error, Integer, ReadOnly, ReadWrite, Row, Statement, Value)

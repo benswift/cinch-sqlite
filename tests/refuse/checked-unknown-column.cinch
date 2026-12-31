@@ -1,4 +1,4 @@
--- A row has the columns of its statement and no others.
+-- A column that isn't in the result of the statement.
 -- refuse: unknown record field age on CalledRow
 
 import sqlite (Conn, Error, ReadWrite)

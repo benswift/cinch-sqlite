@@ -1,4 +1,4 @@
--- What SQLite takes in a schema and can't run.
+-- Statements that are valid in a schema in SQLite, but can't be run.
 CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
 CREATE TABLE pet (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES people (id)) STRICT;
 CREATE TABLE toy (id INTEGER PRIMARY KEY, name TEXT REFERENCES person (name)) STRICT;

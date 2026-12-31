@@ -1,4 +1,4 @@
--- SQLite says which statements write, so the type of a checked one can't be wrong.
+-- A checked statement that writes, on a read-only connection.
 -- refuse: type mismatch: expected ReadWrite, got ReadOnly
 
 import sqlite (Conn, Error, ReadOnly)

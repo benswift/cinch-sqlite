@@ -1,4 +1,4 @@
--- The words of a statement, for the checker.
+-- The tokens of a statement, in the checker.
 
 import data/string as string
 import effect/test (Case, Check, assert-eq)
