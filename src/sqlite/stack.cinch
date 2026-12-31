@@ -72,7 +72,7 @@ begin word = do
 -- reached last is protected, so that nothing below it can be overwritten.
 make: (key: I64) -> [IO] I64
 make key = do
-  bottom <- map 0 size 3 (reserved 0) (-1) 0
+  bottom <- map 0 size 3 reserved (-1) 0
   if bottom == -1 then 0 else do
     guarded <- protect bottom 65536 0
     let top = wrapping-add-i64 bottom size
@@ -89,13 +89,11 @@ drop-stack top = do
 
 -- | The flags for private memory without a file. On Linux, it only counts as used once it is, and
 -- there are no large pages, with which 2 MB would be used at once.
-prim reserved: I64 -> I32
-  unsafe llvm {
-    ret i32 147490
-  } when os linux
-  unsafe llvm {
-    ret i32 4162
-  } when os darwin
+reserved: I32
+#[when(target/os == Linux)]
+reserved = 147490
+#[when(target/os == Darwin)]
+reserved = 4162
 
 foreign export ccall "cinch_export_sqlite_begin" begin: I64 -> [IO] I32
 foreign export ccall "cinch_export_sqlite_stack" make: I64 -> [IO] I64
