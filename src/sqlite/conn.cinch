@@ -4,11 +4,9 @@
 -- access is part of its type, and a statement that writes can't be used with a read-only
 -- connection. For statements that aren't checked at compile time, the same is enforced by SQLite.
 
-import data/bytes as bytes
 import data/machine
 import data/option as option
 import data/string as string
-import foreign/managed (with-alive)
 
 import sqlite/cache as cache
 import sqlite/error (Error, Failed, Failure, coded, failure, message)
@@ -74,10 +72,8 @@ open-with: forall access. Mode access -> String -> [IO] Result Error (Conn acces
 open-with (MkMode flags) path = if ffi/has-zero path then
     Err (Failed (Failure { code = 14, extended = 14, message = "there can't be a zero byte in the name of a file", sql = "", offset = None }))
   else do
-    let slot = bytes/new 8
     -- With 64, the name can be a URI
-    code <- ffi/with-text path (\address _ -> with-alive slot (ffi/open-v2 address (bytes-data slot) (bit-or-i32 flags 64) 0))
-    let connection = ffi/address-in slot
+    (code, connection) <- ffi/with-text path (\address _ -> ffi/with-slot (\slot -> ffi/open-v2 address slot (bit-or-i32 flags 64) 0))
     if code /= 0 then do
         failed <- failure connection ""
         _ <- ffi/close-v2 connection

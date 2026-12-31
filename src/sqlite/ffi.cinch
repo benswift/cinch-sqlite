@@ -21,7 +21,7 @@ export result-null, result-int64, result-double, result-text64, result-blob64, r
 export result-error, result-error-code
 export backup-init, backup-step, backup-finish
 export malloc64, zeroed, free, load, store, load-byte, copy-from
-export text-at, with-text, owned-text, has-zero, address-in
+export text-at, with-text, owned-text, has-zero, with-slot
 
 -- Connections
 
@@ -177,6 +177,10 @@ zero-from: String -> I64 -> I64 -> Bool
 zero-from text size at =
   if at < size then (if string/get-u8-at text at == 0 then True else zero-from text size (wrapping-add-i64 at 1)) else False
 
--- | The address that was stored in an eight-byte buffer by C.
-address-in: { slot: Bytes | bytes/len slot == 8 } -> I64
-address-in slot = wrapping-u64-to-i64 (bytes/load-le64 slot 0)
+-- | Call a C function that stores a word at an address. The result is that of the call, together
+-- with the word, which is 0 if none was stored.
+with-slot: forall a. ((slot: I64) -> [IO] a) -> [IO] (a, I64)
+with-slot call = do
+  let slot = bytes/new 8
+  outcome <- with-alive slot (call (bytes-data slot))
+  (outcome, wrapping-u64-to-i64 (bytes/load-le64 slot 0))

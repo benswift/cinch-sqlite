@@ -10,9 +10,7 @@
 -- The code that switches from one stack to the other is in `sqlite/api`. If a second one can't be
 -- allocated, the function is called on the current stack.
 
-import data/bytes as bytes
 import data/machine
-import foreign/managed (with-alive)
 
 import sqlite/api (calls)
 import sqlite/ffi as ffi
@@ -42,9 +40,7 @@ prepare = do
   before <- ffi/load place
   if before /= 0 then all else do
     drops <- ffi/load (wrapping-add-i64 all 272)
-    let slot = bytes/new 8
-    code <- with-alive slot (key-create (bytes-data slot) drops)
-    let key = ffi/address-in slot
+    (code, key) <- ffi/with-slot (\slot -> key-create slot drops)
     if code /= 0 then all else do
       is-ours <- claim place (wrapping-add-i64 key 1)
       -- This can run in another thread at the same time

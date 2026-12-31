@@ -16,7 +16,6 @@ import data/machine
 import data/nat as nat
 import data/option as option
 import data/string as string
-import foreign/managed (with-alive)
 import text/scan as scan
 import text/show (show)
 
@@ -206,9 +205,8 @@ rows-drop block = do
 -- | Digits that are different each time, like the result of a function with effects.
 some-digits: [IO] String
 some-digits = do
-  let slot = bytes/new 8
-  _ <- with-alive slot (randomness 8 (bytes-data slot))
-  string/from-i64 (ffi/address-in slot)
+  (_, digits) <- ffi/with-slot (\slot -> randomness 8 slot)
+  string/from-i64 digits
 
 foreign import ccall "sqlite3_randomness" randomness: I32 -> I64 -> [IO] Unit
 

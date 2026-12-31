@@ -1,11 +1,9 @@
 -- A schema as described by SQLite.
 
-import data/bytes as bytes
 import data/list as list
 import data/nat as nat
 import data/option as option
 import data/string as string
-import foreign/managed (with-alive)
 -- Required for `deriving (Eq, Show)` with the compiler that's written in Cinch
 import meta/derive/eq
 import meta/derive/show
@@ -146,10 +144,9 @@ foreign import ccall "sqlite3_table_column_metadata" column-metadata: I64 -> I64
 
 collation-of: (connection: I64) -> (table: String) -> (column: String) -> [IO] String
 collation-of connection table column = do
-  let slot = bytes/new 8
-  _ <- ffi/with-text table (\of-table _ -> ffi/with-text column (\of-column _ ->
-    with-alive slot (column-metadata connection 0 of-table of-column 0 (bytes-data slot) 0 0 0)))
-  found <- ffi/text-at (ffi/address-in slot)
+  (_, address) <- ffi/with-text table (\of-table _ -> ffi/with-text column (\of-column _ ->
+    ffi/with-slot (\slot -> column-metadata connection 0 of-table of-column 0 slot 0 0 0)))
+  found <- ffi/text-at address
   option/from "" found
 
 -- | Whether these tokens occur somewhere, one directly after another.

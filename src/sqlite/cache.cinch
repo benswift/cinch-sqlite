@@ -7,10 +7,8 @@
 -- set is replaced by a new one. The memory is allocated with SQLite, because only machine words can
 -- be borrowed from a linear value.
 
-import data/bytes as bytes
 import data/machine
 import data/string as string
-import foreign/managed (with-alive)
 
 import sqlite/error (Error, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
@@ -231,31 +229,26 @@ prepare connection sql =
 
 compile: I64 -> String -> I64 -> I64 -> [IO] Result Error I64
 compile connection sql from end = do
-  let
-    slot = bytes/new 8
-    rest-slot = bytes/new 8
-  code <- compile-raw connection from end slot rest-slot
-  let
-    statement = ffi/address-in slot
-    rest = ffi/address-in rest-slot
+  (code, statement, rest) <- compile-raw connection from end
   if code /= 0 then do
       failed <- failure connection sql
       Err failed
     else if rest /= 0 && rest < end then do
-      again <- compile-raw connection rest end slot rest-slot
-      let other = ffi/address-in slot
+      (again, other, _) <- compile-raw connection rest end
       if again == 0 && other == 0 then Ok statement else do
         _ <- ffi/finalize other
         _ <- ffi/finalize statement
         unfit sql "there is more than one statement"
     else Ok statement
 
--- | Compile the first statement between two addresses, with a zero at the second. The 1 is the flag
--- for a statement that's kept for a long time.
-compile-raw: I64 -> I64 -> I64 -> Bytes -> Bytes -> [IO] I32
-compile-raw connection from end slot rest-slot =
-  with-alive slot (with-alive rest-slot
-    (ffi/prepare-v3 connection from (wrapping-i64-to-i32 (wrapping-add-i64 (wrapping-sub-i64 end from) 1)) 1 (bytes-data slot) (bytes-data rest-slot)))
+-- | Compile the first statement between two addresses, with a zero at the second. The result is
+-- the code, the statement, and the address of the rest. The 1 is the flag for a statement that's
+-- kept for a long time.
+compile-raw: (connection: I64) -> (from: I64) -> (end: I64) -> [IO] (I32, I64, I64)
+compile-raw connection from end = do
+  let size = wrapping-i64-to-i32 (wrapping-add-i64 (wrapping-sub-i64 end from) 1)
+  ((code, rest), statement) <- ffi/with-slot (\slot -> ffi/with-slot (\rest-slot -> ffi/prepare-v3 connection from size 1 slot rest-slot))
+  (code, statement, rest)
 
 unfit: forall a. String -> String -> [IO] Result Error a
 unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))

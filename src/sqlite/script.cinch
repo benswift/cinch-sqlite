@@ -3,7 +3,6 @@
 -- This is also possible with `sqlite3_exec`, but then the position of an error is only known within
 -- the statement that fails, and anything after a zero byte is ignored.
 
-import data/bytes as bytes
 import data/machine
 import data/nat as nat
 import data/option as option
@@ -27,13 +26,8 @@ run-script connection table sql =
 -- | Continue from a byte. A statement has at least one, so `left` can't run out first.
 run-from: I64 -> String -> I64 -> I64 -> I64 -> I64 -> [IO] Result Error Unit
 run-from connection sql address size at left = if left > 0 && at < size then do
-    let
-      slot = bytes/new 8
-      rest-slot = bytes/new 8
-    code <- compile-raw connection (wrapping-add-i64 address at) (wrapping-add-i64 address size) slot rest-slot
-    let
-      statement = ffi/address-in slot
-      next-at = wrapping-sub-i64 (ffi/address-in rest-slot) address
+    (code, statement, rest) <- compile-raw connection (wrapping-add-i64 address at) (wrapping-add-i64 address size)
+    let next-at = wrapping-sub-i64 rest address
     ended <- (if code == 0 then finish statement 9223372036854775807 else code)
     if ended == 0 || ended == 101 then do
         _ <- ffi/finalize statement
