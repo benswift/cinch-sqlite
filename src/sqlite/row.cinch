@@ -10,7 +10,7 @@ import data/string as string
 
 import sqlite/error (Error, Mismatch, Mismatched)
 import sqlite/ffi as ffi
-import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
+import sqlite/value (Blob, Integer, Null, Real, Text, Value)
 
 export Row (..), Reader, integer, real, text, blob, value, nullable, all-from, unlike
 export View, text-view, blob-view, view-length, view-byte, view-copy
@@ -29,74 +29,82 @@ type Reader a = forall (s: Region). Ref s Row -> [IO] Result Error a
 -- | The columns of a row are numbered from 0, and so are arguments.
 integer: Ref Row -> I32 -> [IO] Result Error I64
 integer row column = do
-  kind <- kind-of row column
-  if kind == 1 then do
-      found <- whole-in row column
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Whole -> do
+      found <- ffi/value-int64 place
       Ok found
-    else mismatch row column kind "INTEGER"
+    _ -> mismatch row column class "INTEGER"
 
 -- | An INTEGER from -2^53 to 2^53 is accepted too, because the result of a sum and the like can be
 -- either, and these numbers are exact as an F64.
 real: Ref Row -> I32 -> [IO] Result Error F64
 real row column = do
-  kind <- kind-of row column
-  if kind == 2 then do
-      found <- fraction-in row column
+  place <- place-of row column
+  class <- class-at place
+  is-exact <- (case class of
+    Fraction -> True
+    Whole -> do
+      whole <- ffi/value-int64 place
+      whole <= 9007199254740992 && whole >= (-9007199254740992)
+    _ -> False)
+  if is-exact then do
+      found <- ffi/value-double place
       Ok found
-    else if kind == 1 then do
-      whole <- whole-in row column
-      found <- fraction-in row column
-      if whole <= 9007199254740992 && whole >= (-9007199254740992) then Ok found
-        else mismatch row column kind "REAL"
-    else mismatch row column kind "REAL"
+    else mismatch row column class "REAL"
 
 text: Ref Row -> I32 -> [IO] Result Error String
 text row column = do
-  kind <- kind-of row column
-  if kind == 3 then do
-      address <- text-in row column
-      size <- size-in row column
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Words -> do
+      address <- ffi/value-text place
+      size <- ffi/value-bytes place
       raw <- ffi/copy-from address (i32-to-i64 size)
       case string/from-bytes raw of
         Some words -> Ok words
         None -> mismatched row column "TEXT" "TEXT that isn't valid UTF-8"
-    else mismatch row column kind "TEXT"
+    _ -> mismatch row column class "TEXT"
 
 blob: Ref Row -> I32 -> [IO] Result Error Bytes
 blob row column = do
-  kind <- kind-of row column
-  if kind == 4 then do
-      address <- blob-in row column
-      size <- size-in row column
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Raw -> do
+      address <- ffi/value-blob place
+      size <- ffi/value-bytes place
       raw <- ffi/copy-from address (i32-to-i64 size)
       Ok raw
-    else mismatch row column kind "BLOB"
+    _ -> mismatch row column class "BLOB"
 
 -- | The value of a column, whatever its storage class.
 value: Ref Row -> I32 -> [IO] Result Error Value
 value row column = do
-  kind <- kind-of row column
-  if kind == 1 then do
-      found <- integer row column
-      map (\number -> Integer number) found
-    else if kind == 2 then do
-      found <- real row column
-      map (\number -> Real number) found
-    else if kind == 3 then do
-      found <- text row column
-      map (\words -> Text words) found
-    else if kind == 4 then do
-      found <- blob row column
-      map (\raw -> Blob raw) found
-    else Ok Null
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Whole -> read-as Integer integer row column
+    Fraction -> read-as Real real row column
+    Words -> read-as Text text row column
+    Raw -> read-as Blob blob row column
+    Absent -> Ok Null
 
 -- | The value of a column, or `None` if it's NULL, as in `nullable text row 2`.
 nullable: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (Option a)
 nullable read row column = do
-  kind <- kind-of row column
-  if kind == 5 then Ok None else do
-    found <- read row column
-    map (\known -> Some known) found
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Absent -> Ok None
+    _ -> read-as Some read row column
+
+read-as: forall a b. (a -> b) -> (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error b
+read-as make read row column = do
+  found <- read row column
+  map make found
 
 -- | The values of a row from the given column on, or the arguments of a function from the given
 -- position on, as in `all-from text row 1`.
@@ -117,59 +125,43 @@ width row = case row of
   MkRow statement -> ffi/column-count (copyOut statement)
   MkArguments _ count -> copyOut count
 
--- The address and the length of a value. The length is that of the form that was requested last, a
--- string or a blob, so the address has to be requested first.
-
-kind-of: Ref Row -> I32 -> [IO] I32
-kind-of row column = case row of
-  MkRow statement -> ffi/column-type (copyOut statement) column
+-- | The address of a value, or 0 if a function was called with fewer arguments. SQLite only allows
+-- the functions for arguments with the value of a column if no other thread uses the connection.
+-- That's so here, because a connection belongs to one task.
+place-of: Ref Row -> I32 -> [IO] I64
+place-of row column = case row of
+  MkRow statement -> ffi/column-value (copyOut statement) column
   MkArguments start count ->
-    if 0 <= column && column < copyOut count then do
-        found <- argument (copyOut start) column
-        ffi/value-type found
-      else 5
+    if 0 <= column && column < copyOut count then ffi/load (wrapping-add-i64 (copyOut start) (wrapping-mul-i64 (i32-to-i64 column) 8)) else 0
 
-whole-in: Ref Row -> I32 -> [IO] I64
-whole-in row column = case row of
-  MkRow statement -> ffi/column-int64 (copyOut statement) column
-  MkArguments start _ -> do
-    found <- argument (copyOut start) column
-    ffi/value-int64 found
+-- | The storage class of a value.
+data Class
+  | Whole
+  | Fraction
+  | Words
+  | Raw
+  | Absent
 
-fraction-in: Ref Row -> I32 -> [IO] F64
-fraction-in row column = case row of
-  MkRow statement -> ffi/column-double (copyOut statement) column
-  MkArguments start _ -> do
-    found <- argument (copyOut start) column
-    ffi/value-double found
+class-at: (place: I64) -> [IO] Class
+class-at place = do
+  code <- (if place == 0 then 5 else ffi/value-type place)
+  case code of
+    1 -> Whole
+    2 -> Fraction
+    3 -> Words
+    4 -> Raw
+    _ -> Absent
 
-text-in: Ref Row -> I32 -> [IO] I64
-text-in row column = case row of
-  MkRow statement -> ffi/column-text (copyOut statement) column
-  MkArguments start _ -> do
-    found <- argument (copyOut start) column
-    ffi/value-text found
+class-name: Class -> String
+class-name class = case class of
+  Whole -> "INTEGER"
+  Fraction -> "REAL"
+  Words -> "TEXT"
+  Raw -> "BLOB"
+  Absent -> "NULL"
 
-blob-in: Ref Row -> I32 -> [IO] I64
-blob-in row column = case row of
-  MkRow statement -> ffi/column-blob (copyOut statement) column
-  MkArguments start _ -> do
-    found <- argument (copyOut start) column
-    ffi/value-blob found
-
-size-in: Ref Row -> I32 -> [IO] I32
-size-in row column = case row of
-  MkRow statement -> ffi/column-bytes (copyOut statement) column
-  MkArguments start _ -> do
-    found <- argument (copyOut start) column
-    ffi/value-bytes found
-
--- | The address of one of the values that are passed to a function by SQLite.
-argument: I64 -> I32 -> [IO] I64
-argument start at = ffi/load (wrapping-add-i64 start (wrapping-mul-i64 (i32-to-i64 at) 8))
-
-mismatch: forall a. Ref Row -> I32 -> I32 -> String -> [IO] Result Error a
-mismatch row column kind wanted = mismatched row column wanted (class-name kind)
+mismatch: forall a. Ref Row -> I32 -> Class -> String -> [IO] Result Error a
+mismatch row column class wanted = mismatched row column wanted (class-name class)
 
 mismatched: forall a. Ref Row -> I32 -> String -> String -> [IO] Result Error a
 mismatched row column wanted found = do
@@ -191,8 +183,9 @@ name-of row column = case row of
 -- | The error for a value of the right storage class that isn't valid for a type.
 unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
 unlike row column wanted = do
-  kind <- kind-of row column
-  mismatched row column wanted (string/concat (class-name kind) " that isn't valid for this type")
+  place <- place-of row column
+  class <- class-at place
+  mismatched row column wanted (string/concat (class-name class) " that isn't valid for this type")
 
 -- Reading in place
 
@@ -201,23 +194,30 @@ unlike row column wanted = do
 data View (r: Region)
   | MkView I64 I64
 
+-- The length is that of the form that was requested last, a string or a blob, so the address has to
+-- be requested first.
+
 text-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
 text-view row column = do
-  kind <- kind-of row column
-  if kind == 3 then do
-      address <- text-in row column
-      size <- size-in row column
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Words -> do
+      address <- ffi/value-text place
+      size <- ffi/value-bytes place
       Ok (MkView address (i32-to-i64 size))
-    else mismatch row column kind "TEXT"
+    _ -> mismatch row column class "TEXT"
 
 blob-view: forall (r: Region). Ref r Row -> I32 -> [IO] Result Error (View r)
 blob-view row column = do
-  kind <- kind-of row column
-  if kind == 4 then do
-      address <- blob-in row column
-      size <- size-in row column
+  place <- place-of row column
+  class <- class-at place
+  case class of
+    Raw -> do
+      address <- ffi/value-blob place
+      size <- ffi/value-bytes place
       Ok (MkView address (i32-to-i64 size))
-    else mismatch row column kind "BLOB"
+    _ -> mismatch row column class "BLOB"
 
 -- | The length in bytes.
 view-length: forall (r: Region). View r -> I64

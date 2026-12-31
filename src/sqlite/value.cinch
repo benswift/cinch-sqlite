@@ -6,7 +6,7 @@ import data/option as option
 import data/string as string
 import text/show (Show, show)
 
-export Value (..), or-null, class-name
+export Value (..), or-null
 
 -- | A value in one of SQLite's five storage classes.
 data Value
@@ -44,12 +44,3 @@ or-null: forall a. (a -> Value) -> Option a -> Value
 or-null as-value one = case one of
   Some known -> as-value known
   None -> Null
-
--- | The name of a storage class, from its number in SQLite.
-class-name: I32 -> String
-class-name kind =
-  if kind == 1 then "INTEGER"
-  else if kind == 2 then "REAL"
-  else if kind == 3 then "TEXT"
-  else if kind == 4 then "BLOB"
-  else "NULL"

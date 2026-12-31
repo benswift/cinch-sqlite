@@ -15,8 +15,7 @@ export changes, last-insert-rowid
 export prepare-v3, finalize, reset, clear-bindings, step, sql, stmt-readonly, stmt-status, db-handle
 export bind-parameter-count, bind-parameter-index, bind-parameter-name
 export bind-null, bind-int64, bind-double, bind-text64, bind-blob64, bind-zeroblob
-export column-count, column-name
-export column-type, column-int64, column-double, column-text, column-blob, column-bytes
+export column-count, column-name, column-value
 export value-type, value-int64, value-double, value-text, value-blob, value-bytes
 export result-null, result-int64, result-double, result-text64, result-blob64, result-zeroblob
 export result-error, result-error-code
@@ -68,12 +67,7 @@ foreign import ccall "sqlite3_bind_zeroblob" bind-zeroblob: I64 -> I32 -> I32 ->
 
 foreign import ccall "sqlite3_column_count" column-count: I64 -> [IO] I32
 foreign import ccall "sqlite3_column_name" column-name: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_type" column-type: I64 -> I32 -> [IO] I32
-foreign import ccall "sqlite3_column_int64" column-int64: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_double" column-double: I64 -> I32 -> [IO] F64
-foreign import ccall "sqlite3_column_text" column-text: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_blob" column-blob: I64 -> I32 -> [IO] I64
-foreign import ccall "sqlite3_column_bytes" column-bytes: I64 -> I32 -> [IO] I32
+foreign import ccall "sqlite3_column_value" column-value: I64 -> I32 -> [IO] I64
 
 -- Functions
 
