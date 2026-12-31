@@ -91,43 +91,32 @@ scoped meta rule derive-stored = do
   guard (req.signature == 'sqlite/stored/Stored)
   ty <- meta/types { symbol = req.target }
   made-by <- sort-by (.index) (ctors-of package ty.symbol)
-  guard (wraps-one made-by)
-  insert compiler/InstanceDecl (decl/in req.target_module req.span (wrapper ty made-by))
+  instance-of <- wrapper ty made-by
+  insert compiler/InstanceDecl (decl/in req.target_module req.span instance-of)
 scoped meta rule report-not-derived = do
   req <- compiler/DeriveRequest
   guard (req.signature == 'sqlite/stored/Stored)
   ty <- meta/types { symbol = req.target }
   made-by <- sort-by (.index) (ctors-of package ty.symbol)
-  guard (not (wraps-one made-by))
+  guard (list/is-empty (wrapper ty made-by))
   insert compiler/Diagnostic (
     diag/error "E-SQLITE-DERIVE" req.span ("Stored can only be derived for a type with one constructor and one field, which has to be an I64, an F64, a String, a Bytes or a Value. Write an instance for " <> ty.name)
       |> diag/for-symbol req.target)
 
-meta wraps-one: list/List MetaCtors -> Bool
-meta wraps-one made-by = case made-by of
+-- | The instance for a type that wraps one value, or an empty list for any other type.
+meta wrapper: MetaTypes -> list/List MetaCtors -> list/List InstanceDeclAst
+meta wrapper ty made-by = case made-by of
   [one] -> (case one.arg_types of
-    [held] -> is-held (unqualified-type-text held)
-    _ -> False)
-  _ -> False
+    [held] | is-held (unqualified-type-text held) -> [instance-for ty (intern one.name) held]
+    _ -> [])
+  _ -> []
 
 meta is-held: String -> Bool
 meta is-held name = list/elem name ["I64", "F64", "String", "Bytes", "Value"]
 
-meta wrapper: MetaTypes -> list/List MetaCtors -> InstanceDeclAst
-meta wrapper ty made-by = quote-instance
-  instance Stored $(ty.applied_type) $(held-by made-by)
+meta instance-for: MetaTypes -> Symbol -> reflect/TypeExpr -> InstanceDeclAst
+meta instance-for ty maker held = quote-instance
+  instance Stored $(ty.applied_type) $(held)
     to-stored one = case one of
-      $(# alts [ast/alt (ast/pat-ctor (maker-of made-by) (ast/vars "v" 1)) (ast/var "v0")])
-    from-stored inner = Some ($(ast/con (maker-of made-by)) inner)
-
-meta held-by: list/List MetaCtors -> reflect/TypeExpr
-meta held-by made-by = case made-by of
-  one : _ -> (case one.arg_types of
-    held : _ -> held
-    [] -> quote-type { Unit })
-  [] -> quote-type { Unit }
-
-meta maker-of: list/List MetaCtors -> Symbol
-meta maker-of made-by = case made-by of
-  one : _ -> intern one.name
-  [] -> intern ""
+      $(# alts [ast/alt (ast/pat-ctor maker (ast/vars "v" 1)) (ast/var "v0")])
+    from-stored inner = Some ($(ast/con maker) inner)
