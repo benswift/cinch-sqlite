@@ -4,9 +4,10 @@
 -- replaced with what it stands for, starting with the innermost parts, as in SQLite. An expression
 -- with an unknown rule becomes `Strange`, and there's no result for a statement of an unknown form.
 --
--- If a part of a record can contain such a record again, its field is a list, or the part is in a
--- pair with the record. With any other field, it couldn't be proved with Cinch's seed compiler that
--- a function terminates if it traverses the tree.
+-- A part that can be left out is a list and not an `Option`, because a function that traverses the
+-- tree can only be proved to terminate if it uses `list/map`, and not if it uses `option/map`. A
+-- part that can contain the same record again is in a list or in a pair with the record. If it were
+-- a field by itself, this couldn't be proved with Cinch's seed compiler.
 
 import algebra/semigroup
 import data/list as list
