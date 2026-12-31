@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Name the SQL and Cinch code in the documents that isn't in an example, which the tests run."""
+"""List the SQL and Cinch code in the documents that isn't part of a tested example."""
 
 import re
 import sys

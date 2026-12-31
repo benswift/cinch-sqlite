@@ -2,9 +2,9 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Name the imports that a module doesn't use, because the compiler says nothing of them.
+"""List the unused imports of each module, because they aren't reported by the compiler.
 
-It passes over types. A module can need one in scope without writing its name, to read or
+Types are left out. A type can be required in scope even if its name isn't written, to read or
 change the fields of a record.
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 SOURCES = [ROOT / "src", ROOT / "checker", ROOT / "tests", ROOT / "examples"]
-# The formatter gives a long list of names lines of its own, and an operator has brackets.
+# After formatting, a long list of names has lines of its own, and an operator is in brackets.
 IMPORT = re.compile(
     r"^import +(?P<module>[^\s(]+)(?: +as +(?P<alias>\S+))?"
     r"(?: *\((?P<names>(?:\([^()]*\)|[^()])*)\))?",
@@ -45,7 +45,7 @@ def unused(source: str) -> list[str]:
 
 def main() -> int:
     complaints = [
-        f"{path.relative_to(ROOT)}: nothing uses {name}"
+        f"{path.relative_to(ROOT)}: {name} isn't used"
         for folder in SOURCES
         for path in sorted(folder.rglob("*.cinch"))
         if path.parent.name != "refuse"

@@ -6,14 +6,14 @@
 #   tools/module.sh build FILE OUTPUT
 #   tools/module.sh extension FILE OUTPUT
 #
-# The compiler looks for modules beside its entry file, and writes there too. So each file
-# gets a temporary folder with links to the library's sources, to the modules of the examples
-# and to the snapshots. That folder is outside the project, because in here the compiler would
-# follow package.toml, which has no tests and links the system's SQLite.
+# The compiler looks for modules beside the entry file, and writes files there too. So a temporary
+# folder is created for each file, with links to the library's sources, to the modules of the
+# examples and to the snapshots. It's outside of the project, because in here, package.toml would
+# apply, in which the tests are missing and the system's SQLite is linked.
 #
-# A program that's run gets a folder to work in. It has links to the folders of the examples, and
-# `model` is the one beside the program, if there is one.
-# LEVEL=3 builds an optimised program, and SQLITE names another object file of SQLite's.
+# A program is run in a folder of its own. It contains links to the folders of the examples, and
+# `model` is the one beside the program, if there is one. With LEVEL=3, the program is optimised.
+# Set SQLITE to use another object file of SQLite.
 set -eu
 cd "$(dirname "$0")/.."
 

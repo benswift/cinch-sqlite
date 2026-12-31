@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build and run each example in a project of its own, which takes the library as a package. Its
-# package.toml has the lines that the README tells people to add. If an example is an extension
-# too, load that.
+# Build and run each example in a project of its own, with the library as a package. Its
+# package.toml contains the lines from the README. If an example is also an extension, it's loaded
+# too.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -21,7 +21,7 @@ for example in examples/*/; do
     name=$(basename "$example")
     project=$root/$name
     mkdir "$project"
-    # This one shares some modules, as the comment in its main.cinch says
+    # Some modules are shared with this one, as explained in its main.cinch
     [ "$name" != related ] || cp examples/vectors/files.cinch examples/vectors/letters.cinch examples/vectors/pieces.cinch "$project"
     cp "$example"*.cinch "$example"*.json "$project"
     [ ! -d "${example}model" ] || cp -R "${example}model" "$project"

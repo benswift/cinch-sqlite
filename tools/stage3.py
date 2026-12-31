@@ -6,17 +6,17 @@
 
     tools/stage3.py [FILE...]
 
-Without a FILE it runs every program in tests and examples, and tests cinch-sqlite, which is
-checker/main.cinch. A folder that projects share has this compiler, and `mise run setup`
-links that as .work/cinch. Elsewhere, build it with `tooling/bootstrap.sh --stage 3 build` in
-.work/cinch.
+Without a FILE, every program in tests and examples is run, and cinch-sqlite is tested, which is
+checker/main.cinch. This compiler is included in a folder of compilers that's shared by projects,
+which is linked as .work/cinch by `mise run setup`. Without such a folder, build it with
+`tooling/bootstrap.sh --stage 3 build` in .work/cinch.
 
-Stage 3 has a command that finds the modules of a program by itself, but that one doesn't
-find the rules behind `deriving`. The other takes one file. So this writes the modules of a
-program to one file, with those of the library that `base.cpk` lacks.
+The modules of a program are found by one of Stage 3's commands, but not the rules behind
+`deriving`. For the other command, a single file is required. So the modules of a program are
+written to one file, with those of the library that are missing in `base.cpk`.
 
-It can't build a program that gives SQLite functions, and src/sqlite/keep.cinch says why. This
-leaves those programs out.
+A program with application-defined functions can't be built with it, for the reason in
+src/sqlite/keep.cinch. Such programs are left out.
 """
 
 import json
@@ -53,7 +53,7 @@ def packed(package: Path) -> set[str]:
 
 
 def modules(program: Path, base: set[str]) -> dict[str, str]:
-    """The texts of a program and of the modules that it needs."""
+    """The source of a program and of every module that it imports."""
 
     def source(module: str) -> Path | None:
         in_base = module in base and not module.startswith("meta/")
@@ -76,7 +76,7 @@ def joined(texts: dict[str, str]) -> str:
 
 
 def attempt(program: Path, base: set[str], objects: Path) -> str | None:
-    """Build and run a program. The result is what went wrong."""
+    """Build and run a program. The result is the error, if there is one."""
     runtime = json.loads(objects.read_text())["runtime_archive"]
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
         folder = Path(name)
@@ -112,12 +112,12 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
         if ran.returncode != 0:
             return f"{ran.stdout}{ran.stderr}\nstatus {ran.returncode}"
         if expected.exists() and ran.stdout != expected.read_text():
-            return f"{ran.stdout}\nisn't what's in {expected.name}"
+            return f"{ran.stdout}\ndiffers from {expected.name}"
     return None
 
 
 def tool_trouble(tool: Path) -> str | None:
-    """Test a build of cinch-sqlite, like `mise run test` does."""
+    """Test a build of cinch-sqlite, in the same way as in `mise run test`."""
     for script in [["tools/snapshots.sh", "--check"], ["tools/checker.sh"]]:
         ran = subprocess.run(
             ["sh", *script],
@@ -143,10 +143,10 @@ def main() -> int:
     ]
     base = packed(STAGE3 / "base.cpk")
     for program in [p for p in programs if "sqlite/keep" in modules(p, base)]:
-        print(f"left out {program.relative_to(ROOT)}: it needs sqlite/keep")
+        print(f"left out {program.relative_to(ROOT)}: sqlite/keep is required")
         programs.remove(program)
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
-        # Stage 3 links a program with one archive, so SQLite goes into a copy of it.
+        # Only one archive is linked with a program by Stage 3, so SQLite is added to a copy of it.
         settings = json.loads((STAGE3 / "base-objects.json").read_text())
         archive = Path(shutil.copy(settings["runtime_archive"], name))
         archive.chmod(0o644)

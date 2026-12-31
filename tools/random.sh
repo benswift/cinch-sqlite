@@ -1,10 +1,9 @@
 #!/bin/sh
-# Check what cinch-sqlite claims of random statements, a hundred thousand or as many as asked
-# for:
+# Check the claims of cinch-sqlite about random statements, 100,000 of them by default:
 #
 #   tools/random.sh [COUNT] [SEED]
 #
-# The same seed makes the same statements.
+# The statements are the same for the same seed.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -26,8 +25,8 @@ cat "$folder"/*.txt | awk -v batches="$batches" -v seed="$seed" '
     /^total / { ended++; good += $2; bad += $3; failed += $4; columns += $5; typed += $6; single += $7; next }
     { print }
     END {
-        printf "%d statements gave what was claimed, %d did not, and SQLite could not run %d. ", good, bad, failed
-        printf "The type of %d%% of their columns was known, and that %d%% of them give one row at most. ", 100 * typed / (columns + !columns), 100 * single / (good + bad + !(good + bad))
+        printf "The claims were right for %d statements and wrong for %d, and %d could not be run in SQLite. ", good, bad, failed
+        printf "The type of %d%% of the columns was known, and %d%% of the statements were known to return at most one row. ", 100 * typed / (columns + !columns), 100 * single / (good + bad + !(good + bad))
         printf "The seed was %d\n", seed
         if (ended < batches) print batches - ended " batches of statements did not end"
         exit bad > 0 || ended < batches || good == 0

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Write the snapshots of the tests and examples: X/X.json from X/statements.sql, and from
-# X/schema.sql and X/migrations if they're there. With --check, only say which aren't up to
-# date. TOOL names another build of cinch-sqlite.
+# X/schema.sql and X/migrations if they exist. With --check, only list those that are out of date.
+# Set TOOL to use another build of cinch-sqlite.
 set -eu
 cd "$(dirname "$0")/.."
 

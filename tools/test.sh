@@ -4,14 +4,15 @@
 #   tools/test.sh            every program in tests and examples
 #   tools/test.sh FILE...
 #
-# An example has to print what's in the output.txt beside it. LEVEL and SQLITE work as in
-# tools/module.sh.
+# The output of an example has to be the same as the output.txt beside it. LEVEL and SQLITE are the
+# same as in tools/module.sh.
 set -eu
 cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = --one ]; then
     expected=$(dirname "$2")/output.txt
-    # With CINCH_LEAK_CHECK a program also says that nothing is left, or fails
+    # With CINCH_LEAK_CHECK, there is one more line if all memory was released. Otherwise the
+    # program fails.
     if said=$(sh tools/module.sh run "$2" 2>&1) && said=$(printf '%s\n' "$said" | sed '/^cinch-leak: .* leaked=0$/d') && { [ ! -e "$expected" ] || [ "$said" = "$(cat "$expected")" ]; }; then
         echo "ok $2: $(printf '%s\n' "$said" | sed -n '$p')"
         exit
