@@ -68,6 +68,27 @@ import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value, or-null)
 
 -- Types
 
+-- | How a value is stored: its custom type, or an empty string, its storage class, and whether it's
+-- an `Option`. A `Value` can be NULL without one.
+data Held = { named: String, holds: String, is_optional: Bool }
+
+-- | The same for each fact about a parameter, a column, an argument or a result.
+meta held: forall r. (HasField "type_name" r String, HasField "holds" r String, HasField "is_nullable" r Bool) => r -> Held
+meta held one = Held { named = one.type_name, holds = one.holds, is_optional = one.is_nullable && (one.type_name /= "" || one.holds /= "ANY") }
+
+-- | The type of a value: the custom type, if there is one, or else the Cinch type for its storage
+-- class.
+meta host-type: Held -> reflect/TypeExpr
+meta host-type one = if one.is_optional then quote-type { Option $(some-type one) } else some-type one
+
+meta some-type: Held -> reflect/TypeExpr
+meta some-type one = case one.named of
+  "" -> plain-type one.holds
+  "Bool" -> quote-type { Bool }
+  "Date" -> quote-type { Date }
+  "DateTime" -> quote-type { DateTime }
+  _ -> quote-type { $(intern one.named) }
+
 meta plain-type: String -> reflect/TypeExpr
 meta plain-type holds = case holds of
   "INTEGER" -> quote-type { I64 }
@@ -77,34 +98,18 @@ meta plain-type holds = case holds of
   "UTF8" -> quote-type { Bytes }
   _ -> quote-type { Value }
 
--- | The type of a value: the custom type, if there is one, or else the Cinch type for its storage
--- class. A `Value` can be NULL without an `Option`.
-meta host-type: (named: String) -> (holds: String) -> Bool -> reflect/TypeExpr
-meta host-type named holds nullable =
-  if named == "" && holds == "ANY" then quote-type { Value }
-    else if nullable then quote-type { Option $(some-type named holds) }
-    else some-type named holds
-
-meta some-type: (named: String) -> (holds: String) -> reflect/TypeExpr
-meta some-type named holds = case named of
-  "" -> plain-type holds
-  "Bool" -> quote-type { Bool }
-  "Date" -> quote-type { Date }
-  "DateTime" -> quote-type { DateTime }
-  _ -> quote-type { $(intern named) }
-
 meta record-field: String -> reflect/TypeExpr -> TypeDeclAst
 meta record-field name type-of = quote-type
   data Slot = { $(intern name): $(type-of) }
 
--- | A list. The function for this in `meta/ast` isn't used, because the names in its result are
--- only found from another module by the seed compiler.
-meta list-of: List ExprAst -> ExprAst
-meta list-of parts = case parts of
-  Nil -> quote-value { Nil }
-  Cons part rest -> quote-value { Cons $(part) $(list-of rest) }
-
 -- Parameters
+
+-- | The function that converts a value to a `Value`.
+meta maker: Held -> ExprAst
+meta maker one = if one.is_optional then quote-value { or-null $(some-maker one) } else some-maker one
+
+meta some-maker: Held -> ExprAst
+meta some-maker one = if one.named == "" then plain-maker one.holds else quote-value { kept-as $(plain-maker one.holds) }
 
 meta plain-maker: String -> ExprAst
 meta plain-maker holds = case holds of
@@ -115,19 +120,8 @@ meta plain-maker holds = case holds of
   "UTF8" -> quote-value { Utf8 }
   _ -> quote-value { (\one -> one) }
 
--- | The function that converts a value that isn't NULL to a `Value`.
-meta some-maker: (named: String) -> (holds: String) -> ExprAst
-meta some-maker named holds = if named == "" then plain-maker holds else quote-value { kept-as $(plain-maker holds) }
-
-meta maker: (named: String) -> (holds: String) -> Bool -> ExprAst
-meta maker named holds nullable =
-  if nullable && not (named == "" && holds == "ANY") then quote-value { or-null $(some-maker named holds) } else some-maker named holds
-
-meta made: (named: String) -> (holds: String) -> Bool -> ExprAst -> ExprAst
-meta made named holds nullable one =
-  if named == "" && holds == "ANY" then one
-    else if nullable then quote-value { or-null $(some-maker named holds) $(one) }
-    else quote-value { $(some-maker named holds) $(one) }
+meta made: Held -> ExprAst -> ExprAst
+meta made one value = quote-value { $(maker one) $(value) }
 
 -- | A function of a record. In its body, the fields are `v0`, `v1` and so on.
 meta on-fields: Symbol -> Nat -> ExprAst -> ExprAst
@@ -141,6 +135,13 @@ meta case-of scrutinee alts = quote-value
 
 -- Rows
 
+-- | The function that reads a value from a row and a position.
+meta reader: Held -> ExprAst
+meta reader one = if one.is_optional then quote-value { row/nullable $(some-reader one) } else some-reader one
+
+meta some-reader: Held -> ExprAst
+meta some-reader one = if one.named == "" then plain-reader one.holds else quote-value { typed $(quoteString one.named) $(plain-reader one.holds) }
+
 meta plain-reader: String -> ExprAst
 meta plain-reader holds = case holds of
   "INTEGER" -> quote-value { row/integer }
@@ -149,17 +150,18 @@ meta plain-reader holds = case holds of
   "BLOB" -> quote-value { row/blob }
   _ -> quote-value { row/value }
 
-meta some-reader: (named: String) -> (holds: String) -> ExprAst
-meta some-reader named holds = if named == "" then plain-reader holds else quote-value { typed $(quoteString named) $(plain-reader holds) }
+-- | Read consecutive values from a row, starting with a position.
+meta reads: List Held -> Nat -> List ExprAst
+meta reads all at = case all of
+  Nil -> Nil
+  Cons one rest -> Cons (read-at one at) (reads rest (at + 1))
 
-meta read-at: (named: String) -> (holds: String) -> Bool -> Nat -> ExprAst
-meta read-at named holds nullable at =
-  if nullable && not (named == "" && holds == "ANY") then quote-value { row/nullable $(some-reader named holds) $(ast/var "row") $(index at) }
-    else quote-value { $(some-reader named holds) $(ast/var "row") $(index at) }
+meta read-at: Held -> Nat -> ExprAst
+meta read-at one at = quote-value { $(reader one) $(ast/var "row") $(index at) }
 
 -- | A number as an `I32`. The result of `quoteInt` is always an `Int`.
 meta index: Nat -> ExprAst
-meta index at = case at of
+meta index at = if at >= 8 then quote-value { wrapping-add-i32 8 $(index (at - 8)) } else case at of
   0 -> quote-value { 0 }
   1 -> quote-value { 1 }
   2 -> quote-value { 2 }
@@ -167,8 +169,7 @@ meta index at = case at of
   4 -> quote-value { 4 }
   5 -> quote-value { 5 }
   6 -> quote-value { 6 }
-  7 -> quote-value { 7 }
-  _ -> if at >= 8 then quote-value { wrapping-add-i32 8 $(index (at - 8)) } else quote-value { 0 }
+  _ -> quote-value { 7 }
 
 -- | Read each column in turn, up to the first with a value that isn't valid.
 meta reading: Symbol -> List ExprAst -> ExprAst
@@ -222,7 +223,7 @@ meta rule emit-statement-params = do
   s <- SqliteStatementFact
   guard (s.params_type /= "")
   takes <- sort-by (.ordinal) (SqliteParameterFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
-  let fields = map (\p -> record-field p.field_name (host-type p.type_name p.holds p.is_nullable)) takes
+  let fields = map (\p -> record-field p.field_name (host-type (held p))) takes
   insert compiler/TypeDecl (decl/in s.snapshot_module current-span (quote-type
     data $(intern s.params_type) = {
       $(# fields fields)
@@ -232,7 +233,7 @@ meta rule emit-statement-rows = do
   s <- SqliteStatementFact
   guard s.makes_row
   gives <- sort-by (.ordinal) (SqliteResultFact { snapshot_module = s.snapshot_module, statement_name = s.statement_name })
-  let fields = map (\r -> record-field r.field_name (host-type r.type_name r.holds r.is_nullable)) gives
+  let fields = map (\r -> record-field r.field_name (host-type (held r))) gives
   insert compiler/TypeDecl (decl/in s.snapshot_module current-span (quote-type
     data $(intern s.row_type) = {
       $(# fields fields)
@@ -240,12 +241,12 @@ meta rule emit-statement-rows = do
 
 meta takes-type: SqliteStatementFact -> List SqliteParameterFact -> reflect/TypeExpr
 meta takes-type s takes = if s.params_type /= "" then quote-type { $(intern s.params_type) } else case takes of
-  Cons p _ -> host-type p.type_name p.holds p.is_nullable
+  Cons p _ -> host-type (held p)
   Nil -> quote-type { Unit }
 
 meta gives-type: SqliteStatementFact -> List SqliteResultFact -> reflect/TypeExpr
 meta gives-type s gives = if s.row_type /= "" then quote-type { $(intern s.row_type) } else case gives of
-  Cons r _ -> host-type r.type_name r.holds r.is_nullable
+  Cons r _ -> host-type (held r)
   Nil -> quote-type { Unit }
 
 -- | A statement that only reads can be used with any connection. One that always returns a row can
@@ -265,26 +266,20 @@ meta rows-type rows = case rows of
 
 meta encoder: SqliteStatementFact -> List SqliteParameterFact -> ExprAst
 meta encoder s takes =
-  if s.params_type /= "" then on-fields (intern s.params_type) (length-nat takes) (quote-value { Positional $(list-of (values takes 0)) })
+  if s.params_type /= "" then on-fields (intern s.params_type) (length-nat takes) (quote-value { Positional $(values (map held takes)) })
     else case takes of
-      Cons p _ -> ast/lam (ast/var "given") (quote-value { Positional [$(made p.type_name p.holds p.is_nullable (ast/var "given"))] })
+      Cons p _ -> ast/lam (ast/var "given") (quote-value { Positional [$(made (held p) (ast/var "given"))] })
       Nil -> quote-value { \_ -> Positional [] }
 
-meta values: List SqliteParameterFact -> Nat -> List ExprAst
-meta values takes at = case takes of
-  Nil -> Nil
-  Cons p rest -> Cons (made p.type_name p.holds p.is_nullable (ast/var ("v" <> from-nat at))) (values rest (at + 1))
+-- | The fields `v0`, `v1` and so on, each converted to a `Value`.
+meta values: List Held -> List ExprAst
+meta values all = list/zip-with made all (ast/vars "v" (length-nat all))
 
 meta decoder: SqliteStatementFact -> List SqliteResultFact -> ExprAst
 meta decoder s gives =
-  if s.row_type /= "" then reading (intern s.row_type) (result-reads gives 0) else case gives of
-    Cons r _ -> ast/lam (ast/var "row") (read-at r.type_name r.holds r.is_nullable 0)
+  if s.row_type /= "" then reading (intern s.row_type) (reads (map held gives) 0) else case gives of
+    Cons r _ -> ast/lam (ast/var "row") (read-at (held r) 0)
     Nil -> quote-value { \_ -> Ok () }
-
-meta result-reads: List SqliteResultFact -> Nat -> List ExprAst
-meta result-reads gives at = case gives of
-  Nil -> Nil
-  Cons r rest -> Cons (read-at r.type_name r.holds r.is_nullable at) (result-reads rest (at + 1))
 
 meta rule emit-statements = do
   s <- SqliteStatementFact
@@ -336,7 +331,7 @@ meta rule emit-table-keys = do
     }))
 
 meta column-type: SqliteColumnFact -> reflect/TypeExpr
-meta column-type c = host-type c.type_name c.holds c.is_nullable
+meta column-type c = host-type (held c)
 
 meta is-key: SqliteColumnFact -> Bool
 meta is-key c = c.key_position > 0
@@ -360,30 +355,15 @@ meta key-type t key = case key of
 meta key-maker: SqliteTableFact -> List SqliteColumnFact -> ExprAst
 meta key-maker t key = case key of
   Nil -> quote-value { \_ -> [] }
-  Cons c Nil -> ast/lam (ast/var "given") (quote-value { [$(made c.type_name c.holds c.is_nullable (ast/var "given"))] })
-  _ -> on-fields (intern (t.types_name <> "Key")) (length-nat key) (list-of (key-values key 0))
+  Cons c Nil -> ast/lam (ast/var "given") (quote-value { [$(made (held c) (ast/var "given"))] })
+  _ -> on-fields (intern (t.types_name <> "Key")) (length-nat key) (quote-value { $(values (map held key)) })
 
-meta key-values: List SqliteColumnFact -> Nat -> List ExprAst
-meta key-values key at = case key of
-  Nil -> Nil
-  Cons c rest -> Cons (made c.type_name c.holds c.is_nullable (ast/var ("v" <> from-nat at))) (key-values rest (at + 1))
-
--- | The columns of a new or changed row that are set, with their values.
-meta settings: Bool -> List SqliteColumnFact -> Nat -> List ExprAst
-meta settings is-change columns at = case columns of
-  Nil -> Nil
-  Cons c rest ->
-    let
-      name = quoteString (quoted c.column_name)
-      value = ast/var ("v" <> from-nat at)
-      here = if is-change || can-omit c then quote-value { put-set $(name) $(maker c.type_name c.holds c.is_nullable) $(value) }
-        else quote-value { put $(name) $(made c.type_name c.holds c.is_nullable value) }
-    in Cons here (settings is-change rest (at + 1))
-
-meta column-reads: List SqliteColumnFact -> Nat -> List ExprAst
-meta column-reads columns at = case columns of
-  Nil -> Nil
-  Cons c rest -> Cons (read-at c.type_name c.holds c.is_nullable at) (column-reads rest (at + 1))
+-- | A column of a new or changed row with its value, if it's set.
+meta setting: Bool -> SqliteColumnFact -> ExprAst -> ExprAst
+meta setting is-change c value =
+  let name = quoteString (quoted c.column_name)
+  in if is-change || can-omit c then quote-value { put-set $(name) $(maker (held c)) $(value) }
+    else quote-value { put $(name) $(made (held c) value) }
 
 -- | A name as SQL, in quotes, with any characters.
 quoted: String -> String
@@ -403,6 +383,7 @@ meta rule emit-tables = do
   by-key <- sort-by (.key_position) (SqliteColumnFact { snapshot_module = t.snapshot_module, table_name = t.table_name })
   let key = list/filter is-key by-key
   let given = list/filter is-given columns
+  let fields = ast/vars "v" (length-nat given)
   let row = intern (t.types_name <> "Row")
   let new = intern (t.types_name <> "New")
   let change = intern (t.types_name <> "Change")
@@ -417,9 +398,9 @@ meta rule emit-tables = do
       , matches = $(quoteString (join (map (\c -> quoted c.column_name <> " = ?") key) " AND "))
       , names = $(names)
       , from-key = $(key-maker t key)
-      , from-new = $(on-fields new (length-nat given) (quote-value { list/concat $(list-of (settings False given 0)) }))
-      , from-change = $(on-fields change (length-nat given) (quote-value { list/concat $(list-of (settings True given 0)) }))
-      , decode = $(reading row (column-reads columns 0))
+      , from-new = $(on-fields new (length-nat given) (quote-value { list/concat $(list/zip-with (setting False) given fields) }))
+      , from-change = $(on-fields change (length-nat given) (quote-value { list/concat $(list/zip-with (setting True) given fields) }))
+      , decode = $(reading row (reads (map held columns) 0))
       }))
   insert compiler/ValueDecl (decl/in t.snapshot_module current-span (quote-value
     $(unchanged): $(change)
@@ -433,7 +414,7 @@ meta rule emit-function-rows = do
   guard (any? (SqliteFunctionColumnFact { snapshot_module = f.snapshot_module, function_name = f.function_name }))
   guard (f.row_type /= "")
   columns <- sort-by (.ordinal) (SqliteFunctionColumnFact { snapshot_module = f.snapshot_module, function_name = f.function_name })
-  let fields = map (\c -> record-field c.field_name (host-type c.type_name c.holds c.is_nullable)) columns
+  let fields = map (\c -> record-field c.field_name (host-type (held c))) columns
   insert compiler/TypeDecl (decl/in f.snapshot_module current-span (quote-type
     data $(intern f.row_type) = {
       $(# fields fields)
@@ -458,11 +439,11 @@ meta rule emit-functions = do
   all <- sort-by (.function_name) (SqliteFunctionFact { snapshot_module = s.snapshot_module })
   arguments <- sort-by (.ordinal) (SqliteArgumentFact { snapshot_module = s.snapshot_module })
   columns <- sort-by (.ordinal) (SqliteFunctionColumnFact { snapshot_module = s.snapshot_module })
-  let made-of = functions-from all arguments columns 0
   let fields = ast/vars "call" (length-nat all)
+  let made-of = list/zip-with (\f call -> described f (arguments-of f arguments) (columns-of f columns) call) all fields
   insert compiler/ValueDecl (decl/in s.snapshot_module current-span (quote-value
     $(intern "functions"): $(intern "Functions") -> List Function
-    $(intern "functions") = $(ast/lam (ast/var "given") (case-of (ast/var "given") [ast/alt (ast/pat-ctor (intern "Functions") fields) (list-of made-of)]))))
+    $(intern "functions") = $(ast/lam (ast/var "given") (case-of (ast/var "given") [ast/alt (ast/pat-ctor (intern "Functions") fields) (quote-value { $(made-of) })]))))
 
 meta arguments-of: SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteArgumentFact
 meta arguments-of f all = list/filter (\a -> a.function_name == f.function_name) all
@@ -480,8 +461,8 @@ meta function-type f takes gives = case f.kind of
 meta argument-types: SqliteFunctionFact -> List SqliteArgumentFact -> List reflect/TypeExpr
 meta argument-types f takes = case takes of
   Nil -> Nil
-  Cons a Nil -> [if f.repeats then quote-type { List $(argument-type a) } else argument-type a]
-  Cons a rest -> Cons (argument-type a) (argument-types f rest)
+  Cons a Nil -> [if f.repeats then quote-type { List $(host-type (held a)) } else host-type (held a)]
+  Cons a rest -> Cons (host-type (held a)) (argument-types f rest)
 
 -- | A function without arguments has a `Unit` as its argument, so that it can be called more than
 -- once.
@@ -515,27 +496,19 @@ meta tuple-of all = case all of
 meta arrow: reflect/TypeExpr -> SqliteFunctionFact -> reflect/TypeExpr -> reflect/TypeExpr
 meta arrow last f result = if f.is_pure then quote-type { $(last) -> $(result) } else quote-type { $(last) -> [IO] $(result) }
 
-meta argument-type: SqliteArgumentFact -> reflect/TypeExpr
-meta argument-type a = host-type a.type_name a.holds a.is_nullable
-
 meta returned: SqliteFunctionFact -> List SqliteFunctionColumnFact -> reflect/TypeExpr
 meta returned f gives =
   let one = case f.kind of
         "table" -> quote-type { List $(row-type f gives) }
-        _ -> host-type f.type_name f.holds f.is_nullable
+        _ -> host-type (held f)
   in if f.can_fail then quote-type { Result String $(one) } else one
 
 meta row-type: SqliteFunctionFact -> List SqliteFunctionColumnFact -> reflect/TypeExpr
 meta row-type f gives = case gives of
-  Cons c Nil -> host-type c.type_name c.holds c.is_nullable
+  Cons c Nil -> host-type (held c)
   _ -> quote-type { $(intern f.row_type) }
 
--- | The descriptions of the functions `call0`, `call1` and so on, for SQLite.
-meta functions-from: List SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteFunctionColumnFact -> Nat -> List ExprAst
-meta functions-from all arguments columns at = case all of
-  Nil -> Nil
-  Cons f rest -> Cons (described f (arguments-of f arguments) (columns-of f columns) (ast/var ("call" <> from-nat at))) (functions-from rest arguments columns (at + 1))
-
+-- | The description of a function for SQLite.
 meta described: SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteFunctionColumnFact -> ExprAst -> ExprAst
 meta described f takes gives call =
   let
@@ -551,7 +524,7 @@ meta described f takes gives call =
       , arguments
       , ast/lam (ast/var "row") (reading-from reads 0 (quote-value { Ok $(tuple-of (ast/vars "v" count)) }))
       , call
-      , ast/lam (ast/var "result") (outcome f (made f.type_name f.holds f.is_nullable) (\why -> why) (ast/var "result"))]
+      , ast/lam (ast/var "result") (outcome f (made (held f)) (\why -> why) (ast/var "result"))]
     body result = ast/lam (ast/var "row") (reading-from reads 0 (outcome f result (\why -> quote-value { refused $(why) }) called))
   in case f.kind of
     "group" -> from-groups (quote-value { from-aggregate })
@@ -562,14 +535,14 @@ meta described f takes gives call =
         { name = $(quoteString f.function_name)
         , arguments = $(arguments)
         , is-pure = $(is-pure)
-        , run = EachTable $(list-of (map column-text gives)) $(body (\rows -> quote-value { list/map $(row-values f gives) $(rows) }))
+        , run = EachTable $(map column-text gives) $(body (\rows -> quote-value { list/map $(row-values f gives) $(rows) }))
         }
     _ -> quote-value
       Function
         { name = $(quoteString f.function_name)
         , arguments = $(arguments)
         , is-pure = $(is-pure)
-        , run = EachRow $(body (made f.type_name f.holds f.is_nullable))
+        , run = EachRow $(body (made (held f)))
         }
 
 -- | A column as in a CREATE TABLE. ANY is left out, because with it, a string would be converted to
@@ -580,14 +553,14 @@ meta column-text c = ast/string-lit (quoted c.sql_name <> (if c.holds == "ANY" t
 -- | A function from a row and the position of a column to the value for SQLite.
 meta row-values: SqliteFunctionFact -> List SqliteFunctionColumnFact -> ExprAst
 meta row-values f gives = case gives of
-  Cons c Nil -> ast/lam (ast/var "one") (quote-value { \_ -> $(made c.type_name c.holds c.is_nullable (ast/var "one")) })
+  Cons c Nil -> ast/lam (ast/var "one") (quote-value { \_ -> $(made (held c) (ast/var "one")) })
   _ -> on-fields (intern f.row_type) (length-nat gives) (ast/lam (ast/var "column") (value-in gives 0))
 
 meta value-in: List SqliteFunctionColumnFact -> Nat -> ExprAst
 meta value-in gives at = case gives of
   Nil -> quote-value { Null }
   Cons c rest -> quote-value
-    if $(ast/var "column") == $(index at) then $(made c.type_name c.holds c.is_nullable (ast/var ("v" <> from-nat at))) else $(value-in rest (at + 1))
+    if $(ast/var "column") == $(index at) then $(made (held c) (ast/var ("v" <> from-nat at))) else $(value-in rest (at + 1))
 
 -- | The result of a function as a value for SQLite. The third argument converts a message to an
 -- error.
@@ -602,13 +575,8 @@ meta outcome f result failing called =
 meta argument-reads: SqliteFunctionFact -> List SqliteArgumentFact -> Nat -> List ExprAst
 meta argument-reads f takes at = case takes of
   Nil -> Nil
-  Cons a Nil | f.repeats -> [quote-value { row/all-from $(reader a) $(ast/var "row") $(index at) }]
-  Cons a rest -> Cons (read-at a.type_name a.holds a.is_nullable at) (argument-reads f rest (at + 1))
-
-meta reader: SqliteArgumentFact -> ExprAst
-meta reader a =
-  if a.is_nullable && not (a.type_name == "" && a.holds == "ANY") then quote-value { (row/nullable $(some-reader a.type_name a.holds)) }
-    else quote-value { ($(some-reader a.type_name a.holds)) }
+  Cons a Nil | f.repeats -> [quote-value { row/all-from $(reader (held a)) $(ast/var "row") $(index at) }]
+  Cons a rest -> Cons (read-at (held a) at) (argument-reads f rest (at + 1))
 
 -- The schema
 
@@ -621,10 +589,13 @@ meta rule emit-schema = do
 meta rule emit-migrations = do
   after <- SqliteShapeFact
   files <- sort-by (.number) (SqliteMigrationFact { snapshot_module = after.snapshot_module })
-  let steps = map (\m -> quote-value { Migration { name = $(quoteString m.migration_name), checksum = $(quoteString m.checksum), fingerprint = $(quoteString m.fingerprint), sql = $(quoteString m.sql) } }) files
+  let steps = map step files
   insert compiler/ValueDecl (decl/in after.snapshot_module current-span (quote-value
     $(intern "migrations"): Migrations
-    $(intern "migrations") = Migrations { steps = $(list-of steps), shape = Some $(quoteString after.shape) }))
+    $(intern "migrations") = Migrations { steps = $(steps), shape = Some $(quoteString after.shape) }))
+
+meta step: SqliteMigrationFact -> ExprAst
+meta step m = quote-value { Migration { name = $(quoteString m.migration_name), checksum = $(quoteString m.checksum), fingerprint = $(quoteString m.fingerprint), sql = $(quoteString m.sql) } }
 
 -- | A file that doesn't exist or isn't valid JSON is ignored by the compiler.
 meta rule report-missing-snapshot = do
