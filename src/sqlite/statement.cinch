@@ -11,10 +11,12 @@ import data/machine
 import data/string as string
 import foreign/managed (with-alive)
 
-import sqlite/cache (Compiled, acquire, address-of, check-once, release)
+import sqlite/cache (
+  Compiled, acquire, address-of, check-once, finish, most-rows, release, step, wrong
+)
 import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
-import sqlite/error (Error, NoRow, SeveralRows, Unfit, Unsuitable, failure)
+import sqlite/error (Error, NoRow, SeveralRows, Unfit, Unsuitable)
 import sqlite/ffi as ffi
 import sqlite/row (MkRow, Reader)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
@@ -177,11 +179,6 @@ row-and-end compiled statement = do
       more <-? step compiled statement.sql
       if more then Err SeveralRows else Ok (Some one)
 
--- | More rows than any statement can return. The loops count down from this number, so that they
--- are proved to terminate and can be used in a task.
-most-rows: I64
-most-rows = 9223372036854775807
-
 each-row: forall a b. Ref Compiled -> String -> List String -> Reader a -> b -> (b -> a -> [IO] b) -> I64 -> [IO] Result Error b
 each-row compiled sql columns decode so-far combine left = if left > 0 then do
     found <-? step compiled sql
@@ -191,12 +188,6 @@ each-row compiled sql columns decode so-far combine left = if left > 0 then do
         each-row compiled sql [] decode after combine (wrapping-sub-i64 left 1)
       else Ok so-far
   else Ok so-far
-
-finish: Ref Compiled -> String -> I64 -> [IO] Result Error Unit
-finish compiled sql left = if left > 0 then do
-    more <-? step compiled sql
-    if more then finish compiled sql (wrapping-sub-i64 left 1) else Ok ()
-  else Ok ()
 
 -- | Read the next row, if there is one.
 next-row: forall a. Ref Compiled -> String -> List String -> Reader a -> [IO] Result Error (Option a)
@@ -213,22 +204,8 @@ read-row compiled sql columns decode = do
   _ <-? check-columns compiled sql columns
   decode (borrow (MkRow (address-of compiled)))
 
--- | Go to the next row, and return whether there is one. The code is 100 for a row, and 101 after
--- the last one.
-step: Ref Compiled -> String -> [IO] Result Error Bool
-step compiled sql = do
-  code <- ffi/step (address-of compiled)
-  if code == 100 then Ok True else if code == 101 then Ok False else wrong compiled sql
-
 checked: I32 -> Ref Compiled -> String -> [IO] Result Error Unit
 checked code compiled sql = if code == 0 then Ok () else wrong compiled sql
-
--- | The error of the last call for a statement.
-wrong: forall a. Ref Compiled -> String -> [IO] Result Error a
-wrong compiled sql = do
-  connection <- ffi/db-handle (address-of compiled)
-  failed <- failure connection sql
-  Err failed
 
 -- | Compile a statement or find a compiled one, use it, and return it to the cache.
 with-statement: forall access a. Ref (Conn access) -> String -> List String -> (forall (s: Region). Ref s Compiled -> [IO] Result Error a) -> [IO] Result Error a

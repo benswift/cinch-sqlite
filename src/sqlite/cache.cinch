@@ -13,7 +13,9 @@ import data/string as string
 import sqlite/error (Error, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
 
-export Compiled, address-of, check-once, create, destroy, acquire, release, prepare, compile-raw
+export Compiled, address-of, prepare, compile-first, step, finish, most-rows, wrong, check-once,
+  release
+export create, destroy, acquire
 export set-transaction, check-transaction, calls-of
 
 -- | A statement in use: its address, and its slot, or 0 if there is none.
@@ -109,7 +111,8 @@ acquire connection table sql = do
       statement <- ffi/load slot
       Ok (MkCompiled statement slot)
     else do
-      statement <-? prepare connection sql
+      compiled <-? prepare connection sql
+      let statement = address-of (borrow compiled)
       free <- oldest set 0 0 9223372036854775807
       (if free == 0 then () else do
         before <- ffi/load free
@@ -119,7 +122,10 @@ acquire connection table sql = do
         _ <- ffi/store (wrapping-add-i64 free 16) size
         _ <- ffi/store (wrapping-add-i64 free 40) 0
         occupy table free)
-      Ok (MkCompiled statement free)
+      Ok (in-slot compiled free)
+
+in-slot: Compiled %1 -> (slot: I64) -> Compiled
+in-slot (MkCompiled statement _) slot = MkCompiled statement slot
 
 occupy: I64 -> I64 -> [IO] Unit
 occupy table slot = do
@@ -128,6 +134,32 @@ occupy table slot = do
   _ <- ffi/store (wrapping-add-i64 slot 24) now
   _ <- ffi/store (wrapping-add-i64 slot 32) 1
   ()
+
+-- | Go to the next row, and return whether there is one. The code is 100 for a row, and 101 after
+-- the last one.
+step: Ref Compiled -> String -> [IO] Result Error Bool
+step compiled sql = do
+  code <- ffi/step (address-of compiled)
+  if code == 100 then Ok True else if code == 101 then Ok False else wrong compiled sql
+
+-- | More rows than any statement can return. The loops count down from this number, so that they
+-- are proved to terminate and can be used in a task.
+most-rows: I64
+most-rows = 9223372036854775807
+
+-- | Go to the end of the rows.
+finish: Ref Compiled -> String -> I64 -> [IO] Result Error Unit
+finish compiled sql left = if left > 0 then do
+    more <-? step compiled sql
+    if more then finish compiled sql (wrapping-sub-i64 left 1) else Ok ()
+  else Ok ()
+
+-- | The error of the last call for a statement.
+wrong: forall a. Ref Compiled -> String -> [IO] Result Error a
+wrong compiled sql = do
+  connection <- ffi/db-handle (address-of compiled)
+  failed <- failure connection sql
+  Err failed
 
 -- | Check the columns of a statement, unless they've been found to be right since it was last
 -- compiled by this library or, after a table has changed, by SQLite. The 5 is SQLite's counter for
@@ -220,35 +252,45 @@ mix word =
 
 -- | Compile one statement. A second one or a zero byte is an error, because anything after the
 -- first statement or a zero would be ignored by SQLite.
-prepare: (connection: I64) -> String -> [IO] Result Error I64
+prepare: (connection: I64) -> String -> [IO] Result Error Compiled
 prepare connection sql =
-  if ffi/has-zero sql then unfit sql "there is a zero byte in the statement" else do
-    outcome <- ffi/with-text sql (\address length -> compile connection sql address (wrapping-add-i64 address length))
-    statement <-? outcome
-    if statement == 0 then unfit sql "there is no statement" else Ok statement
+  if ffi/has-zero sql then unfit sql "there is a zero byte in the statement"
+  else ffi/with-text sql (\address length -> compile connection sql address (wrapping-add-i64 address length))
 
-compile: I64 -> String -> I64 -> I64 -> [IO] Result Error I64
+compile: (connection: I64) -> String -> (from: I64) -> (end: I64) -> [IO] Result Error Compiled
 compile connection sql from end = do
-  (code, statement, rest) <- compile-raw connection from end
+  (first, rest) <-? compile-first connection sql from end
+  case first of
+    None -> unfit sql "there is no statement"
+    Some compiled -> do
+      is-alone <- is-blank connection sql rest end
+      if is-alone then Ok compiled else do
+        release compiled
+        unfit sql "there is more than one statement"
+
+-- | Whether there are only spaces and comments between two addresses.
+is-blank: (connection: I64) -> String -> (from: I64) -> (end: I64) -> [IO] Bool
+is-blank connection sql from end = if from < end then do
+    second <- compile-first connection sql from end
+    case second of
+      Ok (None, _) -> True
+      Ok (Some compiled, _) -> do
+        release compiled
+        False
+      Err _ -> False
+  else True
+
+-- | Compile the first statement between two addresses, with a zero at the second. The result is
+-- `None` if there are only spaces and comments, together with the address of the rest. The 1 is
+-- the flag for a statement that's kept for a long time.
+compile-first: (connection: I64) -> String -> (from: I64) -> (end: I64) -> [IO] Result Error (Option Compiled, I64)
+compile-first connection sql from end = do
+  let size = wrapping-i64-to-i32 (wrapping-add-i64 (wrapping-sub-i64 end from) 1)
+  ((code, rest), statement) <- ffi/with-slot (\slot -> ffi/with-slot (\rest-slot -> ffi/prepare-v3 connection from size 1 slot rest-slot))
   if code /= 0 then do
       failed <- failure connection sql
       Err failed
-    else if rest /= 0 && rest < end then do
-      (again, other, _) <- compile-raw connection rest end
-      if again == 0 && other == 0 then Ok statement else do
-        _ <- ffi/finalize other
-        _ <- ffi/finalize statement
-        unfit sql "there is more than one statement"
-    else Ok statement
-
--- | Compile the first statement between two addresses, with a zero at the second. The result is
--- the code, the statement, and the address of the rest. The 1 is the flag for a statement that's
--- kept for a long time.
-compile-raw: (connection: I64) -> (from: I64) -> (end: I64) -> [IO] (I32, I64, I64)
-compile-raw connection from end = do
-  let size = wrapping-i64-to-i32 (wrapping-add-i64 (wrapping-sub-i64 end from) 1)
-  ((code, rest), statement) <- ffi/with-slot (\slot -> ffi/with-slot (\rest-slot -> ffi/prepare-v3 connection from size 1 slot rest-slot))
-  (code, statement, rest)
+    else Ok (if statement == 0 then None else Some (MkCompiled statement 0), rest)
 
 unfit: forall a. String -> String -> [IO] Result Error a
 unfit sql reason = Err (Unsuitable (Unfit { sql, reason }))

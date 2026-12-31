@@ -6,10 +6,11 @@
 import data/machine
 import data/nat as nat
 import data/option as option
+import data/result (map)
 import data/string as string
 
-import sqlite/cache (check-transaction, compile-raw)
-import sqlite/error (Error, Failed, Failure, Unfit, Unsuitable, failure)
+import sqlite/cache (check-transaction, compile-first, finish, most-rows, release)
+import sqlite/error (Error, Failed, Failure, Unfit, Unsuitable)
 import sqlite/ffi as ffi
 
 export run-script
@@ -26,25 +27,22 @@ run-script connection table sql =
 -- | Continue from a byte. A statement has at least one, so `left` can't run out first.
 run-from: I64 -> String -> I64 -> I64 -> I64 -> I64 -> [IO] Result Error Unit
 run-from connection sql address size at left = if left > 0 && at < size then do
-    (code, statement, rest) <- compile-raw connection (wrapping-add-i64 address at) (wrapping-add-i64 address size)
-    let next-at = wrapping-sub-i64 rest address
-    ended <- (if code == 0 then finish statement 9223372036854775807 else code)
-    if ended == 0 || ended == 101 then do
-        _ <- ffi/finalize statement
-        run-from connection sql address size next-at (wrapping-sub-i64 left 1)
-      else do
-        failed <- failure connection sql
-        _ <- ffi/finalize statement
-        Err (in-script sql at failed)
+    ended <- run-first connection sql (wrapping-add-i64 address at) (wrapping-add-i64 address size)
+    case ended of
+      Ok rest -> run-from connection sql address size (wrapping-sub-i64 rest address) (wrapping-sub-i64 left 1)
+      Err failed -> Err (in-script sql at failed)
   else Ok ()
 
--- | Step through the rows, and return the result code at the end of them. An empty statement has
--- none.
-finish: I64 -> I64 -> [IO] I32
-finish statement left = if left > 0 && statement /= 0 then do
-    code <- ffi/step statement
-    if code == 100 then finish statement (wrapping-sub-i64 left 1) else code
-  else 0
+-- | Run the first statement between two addresses, and return the address of the rest.
+run-first: I64 -> String -> I64 -> I64 -> [IO] Result Error I64
+run-first connection sql from end = do
+  (first, rest) <-? compile-first connection sql from end
+  case first of
+    None -> Ok rest
+    Some compiled -> do
+      ended <- finish (borrow compiled) sql most-rows
+      release compiled
+      map (\_ -> rest) ended
 
 in-script: String -> I64 -> Error -> Error
 in-script sql at failed = case failed of

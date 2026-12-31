@@ -5,7 +5,7 @@ import data/option as option
 
 import sqlite (Conn, Error)
 import sqlite as sqlite
-import sqlite/cache (prepare)
+import sqlite/cache (address-of, prepare, release)
 import sqlite/ffi as ffi
 
 export Description (..), Origin (..), describe
@@ -32,6 +32,12 @@ foreign import ccall "sqlite3_column_origin_name" column-origin-name: I64 -> I32
 describe: forall access. Ref (Conn access) -> String -> [IO] Result Error Description
 describe db sql = do
   compiled <-? prepare (sqlite/raw db) sql
+  description <- of-statement (address-of (borrow compiled))
+  release compiled
+  Ok description
+
+of-statement: I64 -> [IO] Description
+of-statement compiled = do
   reading <- ffi/stmt-readonly compiled
   parameter-count <- ffi/bind-parameter-count compiled
   parameters <- counted (\index -> do
@@ -39,8 +45,7 @@ describe db sql = do
     ffi/text-at address) 1 (i32-to-i64 parameter-count)
   column-count <- ffi/column-count compiled
   columns <- counted (\index -> origin compiled index) 0 (i32-to-i64 column-count)
-  _ <- ffi/finalize compiled
-  Ok (Description { reads-only = reading /= 0, parameters, columns })
+  Description { reads-only = reading /= 0, parameters, columns }
 
 -- | The results of a function for consecutive numbers. The arguments are the function, the first
 -- number and the count.
