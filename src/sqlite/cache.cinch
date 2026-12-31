@@ -15,41 +15,37 @@ import foreign/managed (with-alive)
 import sqlite/error (Error, Unfit, Unsuitable, failure)
 import sqlite/ffi as ffi
 
-export Compiled, address-of, is-new, create, destroy, acquire, release, prepare, compile-raw
+export Compiled, address-of, check-once, create, destroy, acquire, release, prepare, compile-raw
 export set-transaction, check-transaction, calls-of
 
--- | A statement in use: its address, its slot, or 0 if there is none, and whether it has just been
--- compiled.
+-- | A statement in use: its address, and its slot, or 0 if there is none.
 data %1 Compiled
-  | MkCompiled I64 I64 Bool
+  | MkCompiled I64 I64
 
 address-of: Ref Compiled -> I64
 address-of compiled = case compiled of
-  MkCompiled statement _ _ -> copyOut statement
-
-is-new: Ref Compiled -> Bool
-is-new compiled = case compiled of
-  MkCompiled _ _ fresh -> copyOut fresh
+  MkCompiled statement _ -> copyOut statement
 
 -- The table contains a clock, whether a transaction has begun, the addresses, and then 32 sets of
--- four slots. A slot consists of five words: the statement, the hash and the length of its SQL, the
--- time of its last use, and whether it's in use.
+-- four slots. A slot consists of six words: the statement, the hash and the length of its SQL, the
+-- time of its last use, whether it's in use, and 0 if its columns haven't been checked. If they have,
+-- the last word is 1 more than the number of times it had been compiled again by SQLite.
 
 -- | The offset of the first slot.
 slots: I64
 slots = 24
 
 slot-size: I64
-slot-size = 40
+slot-size = 48
 
 set-size: I64
-set-size = 160
+set-size = 192
 
 -- | An empty table, or 0 if there isn't enough memory. `calls` is the address of the list of
 -- callbacks for functions, or 0 to use those in `sqlite/extend`.
 create: (calls: I64) -> [IO] I64
 create calls = do
-  let words = 643
+  let words = 771
   table <- ffi/malloc64 (wrapping-mul-i64 words 8)
   if table == 0 then 0 else do
     clear table words 0
@@ -108,7 +104,7 @@ acquire connection table sql = do
   if slot /= 0 then do
       occupy table slot
       statement <- ffi/load slot
-      Ok (MkCompiled statement slot False)
+      Ok (MkCompiled statement slot)
     else do
       statement <-? prepare connection sql
       free <- oldest set 0 0 9223372036854775807
@@ -118,8 +114,9 @@ acquire connection table sql = do
         _ <- ffi/store free statement
         _ <- ffi/store (wrapping-add-i64 free 8) key
         _ <- ffi/store (wrapping-add-i64 free 16) size
+        _ <- ffi/store (wrapping-add-i64 free 40) 0
         occupy table free)
-      Ok (MkCompiled statement free True)
+      Ok (MkCompiled statement free)
 
 occupy: I64 -> I64 -> [IO] Unit
 occupy table slot = do
@@ -129,10 +126,26 @@ occupy table slot = do
   _ <- ffi/store (wrapping-add-i64 slot 32) 1
   ()
 
+-- | Check the columns of a statement, unless they've been found to be right since it was last
+-- compiled by this library or, after a table has changed, by SQLite. The 5 is SQLite's counter for
+-- the latter.
+check-once: Ref Compiled -> (Unit -> [IO] Result Error Unit) -> [IO] Result Error Unit
+check-once compiled check = case compiled of
+  MkCompiled statement slot -> do
+    again <- ffi/stmt-status (copyOut statement) 5 0
+    let
+      now = wrapping-add-i64 (i32-to-i64 again) 1
+      place = wrapping-add-i64 (copyOut slot) 40
+    before <- (if copyOut slot == 0 then 0 else ffi/load place)
+    if before == now then Ok () else do
+      _ <-? check ()
+      _ <- (if copyOut slot == 0 then now else ffi/store place now)
+      Ok ()
+
 -- | Return a statement to the table, and clear the values of its parameters. If there's no slot for
 -- it, it's finalised.
 release: Compiled %1 -> [IO] Unit
-release (MkCompiled statement slot _) =
+release (MkCompiled statement slot) =
   if slot == 0 then do
       _ <- ffi/finalize statement
       ()

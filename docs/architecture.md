@@ -72,6 +72,12 @@ A slot is marked as in use while its statement is running, and isn't used for
 another call in the meantime. So a statement can also be run in the function for
 reading its own rows, with a second compiled copy.
 
+The names of the columns are compared with those in the program once after a
+statement is compiled. When a table has changed, the statement is compiled again
+by SQLite, during its next run. So a slot contains how often this had happened
+when the names were found to be right, and they're compared again if the number
+has changed.
+
 The table of these slots can't be a part of a Cinch record, because only machine
 words can be borrowed from a linear value such as a connection. It's a block of
 memory allocated by SQLite that's accessed by its address. The two functions for

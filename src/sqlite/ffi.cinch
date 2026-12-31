@@ -12,7 +12,7 @@ import foreign/managed (with-alive)
 export open-v2, close-v2, busy-timeout, interrupt, get-autocommit
 export errmsg, errstr, extended-errcode, error-offset, system-errno, strerror, libversion
 export changes, last-insert-rowid
-export prepare-v3, finalize, reset, clear-bindings, step, sql, stmt-readonly, db-handle
+export prepare-v3, finalize, reset, clear-bindings, step, sql, stmt-readonly, stmt-status, db-handle
 export bind-parameter-count, bind-parameter-index, bind-parameter-name
 export bind-null, bind-int64, bind-double, bind-text64, bind-blob64, bind-zeroblob
 export column-count, column-name
@@ -53,6 +53,7 @@ foreign import ccall "sqlite3_clear_bindings" clear-bindings: I64 -> [IO] I32
 foreign import ccall "sqlite3_step" step: I64 -> [IO] I32
 foreign import ccall "sqlite3_sql" sql: I64 -> [IO] I64
 foreign import ccall "sqlite3_stmt_readonly" stmt-readonly: I64 -> [IO] I32
+foreign import ccall "sqlite3_stmt_status" stmt-status: I64 -> I32 -> I32 -> [IO] I32
 foreign import ccall "sqlite3_db_handle" db-handle: I64 -> [IO] I64
 
 foreign import ccall "sqlite3_bind_parameter_count" bind-parameter-count: I64 -> [IO] I32

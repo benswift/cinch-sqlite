@@ -133,20 +133,30 @@ shape db = do
   left <-? count db "person"
   let
     expecting columns = Statement { sql = "SELECT * FROM person", columns, encode = \_ -> sqlite/Positional [], decode = \_ -> Ok () }
+  _ <-? sqlite/exec-script db "INSERT INTO person (name) VALUES ('Ada')"
   _ <-? sqlite/query db (expecting ["id", "name"]) ()
   _ <-? sqlite/exec-script db "ALTER TABLE person ADD COLUMN nick TEXT"
-  more <- sqlite/query db ({ ..(expecting ["id", "name"]), sql = "SELECT * FROM person WHERE 1" }) ()
-  other <- sqlite/query db ({ ..(expecting ["id", "nick", "name"]), sql = "SELECT * FROM person WHERE 2" }) ()
-  fewer <- sqlite/query db ({ ..(expecting ["id", "name", "nick", "age"]), sql = "SELECT * FROM person WHERE 3" }) ()
+  more <- sqlite/query db (expecting ["id", "name"]) ()
+  again <- sqlite/query db (expecting ["id", "name"]) ()
+  other <- sqlite/query-unique db (expecting ["id", "nick", "name"]) ()
+  fewer <- sqlite/query db (expecting ["id", "name", "nick", "age"]) ()
+  _ <-? sqlite/query db (expecting ["id", "name", "nick"]) ()
+  empty <- sqlite/query db ({ ..(expecting ["id", "title"]), sql = "SELECT id, name FROM person WHERE 0" }) ()
+  added <- sqlite/query db ({ ..(expecting ["id", "title"]), sql = "INSERT INTO person (name) VALUES ('Bo') RETURNING id, name" }) ()
+  people <-? count db "person"
   Ok [because "two statements" "there is more than one statement" two
      , because "none" "there is no statement" none
      , because "a zero byte" "there is a zero byte in the statement" zero
      , assert "a comment after the end" (ended == ())
      , because "a table that isn't there" "no such table: persons" mistaken
      , assert-eq "none of them ran by halves" 0 left
-     , because "another column" "the number of columns should be 2, and is 3" more
+     , because "a column that was added since the last run" "the number of columns should be 2, and is 3" more
+     , because "the same once more" "the number of columns should be 2, and is 3" again
      , because "columns in another order" "column 1 should be \"nick\", and is \"name\"" other
-     , because "a column too few" "there is no column \"age\"" fewer]
+     , because "a column too few" "there is no column \"age\"" fewer
+     , because "another name, but no rows" "column 1 should be \"title\", and is \"name\"" empty
+     , because "another name in a statement that writes" "column 1 should be \"title\", and is \"name\"" added
+     , assert-eq "nothing was written by it" 1 people]
 
 results: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 results db = do
