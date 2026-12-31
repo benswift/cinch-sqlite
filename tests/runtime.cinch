@@ -226,11 +226,19 @@ after db start = do
     some : found)
   Ok (list/concat (list/reverse outer))
 
+foreign import ccall "sqlite3_next_stmt" newest: I64 -> (after: I64) -> [IO] I64
+
 crowd: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 crowd db = do
   first <-? sums db 0 0
   second <-? sums db 0 0
-  Ok [assert-eq "the number from each" (124750, 124750) (first, second)]
+  let with-comment = sqlite/dynamic "SELECT 1; -- one" one-value
+  _ <-? sqlite/query-one db with-comment []
+  once <- newest (sqlite/raw db) 0
+  _ <-? sqlite/query-one db with-comment []
+  again <- newest (sqlite/raw db) 0
+  Ok [assert-eq "the number from each" (124750, 124750) (first, second)
+     , assert "one with a comment after it is only compiled once" (once == again)]
 
 sums: Ref (Conn ReadWrite) -> I64 -> I64 -> [IO] Result Error I64
 sums db at total = if at < 500 then do

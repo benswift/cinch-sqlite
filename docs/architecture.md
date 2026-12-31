@@ -64,9 +64,9 @@ There are no values of these types at run time.
 ### The cache
 
 Compiled statements are stored with the connection, in 32 sets of four that are
-selected by a hash of the SQL. The complete SQL is then compared, so a hash
-collision can't lead to the wrong statement. The least recently used statement
-in a set is replaced by a new one.
+selected by a hash of the SQL. The SQL is then compared up to the end of the
+statement, so a hash collision can't lead to the wrong one. The least recently
+used statement in a set is replaced by a new one.
 
 A slot is marked as in use while its statement is running, and isn't used for
 another call in the meantime. So a statement can also be run in the function for

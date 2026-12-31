@@ -185,20 +185,21 @@ oldest set way best since = if way < 4 then do
       else oldest set (wrapping-add-i64 way 1) best since
   else best
 
--- | Whether the string at an address is the same. Eight bytes at a time are compared, and then the
--- rest one by one.
+-- | Whether the statement at an address has this SQL, which has the same length and the same hash.
+-- Anything after its semicolon isn't stored by SQLite, so a zero is the end of what's compared.
+-- Eight bytes at a time are compared, and then the rest one by one.
 is-same: I64 -> String -> I64 -> I64 -> I64 -> [IO] Bool
 is-same address sql size words word =
   let at = wrapping-mul-i64 word 8
   in if word < words then do
       there <- ffi/load (wrapping-add-i64 address at)
-      if there == wrapping-u64-to-i64 (string/load-le64-at sql at) then is-same address sql size words (wrapping-add-i64 word 1) else False
+      if there == wrapping-u64-to-i64 (string/load-le64-at sql at) then is-same address sql size words (wrapping-add-i64 word 1) else same-end address sql size at
     else same-end address sql size at
 
 same-end: I64 -> String -> I64 -> I64 -> [IO] Bool
 same-end address sql size at = if at < size then do
     there <- ffi/load-byte (wrapping-add-i64 address at)
-    if there == u8-to-i64 (string/get-u8-at sql at) then same-end address sql size (wrapping-add-i64 at 1) else False
+    if there == u8-to-i64 (string/get-u8-at sql at) then same-end address sql size (wrapping-add-i64 at 1) else there == 0
   else True
 
 hash: String -> I64 -> I64
