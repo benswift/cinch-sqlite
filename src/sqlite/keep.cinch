@@ -1,10 +1,10 @@
--- Values of Cinch that C keeps for a while.
+-- Cinch values that are stored by C for a while.
 --
--- C can only hold a machine word. This puts a value in a cell and gives C the cell's address,
--- which counts as a use of the value until `let-go`. The cells are those behind the library's
--- `TVar`: a lock, the value, and a word that's 0 if the value is a number, whose uses nobody
--- counts. The compiler that's written in Cinch doesn't have them yet, so it can't build this
--- module or those that use it.
+-- Only a machine word can be stored by C. So a value is put in a cell here, and the address of the
+-- cell is passed to C, which counts as a reference to the value until `let-go`. The cells are those
+-- of `TVar` in Cinch's library: a lock, the value, and a word that's 0 if the value is a number,
+-- which has no reference count. They are still missing in the compiler that's written in Cinch, so
+-- this module, and those that import it, can't be built with it.
 -- workaround: no-cells-for-values
 
 import data/machine
@@ -18,42 +18,42 @@ foreign import ccall "cinch.runtime.stmCellNew" cell-new: forall a. a -> TVar a
 foreign import ccall "cinch.runtime.stmCellAddr" cell-address: forall a. TVar a -> I64
 foreign import ccall "cinch.runtime.stmCellOpen" cell-open: forall a. TVar a -> I64 -> a
 
--- | One more use of the block at an address.
+-- | Add a reference to the block at an address.
 prim retain: I64 -> [IO] I64
   unsafe llvm {
     call void @cinch_dup(i64 %0)
     ret i64 %0
   } uses (cinch_dup: I64 -> Unit)
 
--- | One use less.
+-- | Remove a reference.
 prim release: I64 -> [IO] I64
   unsafe llvm {
     call void @cinch_drop(i64 %0)
     ret i64 %0
   } uses (cinch_drop: I64 -> Unit)
 
--- | Count the uses of a block, and of all that it leads to, in a way that threads can share. A
--- connection can move to another task.
+-- | Change to atomic reference counts for a block, and for everything that can be reached from it,
+-- because a connection can move to another task.
 prim share: I64 -> [IO] I64
   unsafe llvm {
     call void @cinch_mark_mt(i64 %0)
     ret i64 %0
   } uses (cinch_mark_mt: I64 -> Unit)
 
--- | Keep a value for C, which gets the address of its cell. Any task can use it.
+-- | Store a value for C, and return the address of its cell. It can be used in any task.
 keep: forall a. a -> [IO] I64
 keep one = do
   address <- put one
   share address
 
--- | The same for a value that only one task uses at a time.
+-- | The same for a value that's only used in one task at a time.
 put: forall a. a -> [IO] I64
 put one = do
   let cell = cell-new one
   with-alive cell (retain (cell-address cell))
 
--- | The value in a cell. It has to be of the same type as the first argument, which is only
--- there to say so.
+-- | The value in a cell. It has to be of the same type as the first argument, which is only used
+-- for its type.
 kept: forall a. a -> I64 -> [IO] a
 kept like address = do
   value <- ffi/load (wrapping-add-i64 address 8)
@@ -61,8 +61,8 @@ kept like address = do
   _ <- if format == 0 then 0 else retain value
   cell-open (cell-new like) value
 
--- | The value in a cell that isn't used again. Without the cell's use of the value, a program
--- can change it in place.
+-- | The value in a cell that isn't used again. The cell's reference to the value is removed, so the
+-- value can be changed in place.
 taken: forall a. a -> I64 -> [IO] a
 taken like address = do
   let place = wrapping-add-i64 address 8
@@ -71,7 +71,7 @@ taken like address = do
   _ <- release address
   cell-open (cell-new like) value
 
--- | What C calls when it's through with a value.
+-- | Called by C when a value isn't needed any more.
 let-go: I64 -> [IO] Unit
 let-go address = do
   _ <- release address

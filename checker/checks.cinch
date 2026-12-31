@@ -1,12 +1,12 @@
--- What the CHECK constraints of a table say of its columns.
+-- The possible values of columns, according to the CHECK constraints of their table.
 --
--- SQLite rejects a row if the condition of a CHECK is false, and lets it in if that's true or
--- NULL. So both parts of an AND count, and a part that isn't read here can be left out: then
--- the tool knows less of a column, and nothing that's wrong. What it reads are comparisons of a
--- column, or of its `typeof`, with literals.
+-- A row is rejected if the condition of a CHECK constraint is false, and accepted if it's true or
+-- NULL. So both parts of an AND apply, and a part that isn't recognised here can be left out: then
+-- less is known about a column, but nothing that's wrong. Comparisons of a column, or of its
+-- `typeof`, with literals are recognised.
 --
--- Before SQLite looks at a CHECK, it turns a value into the type that the column is for, if
--- it can. A NULL gets in unless the CHECK asks for something else.
+-- Before a CHECK constraint is evaluated, a value is converted to the type of the column, if that's
+-- possible. A NULL is accepted unless it's excluded by the constraint.
 
 import algebra/semigroup
 import data/char as char
@@ -30,7 +30,7 @@ import checker/values (Fraction, Words, affinity)
 
 export checked
 
--- | A schema with what the CHECKs of its tables say.
+-- | A schema with the limits from the CHECK constraints of its tables.
 checked: Grammar -> Schema -> Schema
 checked grammar all = Schema { ..all, tables = map (checked-table grammar) all.tables }
 
@@ -39,11 +39,11 @@ checked-table grammar table = case read grammar (tokens table.sql) of
   Some (Creates conditions) -> let said = list/concat-map (\one -> says table one) conditions in Table { ..table, columns = map (limited said) table.columns }
   _ -> table
 
--- | What some columns can hold, by their names in lower case.
+-- | The possible values of some columns, by their names in lower case.
 type Said = List (String, Possible)
 
--- | A column with what's said of it. If that leaves nothing, the CHECKs contradict each other,
--- and only its type is of use.
+-- | A column with these limits. If no value is left, the CHECK constraints contradict each other,
+-- and only the type of the column is used.
 limited: Said -> Column -> Column
 limited said column =
   let
@@ -58,7 +58,7 @@ about name said = list/filter-map (\(other, value) -> if other == name then Some
 key-of: Column -> String
 key-of column = scan/string-downcase-ascii column.name
 
--- | What a condition says of the rows in which it isn't false.
+-- | The limits for the rows in which a condition isn't false.
 says: Table -> Expr -> Said
 says table expr = case expr of
   Binary sign one other -> case sign of
@@ -72,14 +72,14 @@ says table expr = case expr of
   Is negated one other -> case (one, other) of
     (_, Null) -> nulls table negated one
     (Null, _) -> nulls table negated other
-    -- These ask whether something is true, and not whether it's 1
+    -- `IS TRUE` is also true for 2, for example, so this isn't a comparison with 1
     (_, Named [name]) | is-truth name -> []
     (Named [name], _) | is-truth name -> []
     _ -> if negated then [] else map (\(name, value) -> (name, never-null value)) (equal table one other)
   _ -> []
 
--- | What's said if one condition lets a row in, or another one: only something of the columns
--- that both of them say something of.
+-- | The limits if at least one of two conditions is true. There's only one for a column if it's
+-- limited in both of them.
 in-either: Said -> Said -> Said
 in-either some others = list/filter-map (\name -> case (about name some, about name others) of
   (one : more, other : further) -> Some (name, either (list/foldl narrower one more) (list/foldl narrower other further))
@@ -88,7 +88,7 @@ in-either some others = list/filter-map (\name -> case (about name some, about n
 equal: Table -> Expr -> Expr -> Said
 equal table one other = is-one-of table one [other] <> is-one-of table other [one]
 
--- | What's said if something is equal to one of some literals, or NULL.
+-- | The limits if something is equal to one of some literals, or NULL.
 is-one-of: Table -> Expr -> List Expr -> Said
 is-one-of table one all =
   let known = list/filter-map (written table) all
@@ -113,15 +113,15 @@ written table expr = case expr of
 is-truth: String -> Bool
 is-truth name = name == "true" || name == "false"
 
--- | What a column can hold if it's equal to a literal.
+-- | The possible values of a column that's equal to a literal.
 equal-to: Table -> Column -> (Kind, Possible) -> Possible
 equal-to table column (kind, value) =
   let is-for class = affinity column.declared == Some class
   in case kind of
     Text ->
-      -- SQLite may have read a number from it
+      -- The string may have been converted to a number
       if schema/is-for-numbers table column && list/any has-digit (option/from [] value.texts) then anything
-        -- With another collation, other texts are equal to it too
+        -- With another collation, other strings are equal to it too
         else if scan/string-upcase-ascii column.collation == "BINARY" then value
         else text
     Blob -> blob
@@ -129,7 +129,7 @@ equal-to table column (kind, value) =
       if is-for Words then text
         else if is-for Fraction then fraction
         else if not (schema/is-for-numbers table column && option/maybe False is-exact value.whole) then either (if option/is-some value.whole then value else number) fraction
-        -- Version 3.46 made 0 of -0.0, and 3.55 doesn't
+        -- In version 3.46, -0.0 is converted to 0, and in 3.55 it isn't
         else if value.whole == Some (0, 0) then either value zero
         else value
 
@@ -139,15 +139,15 @@ zero = { ..nothing, fraction = True, zero = True }
 has-digit: String -> Bool
 has-digit words = list/any (\c -> char/is-ascii-digit c) (string/unpack words)
 
--- | Whether SQLite makes an INTEGER of a REAL that's equal to this one. Version 3.46 didn't for
--- the least.
+-- | Whether a REAL that's equal to this INTEGER is always converted to it. In version 3.46, it
+-- isn't for the least INTEGER.
 is-exact: (Int, Int) -> Bool
 is-exact (at, _) = -9223372036854775808 < at
 
 anything: Possible
 anything = unknown ""
 
--- | What a value is if `typeof` gives a text for it.
+-- | The values for which this string is the result of `typeof`.
 of-type: (Kind, Possible) -> Possible
 of-type (_, name) = case name.texts of
   Some ["integer"] -> number
@@ -162,7 +162,7 @@ nulls table negated expr = case expr of
   Named path -> with-column table path (\_ -> if negated then never-null anything else null)
   _ -> []
 
--- | What a comparison says of its left side, if there's an INTEGER on the right.
+-- | The limits for the left side of a comparison, if there's an INTEGER on the right.
 ordered: Table -> String -> Expr -> Expr -> Said
 ordered table sign one other = case (sign, whole-in other) of
   ("<", Some bound) -> bounded table one None (Some (bound - 1))
@@ -171,7 +171,7 @@ ordered table sign one other = case (sign, whole-in other) of
   (">=", Some bound) -> bounded table one (Some bound) None
   _ -> []
 
--- | The operator that says the same with its sides exchanged.
+-- | The operator with the same meaning if its sides are exchanged.
 turned: String -> String
 turned sign = case sign of
   "<" -> ">"
@@ -186,8 +186,8 @@ whole-in expr = case expr of
   Unary "-" (Literal kind digits) | kind == Number -> option/map (\(at, _) -> at) (negative digits).whole
   _ -> None
 
--- | What a column can hold between two bounds. A text or a blob is greater than any number,
--- unless the column makes a text of the bound.
+-- | The possible values of a column between two bounds. A TEXT or a BLOB is greater than any
+-- number, unless the bound is converted to TEXT because of the column's type.
 bounded: Table -> Expr -> Option Int -> Option Int -> Said
 bounded table expr low high = case expr of
   Named path -> with-column table path (\column ->

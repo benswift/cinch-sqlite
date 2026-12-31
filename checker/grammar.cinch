@@ -1,6 +1,6 @@
--- SQLite's grammar, as Lemon has made it into tables for a parser. checker/parse.cinch says how
--- they work. Don't edit them here: tools/grammar.py takes them from the source of SQLite
--- 3.55.0.
+-- SQLite's grammar, as tables for a parser that are generated with Lemon. How they work is explained
+-- in checker/parse.cinch. Don't edit this file: it's written with tools/grammar.py from the source of
+-- SQLite 3.55.0.
 
 export actions, lookaheads, shifts, defaults, fallbacks, gotos, last-state, first-shift-reduce,
   last-shift-reduce, accepting, first-reduce, least-goto, symbols, keywords, rules
@@ -25,7 +25,7 @@ accepting = 1280
 first-reduce: Nat
 first-reduce = 1282
 
--- | The names of its words and of what it makes from them, by number
+-- | The names of the terminal and nonterminal symbols, by number
 symbols: String
 symbols = """
   $ SEMI EXPLAIN QUERY PLAN BEGIN TRANSACTION DEFERRED IMMEDIATE EXCLUSIVE COMMIT END ROLLBACK
@@ -211,7 +211,7 @@ keywords = """
   WITHOUT WITHOUT
   """
 
--- | Each rule after the number of what it makes and how many parts that has
+-- | Each rule, after the number of its left-hand symbol and the number of its parts
 rules: String
 rules = """
   191 1 explain ::= EXPLAIN
@@ -923,7 +923,7 @@ fallbacks = """
   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
   """
 
--- | What's added to each number in `gotos`, so that none is negative
+-- | The number that's added to each one in `gotos`, so that none is negative
 least-goto: Nat
 least-goto = 303
 

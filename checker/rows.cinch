@@ -1,14 +1,14 @@
--- How many rows a statement can give.
+-- The number of rows that a statement can return.
 --
--- Each row of a join has a row of every source, or none of one in which an outer join found
--- nothing. A source is settled if that's the same in everything that the query gives, and if
--- all of them are, there's one row at most. A condition settles a source if it says that the
--- columns of a key are equal to something that only depends on settled sources.
+-- Each row of a join consists of a row from every source, or of none from a source without a match
+-- in an outer join. A source is settled if its row is the same in the whole result of the query. If
+-- all sources are settled, there's at most one row. A source is settled by a condition if the
+-- columns of one of its keys are equal to something that only depends on settled sources.
 
 import algebra/semigroup
 import data/list as list
 import data/option as option
--- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+-- Required for `deriving (Eq, Show)` with the compiler that's written in Cinch
 import meta/derive/eq
 import meta/derive/show
 
@@ -34,36 +34,35 @@ count-name count = case count of
   OneAtMost -> "at most one"
   AnyNumber -> "many"
 
--- | What matters of an expression when SQLite compares it with another one.
+-- | The properties of an expression that matter in a comparison with another one.
 data Side =
   { column: Option Position
-  -- ^ the column, if it's only that
+  -- ^ the column, if it's only a column
   , collation: Option String
-  -- ^ how its texts are compared, in lower case, if it says so. An empty name stands for one
-  -- that isn't known.
+  -- ^ its collation in lower case, if there is one. An empty name stands for an unknown one.
   , chosen: Bool
-  -- ^ whether that's from a COLLATE, which comes before what the other side says
+  -- ^ whether it's from a COLLATE, which has priority over the collation of the other side
   , numeric: Bool
-  -- ^ whether SQLite can read numbers from the texts on the other side because of it
+  -- ^ whether strings on the other side can be converted to numbers by SQLite because of it
   }
 
 no-side: Side
 no-side = Side { column = None, collation = None, chosen = False, numeric = False }
 
--- | A column that a condition makes equal to something.
+-- | A column that's equal to something because of a condition.
 data Tie =
   { column: Position
   , reads: List (Nat, Nat)
-  -- ^ the sources that the other side depends on, by the depth of the query and the place there
+  -- ^ the sources on which the other side depends, by the depth of the query and the position there
   , collation: String
   , numeric: Bool
   , nulls: Bool
   -- ^ whether both can be NULL
   , unless: List Nat
-  -- ^ the outer joins that can leave the condition out
+  -- ^ the outer joins because of which the condition may not apply
   }
 
--- | The places of the sources that are settled, if some of them are.
+-- | The positions of the settled sources, given those that are known to be settled.
 settled: Level -> (across: List (Nat, List Nat)) -> List Tie -> List Nat -> List Nat
 settled level across ties found = settled-in (list/length-nat level.sources) level across ties found
 
@@ -72,15 +71,15 @@ settled-in left level across ties found =
   let more = list/filter-map (\(at, seen) -> if not (list/elem at found) && is-settled level across ties found at seen then Some at else None) (list/indexed level.sources)
   in if left == 0 || list/is-empty more then found else settled-in (left - 1) level across ties (found <> more)
 
--- | What's on the other side of an outer join decides whether it finds a row, so that has to be
--- settled first.
+-- | Whether a source has a row in an outer join depends on the other side of the join, so that side
+-- has to be settled first.
 is-settled: Level -> List (Nat, List Nat) -> List Tie -> List Nat -> Nat -> Seen -> Bool
 is-settled level across ties found at seen =
   list/all (\pad -> option/maybe False (list/all (\place -> list/elem place found)) (list/lookup pad across)) seen.pads
     && list/any (list/all (\part -> is-tied level ties found seen.pads (Position { level = level.depth, source = at, column = part.place }) part)) seen.relation.keys
 
--- | Whether no two values in a column of a key fit the conditions, apart from those that count
--- as the same. Some outer joins can be given that have found a row.
+-- | Whether no two values in a column of a key match the conditions, apart from those that are the
+-- same for the key. `joined` contains the outer joins in which there's a row.
 is-tied: Level -> List Tie -> (found: List Nat) -> (joined: List Nat) -> Position -> Unique -> Bool
 is-tied level ties found joined column part =
   let

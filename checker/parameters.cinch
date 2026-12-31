@@ -1,8 +1,9 @@
--- What the parameters of a statement hold.
+-- The types of a statement's parameters.
 --
--- SQLite doesn't say. What a parameter is for decides it: the column that it's stored in, what
--- it's compared with, or the operator or the function that takes it. If none of these has one
--- type, the file has to say it. If the column has a type of the program, so does the parameter.
+-- They aren't reported by SQLite. The type of a parameter is inferred from its uses: from the
+-- column in which it's stored, the value with which it's compared, or the operator or function with
+-- which it's used. If none of these has a single type, the type has to be declared in the file. If
+-- the column has a custom type, it's also that of the parameter.
 
 import algebra/semigroup
 import data/list as list
@@ -35,45 +36,46 @@ import checker/values (
 
 export Use (..), Slot (..), Nulls (..), types-of, uses, misuses, with-types, bare
 
--- | What a statement does with its parameters, and what can't work whatever they are.
+-- | A use of a parameter in a statement, or an error that doesn't depend on the parameters.
 data Use
   | Use String Slot
   -- ^ a parameter in one of the places where it's used
   | Misuse String
 
--- | What a value in some place of a statement is for.
+-- | The purpose of a value at a position in a statement.
 data Slot =
   { holds: Option Class
-  -- ^ nothing if that isn't clear
+  -- ^ or `None` if that isn't clear
   , typed: Option String
-  -- ^ which of the program's types that is, if it's one
+  -- ^ the name of the custom type, if there is one
   , nulls: Nulls
   , stored: Bool
   -- ^ whether it's stored in a column, and not only compared
   , firm: Bool
-  -- ^ whether a value of another type is a mistake here. Otherwise SQLite turns it into this one.
+  -- ^ whether a value of another type is an error here. Otherwise it's converted to this one by
+  -- SQLite.
   , written: Bool
-  -- ^ whether only a number in the statement says so. One like 7 can stand for 7.0 too.
+  -- ^ whether the type is only that of a number in the statement. One like 7 can stand for 7.0 too.
   , beside: String
-  -- ^ what says so
+  -- ^ where the type comes from, for a message
   }
 
--- | What a NULL would do in a slot.
+-- | The effect of a NULL in a slot.
 data Nulls
   | Wrong String
-  -- ^ it's an error, because this doesn't take one
+  -- ^ an error, because NULL isn't allowed for this
   | Useless
-  -- ^ nothing much: no value is equal to it, for example
+  -- ^ not much: no value is equal to it, for example
   | Stored
   -- ^ it's stored in a column that can be NULL
   | Tested
-  -- ^ the statement looks for it
+  -- ^ it's tested for in the statement
 
--- | A slot that says nothing of what's in it.
+-- | A slot from which nothing follows for the value in it.
 anywhere: Slot
 anywhere = Slot { holds = None, typed = None, nulls = Useless, stored = False, firm = False, written = False, beside = "" }
 
--- | A slot for a type into which SQLite turns other values.
+-- | A slot for a type to which other values are converted by SQLite.
 takes: Class -> String -> Slot
 takes class beside = Slot { ..anywhere, holds = Some class, beside }
 
@@ -81,8 +83,8 @@ takes class beside = Slot { ..anywhere, holds = Some class, beside }
 condition: Slot
 condition = Slot { ..takes Whole "a condition", typed = Some "Bool" }
 
--- | What each parameter holds and whether it can be NULL, or why that isn't clear. What the
--- file says of one can also say what another one holds.
+-- | The type of each parameter and whether it can be NULL, or the reason why that isn't clear. The
+-- type of one parameter can follow from the declared type of another.
 types-of: Scope -> Option Statement -> List (String, Option Given) -> List (Result String Held)
 types-of scope statement given =
   let all = option/maybe [] (uses (with-types scope (list/filter-map given-type given))) statement
@@ -98,7 +100,7 @@ slot-of name one = case one of
   Use parameter slot | parameter == name -> Some slot
   _ -> None
 
--- | What's wrong with a statement's calls of the program's functions.
+-- | The errors in a statement's calls of application-defined functions.
 misuses: Scope -> Option Statement -> List String
 misuses scope statement = list/nub (list/filter-map (\one -> case one of
   Misuse why -> Some why
@@ -142,7 +144,8 @@ in-items scope slots items = case items of
 in-window: Scope -> Window -> List Use
 in-window scope window = in-all scope anywhere window.partition <> in-all scope anywhere window.order <> in-all scope anywhere window.bounds
 
--- | The parameters in a FROM. A query there can't use what's beside it, and a condition can.
+-- | The parameters in a FROM clause. The other sources can't be used in a query there, but they can
+-- be used in the condition of a join.
 in-from: Scope -> Scope -> Nat -> List (Join, Source) -> List Use
 in-from around scope at from = case from of
   [] -> []
@@ -155,7 +158,7 @@ in-source around scope at source = case source of
   Function name arguments _ ->
     let called = option/from "" (list/last name)
     in case (list/lookup called scope.tables, declared-in-from scope.schema.functions called) of
-      -- The argument of a table is what a search looks for
+      -- The argument of a table is a search term
       (Some _, _) -> in-each scope [takes Words called] arguments
       (_, Some its) -> in-each scope (own-slots its arguments) arguments <> own-misuses scope its arguments
       _ -> in-each scope (usual called arguments) arguments
@@ -171,7 +174,7 @@ in-each scope slots all = case all of
   [] -> []
   one : more -> in-expr scope (list/take 1 slots) one <> in-each scope (list/drop 1 slots) more
 
--- | The parameters in an expression. It has several slots if it's a row.
+-- | The parameters in an expression. There are several slots for a row value.
 in-expr: Scope -> List Slot -> Expr -> List Use
 in-expr scope slots expr =
   let slot = option/from anywhere (list/head slots)
@@ -215,7 +218,8 @@ in-expr scope slots expr =
     Vector all -> in-each scope slots all
     _ -> []
 
--- | What the program's own functions take, which is nothing else than they declare.
+-- | The slots for the arguments of an application-defined function. Only the declared types are
+-- allowed.
 own-slots: Declared -> List Expr -> List Slot
 own-slots its arguments = map (\(_, held) -> own-slot its.name held) (expected-by its arguments)
 
@@ -228,13 +232,14 @@ own-misuses scope its arguments =
   if lacks its (list/length-nat arguments) then [Misuse (string/concat-all ["wrong number of arguments to function ", its.name, "()"])]
     else list/filter-map (\(one, held) -> own-misuse scope its.name one held) (expected-by its arguments)
 
--- | What else a parameter is used for is compared with its place here, so that leaves it out.
+-- | The error for an argument with the wrong type. A parameter is left out, because its slot here
+-- is compared with its other uses.
 own-misuse: Scope -> String -> Expr -> Held -> Option Use
 own-misuse scope name one held = case one of
   Placeholder _ -> None
   _ -> option/map (\why -> Misuse why) (unfit name held (called one) (value-of scope one))
 
--- | Why a function can't take an argument, if that's sure.
+-- | The reason why an argument has the wrong type, if that's certain.
 unfit: String -> Held -> String -> Possible -> Option String
 unfit name held what value =
   let
@@ -251,19 +256,19 @@ in-branches scope tested slot branches = case branches of
   [] -> []
   (one, result) : more -> in-expr scope tested one <> in-expr scope [slot] result <> in-branches scope tested slot more
 
--- | What each column of an expression takes to be compared with.
+-- | The slots for a comparison with an expression, one for each of its columns.
 matching: Scope -> Nulls -> Expr -> List Slot
 matching scope nulls expr = case expr of
   Vector all -> map (\one -> like scope nulls one) all
   Scalar select -> map (\value -> holding scope nulls "a subquery" value) (values-in scope select)
   _ -> [like scope nulls expr]
 
--- | A slot for the same as an expression.
+-- | A slot for a value of the same type as an expression.
 like: Scope -> Nulls -> Expr -> Slot
 like scope nulls expr = Slot { ..holding scope nulls (called expr) (value-of scope expr), written = is-written expr }
 
--- | A slot for the same as some value. What a column of a table that isn't STRICT has could
--- be anything, and its declaration says what it's for.
+-- | A slot for a value of the same type as this one. A column of a table that isn't STRICT can
+-- contain anything, so the type is taken from its declaration.
 holding: Scope -> Nulls -> String -> Possible -> Slot
 holding scope nulls name value =
   let
@@ -285,8 +290,9 @@ named-in table name = option/map (\column -> (table, column)) (schema/column-nam
 full-name: (Table, Column) -> String
 full-name (table, column) = string/concat-all [table.name, ".", column.name]
 
--- | The slot of something that others can be in as well, such as a branch of a CASE. What all
--- of them are for says what it takes, and otherwise the others do if they agree.
+-- | The slot of one of several expressions with the same purpose, such as the branches of a CASE.
+-- If their purpose isn't clear, the type is that of the other expressions, provided that they all
+-- have the same.
 shared: Scope -> Slot -> List Expr -> Slot
 shared scope slot all = if option/is-some slot.holds then slot else
   case list/concat-map (\one -> if is-open one then [] else matching scope slot.nulls one) all of
@@ -318,7 +324,7 @@ signed sign slot = case sign of
   "-" -> if slot.holds == Some Whole || slot.holds == Some Fraction then Slot { ..slot, typed = None } else anywhere
   _ -> slot
 
--- | The operators whose results are true or not.
+-- | The operators whose results are true or false.
 joining: List String
 joining = ["and", "or"]
 
@@ -336,9 +342,9 @@ operands scope slot sign one other =
     else if is-one-of ["+", "-", "*", "/"] then ([calculated scope slot sign other], [calculated scope slot sign one])
     else ([takes Whole sign], [takes Whole sign])
 
--- | The slot of a number beside another one. If the result has to be an INTEGER, so do both,
--- and for a REAL one that's a REAL will do. An INTEGER can also be multiplied by a REAL, so if
--- the result can be anything, that isn't clear.
+-- | The slot of a number that's used in a calculation with another one. If the result has to be an
+-- INTEGER, so do both, and if it has to be a REAL, one REAL is enough. An INTEGER can also be
+-- multiplied by a REAL, so if the result can be anything, the type isn't clear.
 calculated: Scope -> Slot -> String -> Expr -> Slot
 calculated scope slot sign other =
   let
@@ -380,8 +386,8 @@ argument-slots scope slot call =
     else if is "abs" then [signed "-" slot]
     else usual call.function call.arguments
 
--- | What a function usually takes. A time can be a text or a number, unless one of the texts
--- after it says which.
+-- | The usual types of a function's arguments. A time can be a string or a number, unless there's a
+-- modifier such as 'unixepoch' after it.
 usual: String -> List Expr -> List Slot
 usual name arguments =
   let
@@ -398,7 +404,7 @@ is-text word expr = case expr of
   Literal kind written -> kind == Text && scan/string-downcase-ascii written == word
   _ -> False
 
--- | What a message calls an expression.
+-- | The description of an expression in a message.
 called: Expr -> String
 called expr = case expr of
   Named path -> string/join path "."
@@ -441,7 +447,8 @@ in-settings scope table settings = case settings of
   [] -> []
   (names, one) : more -> in-expr scope (stored-slots scope.schema table names) one <> in-settings scope table more
 
--- | The slots of some columns of a table, or of all that can be set if there are no names.
+-- | The slots of the columns with these names, or of all columns that can be set if there are no
+-- names.
 stored-slots: Schema -> List String -> List String -> List Slot
 stored-slots known table names = case and-then (\name -> schema/table-named known name) (list/last table) of
   None -> []
@@ -457,19 +464,19 @@ stored-by-name table name = case schema/column-named table name of
 stored-in: Table -> Column -> Slot
 stored-in table column = Slot
   { ..anywhere, holds = schema/meant-for table column, typed = (schema/taken column).typed, stored = True, firm = option/is-some (schema/holds column), beside = full-name (table, column)
-  -- For a NULL, SQLite can put another value there: the next number, or for an OR REPLACE the
+  -- A NULL can be replaced by SQLite here, with the next rowid or, in an OR REPLACE, with the
   -- default
   , nulls = if column.value.null then Stored else if column.numbers-rows || option/is-some column.default then Useless else Wrong (full-name (table, column)) }
 
--- Deciding
+-- Choosing a type
 
--- | What a parameter holds and whether it can be NULL, from the slots where it's used and
--- what the file says of it.
+-- | The type of a parameter and whether it can be NULL, from its slots and the declaration in the
+-- file.
 settled: String -> List Slot -> Option Given -> Result String Held
 settled name slots given =
   let
     clear = preferred (\one -> one.holds /= Some Anything) (list/filter (\one -> option/is-some one.holds) slots)
-    -- Whether it can be NULL, if the file doesn't say
+    -- Whether it can be NULL, if that isn't declared in the file
     nullable = list/all allows-null slots && (list/any is-tested slots || is-stored-only (if list/is-empty clear then slots else clear))
     best = preferred (\one -> one.firm) clear
   in case given of
@@ -481,7 +488,7 @@ held-in slots = case slots of
   slot : _ -> slot.holds
   [] -> None
 
--- | What the file says of a parameter, if that fits each of the slots.
+-- | The declared type of a parameter, if it's possible in each of the slots.
 as-said: String -> List Slot -> Option Class -> Given -> Result String Held
 as-said name slots known said = case class-for said.typed said.holds known of
   None -> Err (string/concat-all [name, " can have any storage class here. Declare it as well, as in \"-- takes: ", bare name, " TEXT AS ", option/from "" said.typed, "\""])
@@ -491,7 +498,7 @@ as-said name slots known said = case class-for said.typed said.holds known of
       Some why -> Err why
       None -> Ok its
 
--- | What a parameter is by where it's used.
+-- | The type of a parameter according to its uses.
 as-used: String -> List Slot -> (nullable: Bool) -> Result String Held
 as-used name slots nullable = case slots of
   [] -> Err (string/concat-all [name, " can have any type here. Declare the type, as in \"-- takes: ", bare name, " INTEGER", if nullable then "?" else "", "\""])
@@ -502,7 +509,7 @@ as-used name slots nullable = case slots of
       , ". Declare the type, as in \"-- takes: ", bare name, " ", one, "\""])
     (None, types) -> Ok (Held { holds = option/from Anything first.holds, typed = only types, nullable })
 
--- | Those that something is true of, or all if there are none.
+-- | Those for which a condition is true, or all if there are none.
 preferred: (Slot -> Bool) -> List Slot -> List Slot
 preferred is-better slots = case list/filter is-better slots of
   [] -> slots
@@ -529,7 +536,7 @@ is-stored slot = case slot.nulls of
 used-as: Slot -> String
 used-as slot = string/concat-all ["as ", option/from (option/maybe "any type" class-name slot.holds) slot.typed, " with ", slot.beside]
 
--- | Why what the file says of a parameter doesn't fit a slot where it's used.
+-- | The reason why the declared type of a parameter isn't possible in a slot.
 against: String -> Held -> Slot -> Option String
 against name said slot = case (slot.holds, slot.nulls) of
   (Some holds, _) | slot.firm && not (suits said.holds slot.stored holds) -> Some (string/concat-all [name, " can't be ", type-name said.holds said.typed, ": ", class-name holds, " is required with ", slot.beside])
@@ -541,7 +548,7 @@ suits said is-stored holds =
   said == holds || said == Anything || holds == Anything || (said == RawWords && holds == Words)
     || (said == Whole && holds == Fraction) || (said == Fraction && holds == Whole && not is-stored)
 
--- | What's known in a statement whose parameters have types.
+-- | The scope of a statement with the types of its parameters.
 with-types: Scope -> List (String, Held) -> Scope
 with-types scope types = Scope { ..scope, parameters = map (\(name, one) -> (name, of-held one)) types }
 

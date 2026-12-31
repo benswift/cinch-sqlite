@@ -2,18 +2,18 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Write src/sqlite/api.cinch, the assembly of an extension.
+"""Write src/sqlite/api.cinch, the assembly code of an extension.
 
     api.py [--check]
 
-An extension doesn't have SQLite's functions. The program that loads it passes it a table with
-their addresses. So the module has a function of the same name for each, which jumps to its
-address in that table.
+SQLite's functions aren't part of an extension. Their addresses are in a table, which is passed to
+the extension by the program in which it's loaded. So the module contains a function of the same
+name for each, which jumps to the address in that table.
 
-What SQLite calls runs on a second stack, as src/sqlite/stack.cinch explains. So the module also
-has a function for each of those, which changes to that stack and back.
+The callbacks are run on a second stack, as explained in src/sqlite/stack.cinch. So the module also
+contains a function for each of them, which switches to that stack and back.
 
-With --check, only say whether the module is that of the SQLite that mise has.
+With --check, nothing is written, and it's an error if the module is out of date.
 """
 
 import re
@@ -23,42 +23,44 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 MODULE = ROOT / "src" / "sqlite" / "api.cinch"
-# Has the addresses for a program, in a table whose order the one here has to follow
+# Contains the addresses for a program in a table, whose order has to be the same here
 CALLS = ROOT / "src" / "sqlite" / "extend.cinch"
 
-# Those that run functions of the extension's author, and the one that loading begins with
+# The callbacks in which code of the extension's author is run, and the one with which loading
+# starts
 DEEP = "call step inverse value final compare filter column begin".split()
 
 HEADER = """\
--- The assembly of an extension: SQLite's functions, by way of a table with their addresses, and
--- those that change to a second stack. Only `sqlite/extension` and `sqlite/stack` need it.
+-- The assembly code of an extension: SQLite's functions, which are called through a table with their
+-- addresses, and the functions that switch to a second stack. It's only used in `sqlite/extension`
+-- and `sqlite/stack`.
 --
--- tools/api.py has made this from SQLite's sqlite3ext.h, so don't edit it. That script has it in
--- lines, and says what it does. The places in SQLite's table stay the same from one version to
--- the next, and new ones come at the end.
+-- This file is generated from SQLite's sqlite3ext.h with tools/api.py, so don't edit it. The code is
+-- explained there, with each instruction on a line of its own. The order of SQLite's table is the
+-- same in all versions, and new functions are added at the end.
 
 export use-table, calls
 """
 
 USE_TABLE = """
--- | Take SQLite's functions from a table, which has to be there as long as this library is.
+-- | Use SQLite's functions from this table, which has to exist for as long as the library is loaded.
 prim use-table: I64 -> [IO] I64
 """
 
 CALLS_HEADER = """
--- | The addresses of what SQLite calls, in the order that `sqlite/extend` has them. After them
--- come that of the word with the key of the stacks, and that of what frees a stack.
+-- | The addresses of the callbacks, in the same order as in `sqlite/extend`. They are followed by
+-- the address of the word with the key of the stacks, and by that of the function that frees a stack.
 prim calls: I64 -> [IO] I64
 """
 
-# The address of SQLite's table is in a word of the library's own, and NAME stands for each
-# function in turn. Everything is hidden, so that no other library in the program can use it, and
-# this one uses no other's. The registers are those that a call can change anyway.
+# The address of SQLite's table is stored in a word of the library, and NAME stands for each
+# function in turn. All symbols are hidden, so that they can't be used by another library in the
+# program, or be confused with its own. Only registers that can be changed by any call are used.
 #
-# A function that changes the stack gets there with the address of the one to call in %rax or
-# x16. It keeps that and the arguments, asks for the stack of this thread, and has one made if
-# there's none. It stays on the stack that it's on if it can't get one, or if that's the second
-# one already: then it's less than its size, 2^30, below the top.
+# The code that switches to the other stack is reached with the address of the function to call in
+# %rax or x16. This address and the arguments are saved, and the stack of this thread is looked up,
+# or allocated if there is none. The current stack is used if that fails, and also if it's already
+# the second one: then the stack pointer is less than 2^30 below the top, the size of a second stack.
 X86 = {
     "word": """
         .pushsection .bss.LABEL,"aw",%nobits
@@ -214,7 +216,7 @@ ARM_MACOS = {
         LABEL: .quad 0
         .popsection
     """,
-    # In __text it would be inside the function that has the assembly.
+    # In __text, it would be inside the function that contains the assembly.
     "text": ".pushsection __TEXT,__cinch_sqlite,regular,pure_instructions",
     "function": """
         .globl NAME
@@ -236,8 +238,8 @@ def on_linux(text: str) -> str:
 
 
 def on_macos(text: str) -> str:
-    """C's names begin with a _ there. The assembler takes no unwind information inside that of
-    another function, but debuggers follow the frame pointers."""
+    """C's names start with a _ there. Unwind information isn't allowed inside that of another
+    function, but the frame pointers are enough for debuggers."""
     text = re.sub(r"\.cfi_.*", "", text)
     text = text.replace("HIGH", "@PAGE").replace("OFFSET", "@PAGEOFF")
     return re.sub(
@@ -255,7 +257,7 @@ PLATFORMS = [
 
 
 def header() -> str:
-    """What SQLite gives to those who write extensions."""
+    """SQLite's header for extensions."""
     folder = subprocess.run(
         ["mise", "where", "http:sqlite"], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -268,7 +270,8 @@ def functions(header: str) -> list[str]:
     table = re.sub(
         r"/\*.*?\*/", " ", header[start : header.index("\n};", start)], flags=re.DOTALL
     )
-    # The first name with a star in brackets. Some take functions, which look the same.
+    # The first name with a star in brackets. Some have functions as arguments, which are written in
+    # the same way.
     members = [
         found.group(1)
         for member in table.split(";")
@@ -285,10 +288,10 @@ def functions(header: str) -> list[str]:
 
 
 def called(module: str) -> list[str]:
-    """What the table of a program has, in its order: names, and numbers."""
+    """The entries in the table of a program, in order: names, and numbers."""
     found = re.search(r"\.quad ([^\\]*)", module)
     if not found:
-        sys.exit("api.py: src/sqlite/extend.cinch has no table")
+        sys.exit("api.py: there's no table in src/sqlite/extend.cinch")
     return [
         word.strip().removeprefix("cinch_export_sqlite_")
         for word in found.group(1).split(",")
@@ -350,8 +353,8 @@ def stacks(platform: dict[str, str], table: list[str]) -> str:
 
 
 def written(assembly: str) -> str:
-    """Lines of assembly as LLVM has them in a string. `\\40` is an @, which the compiler would
-    take for a function that has to be in `uses`."""
+    """Lines of assembly as a string for LLVM. `\\40` stands for an @, which would be read by the
+    compiler as a function that has to be listed in `uses`."""
     lines = [line.strip() for line in assembly.splitlines() if line.strip()]
     for character, code in {"\\": "5C", '"': "22", "@": "40"}.items():
         lines = [line.replace(character, f"\0{code}") for line in lines]
@@ -385,7 +388,7 @@ def main() -> int:
         return 0
     if MODULE.read_text() == text:
         return 0
-    print("src/sqlite/api.cinch isn't what tools/api.py makes now, so run that")
+    print("src/sqlite/api.cinch is out of date: run tools/api.py")
     return 1
 
 

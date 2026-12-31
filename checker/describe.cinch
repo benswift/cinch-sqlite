@@ -1,4 +1,4 @@
--- What SQLite says of a statement: whether it writes, its parameters and its columns.
+-- SQLite's description of a statement: whether it writes, its parameters and its columns.
 
 import data/machine
 import data/option as option
@@ -13,17 +13,18 @@ export Description (..), Origin (..), describe
 data Description =
   { reads-only: Bool
   , parameters: List (Option String)
-  -- ^ their names with the sign, in the order of SQLite's numbers
+  -- ^ their names including the sign, as in `:id`, in the order of their numbers in SQLite
   , columns: List Origin
   }
 
 data Origin =
   { name: String
   , source: Option (String, String)
-  -- ^ the table and the column that it comes from, if it's only that
+  -- ^ the table and the column of origin, if it isn't an expression
   }
 
--- These need SQLite built with SQLITE_ENABLE_COLUMN_METADATA, so the library doesn't have them.
+-- These functions only exist if SQLite was built with SQLITE_ENABLE_COLUMN_METADATA, so they aren't
+-- part of the library.
 foreign import ccall "sqlite3_column_table_name" column-table-name: I64 -> I32 -> [IO] I64
 foreign import ccall "sqlite3_column_origin_name" column-origin-name: I64 -> I32 -> [IO] I64
 
@@ -41,7 +42,8 @@ describe db sql = do
   _ <- ffi/finalize compiled
   Ok (Description { reads-only = reading /= 0, parameters, columns })
 
--- | What a function gives for so many numbers from the first.
+-- | The results of a function for consecutive numbers. The arguments are the function, the first
+-- number and the count.
 counted: forall a. (I32 -> [IO] a) -> I32 -> I64 -> [IO] List a
 counted act index left = if left > 0 then do
     here <- act index

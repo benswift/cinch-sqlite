@@ -1,8 +1,9 @@
 -- Dates and times in the form of SQLite's own functions.
 --
--- `date()` gives `2026-12-27`, and `datetime()` and `CURRENT_TIMESTAMP` give
--- `2026-12-27 10:30:00`. With the modifier `subsec` there's a fraction as well. Only that form is
--- read, because texts with a `T` or a time zone don't compare with these as their times do.
+-- `date()` returns `2026-12-27`, and `datetime()` and `CURRENT_TIMESTAMP` return
+-- `2026-12-27 10:30:00`. With the modifier `subsec`, there's a fraction as well. Only this form is
+-- read, because strings with a `T` or a time zone aren't in the order of their times when they are
+-- compared with these.
 
 import data/machine
 import data/nat
@@ -28,7 +29,7 @@ date-time-text moment = string/concat-all
   [date-text (date-time/date-part moment), " ", padded 2 (date-time/hour moment), ":", padded 2 (date-time/minute moment)
   , ":", padded 2 (date-time/second moment), fraction (date-time/subsec-nanosecond moment)]
 
--- | Nothing, or as many digits as it takes: three, six or nine.
+-- | An empty string, or as many digits as are required: three, six or nine.
 fraction: I64 -> String
 fraction nanos =
   let
@@ -39,7 +40,7 @@ fraction nanos =
     else if wrapping-mul-i64 micros 1000 == nanos then string/concat "." (padded 6 micros)
     else string/concat "." (padded 9 nanos)
 
--- | A number with zeros in front.
+-- | A number with leading zeros.
 padded: Nat -> I64 -> String
 padded width number =
   let
@@ -65,14 +66,14 @@ date-time-from text =
     time <-? time-of-day/checked (part 0) (part 3) (part 6) nanos
     Some (date-time/datetime day time)
 
--- | A year before the year 0 has a minus in front.
+-- | A year before the year 0 is written with a minus.
 is-before-zero: Bytes -> Bool
 is-before-zero raw = scan/byte-at raw 0 == 45
 
 date-end: Bytes -> I64
 date-end raw = if is-before-zero raw then 11 else 10
 
--- | The date at the start.
+-- | The date at the start of a string.
 date-in: Bytes -> Option Date
 date-in raw =
   let
@@ -84,7 +85,7 @@ date-in raw =
   in if year < 0 || sign 4 /= 45 || sign 7 /= 45 || (start == 1 && year == 0) then None
     else date/date (if start == 1 then wrapping-sub-i64 0 year else year) month day
 
--- | The nanoseconds of a fraction that goes to the end of the text. There needn't be one.
+-- | The nanoseconds of a fraction up to the end of the string, or 0 if there is none.
 fraction-from: Bytes -> I64 -> Option I64
 fraction-from raw at =
   let

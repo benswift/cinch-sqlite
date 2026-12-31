@@ -1,7 +1,7 @@
--- What SQLite's functions give.
+-- The results of SQLite's functions.
 --
--- This is from their source, and tests/functions.cinch runs them all. A program can declare
--- functions of its own. Any other could give anything.
+-- They are based on the source of these functions, all of which are run in tests/functions.cinch. A
+-- program's own functions can be declared. The result of any other function is unknown.
 
 import algebra/semigroup
 import data/list as list
@@ -22,50 +22,51 @@ export Declared (..), Argument (..), Kind (..), declared-as, declared-in-from, b
 export is-strict, lacks
 export scalar, with-texts, is-steady, aggregate, windowed, table-columns, taken
 
--- | A function that the program has for SQL.
+-- | An application-defined function.
 data Declared =
   { name: String
-  -- ^ in lower case, as SQLite's names don't differ by case
+  -- ^ in lower case, because names aren't case-sensitive in SQLite
   , kind: Kind
   , arguments: List Argument
   , repeats: Bool
-  -- ^ whether the last one can be there any number of times
+  -- ^ whether the last argument can be repeated any number of times
   , gives: Held
   , columns: List Argument
-  -- ^ of its rows, if it gives those
+  -- ^ those of its rows, for a table-valued function
   , is-pure: Bool
   , can-fail: Bool
   }
 
 data Argument = { label: Option String, held: Held }
 
--- | What a function works on.
+-- | The kinds of functions. `OfRow` is a scalar function, and `OfGroup` an aggregate.
 data Kind
   | OfRow: Kind
   | OfGroup: Kind
   | OfWindow: Kind
-  -- ^ on a group that can lose its first row again, so that a window can move
+  -- ^ an aggregate from which the first row can be removed again, so that a window can move
   | OfPair: Kind
-  -- ^ on two texts, to sort them. SQL uses it with COLLATE and can't call it
+  -- ^ a collation, which is a comparison of two strings. It's used with COLLATE and can't be called
   | OfTable: Kind
-  -- ^ on one row too, and it gives any number of them, so SQL only calls it in a FROM
+  -- ^ a table-valued function, which returns any number of rows and can only be called in a FROM
+  -- clause
   deriving (Eq)
 
--- | The one that a call is of.
+-- | The function with this name that can be called for a value.
 declared-as: List Declared -> String -> Option Declared
 declared-as all name = list/find (gives-value name) all
 
 gives-value: String -> Declared -> Bool
 gives-value name one = one.name == name && one.kind /= OfPair && one.kind /= OfTable
 
--- | The one that's called in a FROM.
+-- | The table-valued function with this name.
 declared-in-from: List Declared -> String -> Option Declared
 declared-in-from all name = list/find (gives-rows name) all
 
 gives-rows: String -> Declared -> Bool
 gives-rows name one = one.name == name && one.kind == OfTable
 
--- | What each of so many arguments is declared to be.
+-- | Each of these arguments, with its declared type.
 expected-by: forall a. Declared -> List a -> List (a, Held)
 expected-by one given = expected-from one.arguments one.repeats given
 
@@ -75,17 +76,17 @@ expected-from arguments repeats given = case (arguments, given) of
   (one : others, here : rest) -> (here, one.held) : expected-from others repeats rest
   _ -> []
 
--- | Whether so many arguments are too few. SQLite only counts those of a function whose last
--- one doesn't repeat.
+-- | Whether this number of arguments is too small. In SQLite, the number is only checked if the
+-- last argument can't be repeated.
 lacks: Declared -> Nat -> Bool
 lacks one count = count + (if one.repeats then 1 else 0) < list/length-nat one.arguments
 
--- | Whether a NULL makes a function's result NULL without a call of it.
+-- | Whether the result is NULL, without a call of the function, if this argument is NULL.
 is-strict: Held -> Bool
 is-strict one = not (one.nullable || one.holds == Anything)
 
--- | What a declared function gives for some arguments. An aggregate passes over the rows for
--- which another function isn't called.
+-- | The result of a declared function for these arguments. If an argument is NULL and must not be,
+-- the result of a scalar function is NULL, and the row is skipped for an aggregate.
 by-declaration: Declared -> List Possible -> Possible
 by-declaration one given =
   let
@@ -93,12 +94,12 @@ by-declaration one given =
     is-skipped = list/any (\(value, held) -> value.null && is-strict held) (expected-by one given)
   in if one.kind == OfRow then Possible { ..result, null = result.null || is-skipped || lacks one (list/length-nat given) } else result
 
--- | The most that a text or a blob can have, in bytes.
+-- | The maximum size of a TEXT or a BLOB, in bytes.
 longest: Int
 longest = 2147483647
 
--- | What a function gives for the values of one row, and how many of its arguments, from the
--- first on, can't be NULL if that isn't.
+-- | The result of a scalar function, and the number of arguments, starting with the first, that
+-- can't be NULL if the result isn't NULL.
 scalar: String -> List Possible -> Option (Possible, Nat)
 scalar name arguments =
   let
@@ -106,13 +107,13 @@ scalar name arguments =
     count = list/length-nat arguments
     any-null = list/any (\each -> each.null) arguments
     is names = list/elem name (scan/string-words names)
-    -- NULL if any of its arguments is, and otherwise not
+    -- NULL if one of the arguments is NULL, and never otherwise
     strict one = Some (Possible { ..one, null = any-null }, count)
     from-first one = Some (Possible { ..one, null = first.null }, 1)
     always one = Some (never-null one, 0)
     perhaps one = Some (or-null one, count)
     perhaps-first one = Some (or-null one, 1)
-    -- NULL also for a text that it can't use
+    -- Also NULL for a string that isn't a valid argument
     unless-text one = Some (Possible { ..one, null = first.null || first.words || first.raw }, 1)
   in if is "length octet_length instr json_error_position" then strict (whole-from 0 longest)
     else if is "like glob sqlite_compileoption_used" then strict truth
@@ -122,7 +123,7 @@ scalar name arguments =
     else if is "round" then strict (Possible { ..fraction, infinite = first.infinite || first.words || first.raw })
     else if is "abs" then strict (absolute first)
     else if is "jsonb_patch" then strict blob
-    -- With nothing to look for, it doesn't matter what to put there
+    -- With an empty string to look for, the result isn't NULL even if the replacement is
     else if is "replace" then Some (Possible { ..text, null = any-null }, 2)
     else if is "sign" then unless-text (whole-from (-1) 1)
     else if is "unicode" then unless-text (whole-from 0 1114111)
@@ -147,13 +148,14 @@ scalar name arguments =
     else if is "likely unlikely likelihood" then from-first (Possible { ..first, origin = None })
     else if is "coalesce ifnull" then Some (Possible { ..any-of arguments, null = list/all (\each -> each.null) arguments }, 0)
     else if is "sqlite_compileoption_get highlight snippet" then Some (or-null text, 0)
-    -- A weight that's too large for a REAL makes a score that isn't a number
+    -- If a weight is too large for a REAL, the score isn't a number, and the result is NULL
     else if is "bm25" then Some (Possible { ..fraction, infinite = False, null = list/any (\each -> each.fraction || each.words || each.raw) (list/drop 1 arguments) }, 0)
     else if is "sqlite_log" then Some (null, 0)
     else None
 
--- | The same for arguments of which some are texts in the statement. A function for dates
--- always knows what `now` is. With `subsec`, a number of seconds is a REAL.
+-- | The same, for arguments of which some are string literals in the statement. The result of a
+-- date function is never NULL for `now` without a modifier. With `subsec`, a number of seconds is a
+-- REAL.
 with-texts: String -> List (Possible, Option String) -> Option (Possible, Nat)
 with-texts name arguments =
   let
@@ -174,29 +176,29 @@ with-texts name arguments =
     found = if name == "unixepoch" then Some (or-null seconds, list/length-nat arguments) else scalar name (map (\(value, _) -> value) arguments)
   in if is-now && has-format then option/map (\(value, count) -> (never-null value, count)) found else found
 
--- | Whether a function of one row always gives the same for the same arguments. Those for
--- dates know what `now` is, and SQLite can look at the clock again for each row.
+-- | Whether the result of a scalar function is always the same for the same arguments. That isn't
+-- so for date functions, because of `now`: the clock can be read again for each row.
 is-steady: String -> Bool
 is-steady name = option/is-some (scalar name []) && not (list/elem name (scan/string-words
   "random randomblob changes total_changes last_insert_rowid date time datetime strftime timediff julianday"))
 
--- | Whether `strftime` knows every conversion in a format.
+-- | Whether every conversion in a format is valid for `strftime`.
 is-format: List Char -> Bool
 is-format format = case format of
   sign : letter : more | sign == '%' -> list/elem letter (string/unpack "deFfGgHIjJklmMpPRsSTuUVwWY%") && is-format more
   sign : more -> sign /= '%' && is-format more
   [] -> True
 
--- | A part of a BLOB is one too, and a part of anything else is a text.
+-- | A part of a BLOB is a BLOB, and a part of any other value is TEXT.
 part-of: Possible -> Possible
 part-of one = because "a part of a BLOB is a BLOB too" ({ ..nothing
   , words = option/is-some one.whole || one.fraction || one.words, raw = one.raw })
 
--- | The values that JSON has. A list or an object in it comes as a text.
+-- | The possible values in JSON. An array or an object is returned as TEXT.
 from-json: Possible
 from-json = because "a value in JSON can be any of these" ({ ..fraction, whole = number.whole, words = True })
 
--- | `abs` gives an error for the least INTEGER, and reads a REAL from a text.
+-- | The result of `abs`. The least INTEGER is an error, and a string is converted to a REAL.
 absolute: Possible -> Possible
 absolute one =
   let from-text = one.words || one.raw
@@ -204,7 +206,7 @@ absolute one =
     , whole = option/map (\_ -> (0, 9223372036854775807)) one.whole, fraction = one.fraction || from-text, grown = one.grown && not from-text
     , zero = one.zero || from-text, infinite = one.infinite || from-text })
 
--- | What an aggregate of SQLite's gives, with whether there can be no row for it.
+-- | The result of one of SQLite's aggregates. `is-empty` is whether there can be no rows for it.
 aggregate: Bool -> String -> List Possible -> Option Possible
 aggregate is-empty name arguments =
   let
@@ -212,7 +214,7 @@ aggregate is-empty name arguments =
     empty one = Some (Possible { ..one, null = is-empty || one.null || first.null })
     is-text = first.words || first.raw
     can-be-fraction = first.fraction || is-text
-    -- An infinite value and its opposite don't add up to a number, which SQLite makes NULL
+    -- The sum of infinity and minus infinity isn't a number, and is NULL in SQLite
     is-undefined = first.infinite || is-text
   in case name of
     "count" -> Some counted
@@ -231,8 +233,8 @@ aggregate is-empty name arguments =
     "jsonb_group_object" -> Some blob
     _ -> None
 
--- | What a window function gives that isn't an aggregate, with whether there can be no row in
--- a frame.
+-- | The result of a window function that isn't an aggregate. `is-empty` is whether there can be no
+-- rows in a frame.
 windowed: Bool -> String -> List Possible -> Option Possible
 windowed is-empty name arguments =
   let
@@ -247,7 +249,7 @@ windowed is-empty name arguments =
       _ -> or-null first)
     else None
 
--- | The columns of a table-valued function, if it's one of those for JSON.
+-- | The columns of one of the table-valued functions for JSON, or `None` for any other function.
 table-columns: String -> Option (List (String, Possible))
 table-columns name =
   let
@@ -259,8 +261,8 @@ table-columns name =
       , ("fullkey", text), ("path", text)]
     else None
 
--- | What a function is meant to be given in a place, counted from 0, if that's one type.
--- SQLite takes other values too, and turns them into one of these.
+-- | The intended type of the argument at a position, counted from 0, if there is only one. Other
+-- values are accepted too, and converted to this type.
 taken: String -> Nat -> Option Class
 taken name at =
   let
@@ -276,7 +278,7 @@ taken name at =
     else if is "json_valid" then Some (if at == 0 then Words else Whole)
     else if is "format printf concat_ws" then only (at == 0) Words
     else if is "group_concat string_agg" then only (at == 1) Words
-    -- Here each name or path is before its value
+    -- Here, each name or path is followed by its value
     else if is "json_object jsonb_object" then only is-even Words
     else if is "json_insert json_replace json_set json_array_insert jsonb_insert jsonb_replace jsonb_set jsonb_array_insert" then only (at == 0 || not is-even) Words
     else if is "highlight snippet" then only (at > 0) (if at == 1 || at == 5 then Whole else Words)

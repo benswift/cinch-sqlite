@@ -1,20 +1,22 @@
 -- Files of named statements.
 --
--- A statement begins with a comment that names it. More comments say what SQLite can't:
+-- A statement starts with a comment that contains its name. Types that can't be determined with
+-- SQLite are declared in more comments:
 --
 --   -- name: sizes
 --   -- takes: factor INTEGER
 --   -- gives: size INTEGER, note TEXT?
 --   SELECT name, size * :factor AS size, extra ->> 'note' AS note FROM file
 --
--- A type is one of a STRICT table's, and a question mark allows NULL. It can also be one of the
--- program's, such as `Flags`, or `INTEGER AS Flags` where SQLite could hold something else.
--- `-- row: person` gives the record of a row another name than the statement's, so that several
--- can share it.
+-- A type is one of those for STRICT tables, with a question mark if NULL is possible. It can also
+-- be a custom type such as `Flags`, or `INTEGER AS Flags` if it isn't certain that the value is
+-- stored as an INTEGER in SQLite. With `-- row: person`, the record for a row has a different name
+-- than the statement, so that it can be shared by several statements.
 --
--- Some comments stand by themselves. `-- table: person` asks for the types of a table,
--- `-- type: message.flags Flags` gives a column its type for every statement, and
--- `-- enum: event.kind Kind` makes a type of the texts that a CHECK allows.
+-- Some comments don't belong to a statement. `-- table: person` is a request for the types of a
+-- table, `-- type: message.flags Flags` is the type of a column in every statement, and with
+-- `-- enum: event.kind Kind`, a type is generated from the strings that are allowed by a CHECK
+-- constraint.
 --
 --   -- function: slug(title TEXT) TEXT
 --   -- function: fetched(url TEXT) [IO] BLOB? or error
@@ -24,12 +26,12 @@
 --   -- window: mean(REAL) REAL?
 --   -- collation: by_number
 --
--- These say what functions the program has for SQL, in the schema too. One with effects has an
--- `[IO]`, as in Cinch, and one that can fail ends with `or error`. The last argument can have
--- three dots, and be there any number of times. One with a `TABLE` gives rows, for a FROM. An
--- aggregate works on the rows of a group, and
--- a window function is one that can also take a row back. A collation says which of two texts
--- comes first, so it only has a name.
+-- These are the application-defined functions, which can also be used in the schema. A function
+-- with effects is declared with `[IO]`, as in Cinch, and one that can fail with `or error` at the
+-- end. If there are three dots after the last argument, it can be repeated any number of times. A
+-- function with `TABLE` returns rows, for a FROM clause. An aggregate is for the rows of a group,
+-- and a window function is an aggregate from which a row can also be removed. A collation is an
+-- order of strings, so there's only a name.
 
 import data/bytes as bytes
 import data/char as char
@@ -50,12 +52,11 @@ import sqlite/error (line-at)
 export Given (..), Asked (..), Wanted (..), Typing (..), Promised (..)
 export Source (..), Place (..), Problem (..), read, shown, error-line
 
--- | What a comment says of a parameter or a column. A statement with one column needn't
--- name it.
+-- | The declaration of a parameter or a column. If there's only one, the name can be left out.
 data Given =
   { name: Option String
   , holds: Option Class
-  -- ^ nothing if the comment only has a type of the program
+  -- ^ or `None` if there's only a custom type
   , typed: Option String
   , nullable: Bool
   }
@@ -70,10 +71,10 @@ data Asked =
   , gives: List Given
   , sql: String
   , first: Nat
-  -- ^ the line on which its SQL begins
+  -- ^ the line on which its SQL starts
   }
 
--- | A table whose types a program wants.
+-- | A table for which types are generated.
 data Wanted = { table: String, place: Place }
 
 -- | The type of a column in every statement.
@@ -83,20 +84,20 @@ data Typing =
   , holds: Option Class
   , typed: Option String
   , is-made: Bool
-  -- ^ whether that type is to be made of the texts that the column can hold
+  -- ^ whether that type is generated from the possible strings of the column
   , place: Place
   }
 
--- | A function that the program has for SQL.
+-- | The declaration of an application-defined function.
 data Promised =
   { name: String
   , kind: Kind
   , takes: List Given
   , repeats: Bool
-  -- ^ whether the last argument can be there any number of times
+  -- ^ whether the last argument can be repeated any number of times
   , gives: Given
   , columns: List Given
-  -- ^ of its rows, if it gives those
+  -- ^ those of its rows, for a table-valued function
   , is-pure: Bool
   , can-fail: Bool
   , place: Place
@@ -109,7 +110,7 @@ data Problem = { place: Place, why: String }
 shown: Problem -> String
 shown problem = string/concat-all [problem.place.file, ":", string/from-nat problem.place.line, ": ", problem.why]
 
--- | A statement so far. Its lines are backwards.
+-- | A statement so far, with its lines in reverse order.
 data Draft =
   { name: String
   , line: Nat
@@ -128,7 +129,7 @@ data Reading =
   , functions: List Promised
   , statements: List Asked
   , problems: List Problem
-  -- ^ all five backwards
+  -- ^ all five in reverse order
   }
 
 read: (file: String) -> String -> (Source, List Problem)
@@ -167,7 +168,7 @@ with-line number line reading = case directive line of
     None ->
       if is-silent line then reading else problem number "there's no name before this statement. Add one, as in \"-- name: person-by-id\"" reading
 
--- | A comment that says something of the statement below it.
+-- | A comment about the statement below it.
 about: Nat -> String -> String -> Reading -> Reading
 about number word rest reading = case reading.draft of
   Some draft | list/is-empty draft.body ->
@@ -179,7 +180,7 @@ about number word rest reading = case reading.draft of
       (_, []) -> { ..reading, draft = Some ({ ..draft, gives = list/append draft.gives all }) }
   _ -> problem number (string/concat-all ["\"", word, ":\" has to be between the name and the SQL of a statement"]) reading
 
--- | A comment that gives columns their types.
+-- | A comment with the types of columns.
 typed-columns: Nat -> Bool -> String -> Reading -> Reading
 typed-columns number is-made rest reading = list/foldl (\so-far one -> case typing (Place { file = reading.file, line = number }) is-made one of
   Ok found -> { ..so-far, types = found : so-far.types }
@@ -204,8 +205,8 @@ with-function number kind rest reading =
     Ok one -> { ..reading, functions = one : reading.functions }
     Err all -> list/foldl (\so-far why -> problem number why so-far) reading all
 
--- | A comment such as `-- collation: by_number`. To SQLite that's a function of two texts,
--- which gives a number below or above 0.
+-- | A comment such as `-- collation: by_number`. In SQLite, a collation is a function of two
+-- strings, which returns a number below or above 0.
 order: Place -> String -> Result (List String) Promised
 order place name =
   let one-text = Given { name = None, holds = Some Words, typed = None, nullable = False }
@@ -249,7 +250,7 @@ promised place kind text =
           (all, Err why) -> Err (list/nub (list/append all [why]))
     _ -> Err [wrong]
 
--- | The columns of the rows that a function gives, as in `TABLE (word TEXT, place INTEGER)`.
+-- | The columns of a function's rows, as in `TABLE (word TEXT, place INTEGER)`.
 columns-in: String -> Option (List String)
 columns-in text = case cut "(" text of
   Some (table, rest) | is-same (scan/string-strip table) "TABLE" && string/has-suffix ")" rest -> Some (listed (string/slice rest 0 (nat-less (string/length rest) 1)))
@@ -264,7 +265,7 @@ unfit-for-rows: (repeats: Bool) -> (columns: List String) -> List String
 unfit-for-rows repeats columns = list/filter-map (\(is-wrong, why) -> if is-wrong then Some why else None)
   [(repeats, "a function that returns rows has a fixed number of arguments, so three dots aren't allowed"), (list/is-empty columns, "at least one column is required, as in \"TABLE (word TEXT)\"")]
 
--- | What an aggregate can't have. In Cinch it takes all that a row has in one tuple.
+-- | What isn't allowed for an aggregate. In Cinch, its arguments for a row are passed as one tuple.
 unfit-for-groups: Bool -> Nat -> List String
 unfit-for-groups is-pure count = list/filter-map (\(is-wrong, why) -> if is-wrong then Some why else None)
   [(not is-pure, "an aggregate can't have effects, so leave out the [IO]"), (count > 5, "an aggregate can have five arguments at most")]
@@ -272,7 +273,7 @@ unfit-for-groups is-pure count = list/filter-map (\(is-wrong, why) -> if is-wron
 is-same: String -> String -> Bool
 is-same one other = scan/string-upcase-ascii one == other
 
--- | The parts of a text before and after the first of some sign.
+-- | The parts of a string before and after the first occurrence of a separator.
 cut: String -> String -> Option (String, String)
 cut sign text =
   if not (scan/string-contains sign text) then None
@@ -284,7 +285,7 @@ is-name name = case string/unpack name of
   first : rest -> (char/is-ascii-alpha first || first == '_') && list/all (\c -> char/is-ascii-alpha-numeric c || c == '_') rest
   [] -> False
 
--- | The arguments of a function without the three dots of the last.
+-- | The arguments of a function without the three dots after the last one.
 without-dots: List String -> List String
 without-dots all = case all of
   [last] -> [string/slice last 0 (nat-less (string/length last) 3)]
@@ -297,7 +298,7 @@ argument wrong text = case type-in wrong text of
   Ok its -> Ok (Given { name = if list/is-empty its.before then None else Some (scan/string-unwords its.before), holds = its.holds, typed = its.typed, nullable = its.nullable })
   Err why -> Err why
 
--- | The type of what a function gives, which has no name.
+-- | The type of a function's result, which has no name.
 given-back: String -> String -> Result String Given
 given-back wrong text = case argument wrong text of
   Ok its | option/is-some its.name -> Err wrong
@@ -306,7 +307,7 @@ given-back wrong text = case argument wrong text of
 problem: Nat -> String -> Reading -> Reading
 problem line why reading = { ..reading, problems = Problem { place = Place { file = reading.file, line }, why } : reading.problems }
 
--- | A comment such as `-- takes: id INTEGER`, as its word and what follows.
+-- | A comment such as `-- takes: id INTEGER`, as its first word and the rest.
 directive: String -> Option (String, String)
 directive line =
   let text = scan/string-strip line
@@ -318,7 +319,7 @@ directive line =
       in if string/has-prefix start said then Some (word, scan/string-strip (string/slice said (string/length start) (string/length said))) else None)
       ["name", "table", "type", "enum", "function", "aggregate", "window", "collation", "row", "takes", "gives"]
 
--- | Whether a line has no SQL.
+-- | Whether there's no SQL on a line.
 is-silent: String -> Bool
 is-silent line = let text = scan/string-strip line in text == "" || string/has-prefix "--" text
 
@@ -328,7 +329,7 @@ listed text = list/filter (\one -> one /= "") (map scan/string-strip (scan/strin
 given-in: String -> String -> (List Given, List String)
 given-in word text = each-given (given word) (listed text)
 
--- | Those that can be read, and what's wrong with the others.
+-- | Those that can be parsed, and the errors in the others.
 each-given: (String -> Result String Given) -> List String -> (List Given, List String)
 each-given act all =
   let read-all = map act all
@@ -347,7 +348,7 @@ given word text = case type-in (string/concat-all ["\"", text, "\" should be a n
 -- | A type at the end of some words.
 data Ending = { before: List String, holds: Option Class, typed: Option String, nullable: Bool }
 
--- | Read a type: one of SQLite's, one of the program's, or both as in `TEXT AS Kind`.
+-- | Parse a type: one of SQLite's, a custom type, or both as in `TEXT AS Kind`.
 type-in: (complaint: String) -> String -> Result String Ending
 type-in complaint text =
   let
@@ -372,7 +373,7 @@ type-in complaint text =
 is-other: Option Class -> Option Class -> Bool
 is-other one other = option/is-some one && option/is-some other && one /= other
 
--- | What SQLite calls a type that Cinch has for one of its values.
+-- | The storage class for a type of Cinch that's used by mistake.
 plain-class: String -> Option Class
 plain-class name = case name of
   "I64" -> Some Whole
@@ -385,7 +386,7 @@ plain-class name = case name of
 nat-less: Nat -> Nat -> Nat
 nat-less size count = if size >= count then size - count else 0
 
--- | Complete the statement that has begun, if there's one.
+-- | Complete the current statement, if there is one.
 finished: Reading -> Reading
 finished reading = case reading.draft of
   None -> reading
@@ -410,7 +411,7 @@ finished reading = case reading.draft of
 newlines: String -> Nat
 newlines text = list/foldl (\total c -> if c == '\n' then total + 1 else total) 0 (string/unpack text)
 
--- | The line that an error in a script is about, or on which its statement begins.
+-- | The line of an error in a script, or the line on which its statement starts.
 error-line: String -> Error -> Nat
 error-line text failed = case failed of
   Failed known -> case known.offset of
@@ -418,7 +419,7 @@ error-line text failed = case failed of
     None -> 1
   _ -> 1
 
--- | A statement's comments belong to it for SQLite.
+-- | The offset after the comments at the start of a statement, which are part of it in SQLite.
 after-comments: String -> Nat -> Nat
 after-comments text at = case string/from-bytes-range (string/to-bytes text) at (bytes/len (string/to-bytes text)) of
   Some rest -> case tokens rest of

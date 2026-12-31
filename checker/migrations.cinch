@@ -1,7 +1,7 @@
 -- The files of a program's migrations.
 --
--- They run one after another on an empty database, and before that each runs on a copy with
--- some rows. What they make has to be the schema that the program's other files describe.
+-- They are run one after another on an empty database, and each is first tested on a copy with some
+-- rows. The result has to be the same schema as in the program's other files.
 
 import algebra/semigroup
 import data/char as char
@@ -25,25 +25,25 @@ import sqlite/migration as migration
 
 export Known (..), Rehearsal (..), history, rehearse
 
--- | What earlier snapshots have of the migrations.
+-- | The earlier snapshots, with which the migrations are compared.
 data Known =
   { before: String
-  -- ^ the text of the snapshot that this one replaces
+  -- ^ the text of the snapshot that's replaced
   , released: Option (String, String)
-  -- ^ the name and the text of one whose migrations can't change any more
+  -- ^ the name and the text of a released one, whose migrations can't be changed any more
   }
 
 data File =
   { path: String
   , name: String
-  -- ^ without its folder and its ending
+  -- ^ without the folder and the extension
   , number: String
-  -- ^ without zeros before it
+  -- ^ without leading zeros
   , sql: String
   , pieces: List Piece
   }
 
--- | Check the files, given a database that the schema files made.
+-- | Check the files. `schema` is a database that was created from the schema files.
 history: forall access. Ref (Conn access) -> List Declared -> (schemas: List (String, String)) -> (files: List (String, String)) -> Known -> [IO] Result (List Problem) Migrations
 history schema functions schemas files known = case in-order files of
   Err problems -> Err problems
@@ -66,7 +66,7 @@ history schema functions schemas files known = case in-order files of
 at: File -> Nat -> String -> Problem
 at file line why = Problem { place = Place { file = file.path, line }, why }
 
--- | What isn't about one of the files is said of the last.
+-- | A problem that isn't about one of the files. It's reported for the last one.
 at-end: List File -> String -> Problem
 at-end files why = case list/last files of
   Some file -> at file 1 why
@@ -74,7 +74,7 @@ at-end files why = case list/last files of
 
 -- The files
 
--- | The files by their numbers, which have to be 1, 2, 3 and so on.
+-- | The files in the order of their numbers, which have to be 1, 2, 3 and so on.
 in-order: List (String, String) -> Result (List Problem) (List File)
 in-order files =
   let
@@ -123,7 +123,7 @@ gaps number files = case files of
     if file.number == string/from-nat number then gaps (number + 1) rest else
       [at file 1 (string/concat-all ["this should be migration ", string/from-nat number, ". They're numbered from 1, without gaps, and no two have the same number"])]
 
--- | What a migration can't have, because of how migrations run.
+-- | The statements that aren't allowed in a migration, because of how migrations are run.
 misplaced: File -> List Problem
 misplaced file = list/filter-map (misplaced-in file) file.pieces
 
@@ -143,13 +143,14 @@ setting file line words = case list/filter-map named words of
   "foreign_keys" : _ -> Some (at file line "remove this. Foreign keys aren't enforced while migrations are run, and are checked at the end")
   _ -> Some (at file line "only user_version and application_id can be set in a migration. Other settings apply to a connection, or have no effect in a transaction")
 
--- | A number that stays the same if only comments, spaces or the case of keywords change.
+-- | A checksum that stays the same if only comments, spaces or the case of keywords change.
 checksum: File -> String
 checksum file =
   let pieces = file.pieces
   in migration/fingerprint (string/join (list/concat-map (\one -> map spelt one.tokens) pieces) "\n")
 
--- | A token with its kind. A text has quotes around it that a number doesn't have.
+-- | A token with its kind. For a string, the number of quotes around it is included, so that it
+-- differs from a number.
 spelt: Token -> String
 spelt one =
   let quotes = string/from-nat (before-end one.end (one.start + string/length one.text))
@@ -160,12 +161,13 @@ spelt one =
     Sign -> one.text
     _ -> string/concat-all ["'", quotes, one.text]
 
--- Running them
+-- Running the files
 
 run-all: forall access. Ref (Conn ReadWrite) -> List Declared -> Ref (Conn access) -> List (String, String) -> List File -> Known -> [IO] Result (List Problem) Migrations
 run-all db functions schema schemas files known = do
   old <- steps-in db known.before
-  -- The last can still change, because nobody knows whether a database has run it
+  -- The last one can still be changed, because it isn't known whether it was already run on a
+  -- database
   let settled = option/from [] (list/init (option/from [] old))
   changed <- (case known.released of
     Some (name, text) -> do
@@ -191,8 +193,8 @@ run-all db functions schema schemas files known = do
         (_, (Err failed, _)) -> Err [at-end files (sqlite/message failed)]
         (_, (_, Err failed)) -> Err [at-end files (sqlite/message failed)]
 
--- | Run the files, and collect what's wrong with those that only work without rows. Those that
--- the snapshot has, with others after them, have been tried before.
+-- | Run the files, and collect the problems of those that only work without rows. Migrations in
+-- `tried` aren't tested with rows again: they are in the snapshot, with others after them.
 run-each: Ref (Conn ReadWrite) -> List Declared -> (tried: List String) -> List File -> List Migration -> List Problem -> [IO] Result (List Problem) (List Migration, List Problem)
 run-each db functions tried files steps troubles = case files of
   [] -> Ok (list/reverse steps, troubles)
@@ -201,7 +203,7 @@ run-each db functions tried files steps troubles = case files of
     outcome <- run db functions file
     case outcome of
       Ok step -> run-each db functions tried rest (step : steps) (list/append troubles found)
-      -- What happens with rows says no more than this
+      -- The problems with rows would have the same cause
       Err problem -> Err (list/append troubles [problem])
 
 with-rows: Ref (Conn ReadWrite) -> List Declared -> File -> [IO] List Problem
@@ -213,8 +215,8 @@ with-rows db functions file = do
 
 run: Ref (Conn ReadWrite) -> List Declared -> File -> [IO] Result Problem Migration
 run db functions file = do
-  -- The library runs all of them in one transaction. Here each has its own, because SQLite
-  -- doesn't copy a database that's in one.
+  -- In the library, all migrations are run in one transaction. Here, there's one for each, because
+  -- a database can't be copied by SQLite during a transaction.
   run <- sqlite/transaction db (\_ -> sqlite/exec-script db file.sql)
   broken <- sqlite/query db (sqlite/dynamic "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check" (\row -> sqlite/text row 0)) []
   shape <- migration/shape db
@@ -241,7 +243,7 @@ steps-in db text = do
     (Ok count, Ok all) | count > 0 -> Some all
     _ -> None
 
--- | How to say that a file has changed, or that one is missing.
+-- | The messages for a file that has changed, and for one that's missing.
 data Words = { changed: String, missing: String -> String }
 
 here: Words
@@ -256,7 +258,7 @@ released-as snapshot = Words
   , missing = \name -> string/concat-all ["the next migration in ", snapshot, ", ", name, ", is missing. A database on which it was run couldn't be used with this program"]
   }
 
--- | The first file that isn't what a snapshot has.
+-- | The first file that differs from the one in a snapshot.
 altered: Words -> List File -> List Migration -> List Problem
 altered words files steps = differs words files files steps
 
@@ -267,20 +269,21 @@ differs words all files steps = case steps of
     [] -> [at-end all (words.missing step.name)]
     file : rest -> if checksum file == step.checksum then differs words all rest others else [at file 1 words.changed]
 
--- | What the migrations of a snapshot would do with a database.
+-- | The effect of a snapshot's migrations on a database.
 data Rehearsal =
   { all: List String
-  -- ^ those that it would have run by the end
+  -- ^ the names of all migrations in the snapshot
   , lacking: List String
-  -- ^ those that it hasn't run yet
+  -- ^ those that haven't been run on the database yet
   , unlike: List String
-  -- ^ where its SQL would differ from that of a new database. `migrate` accepts that
+  -- ^ where the SQL would still differ from that of a new database, which isn't an error in
+  -- `migrate`
   }
 
 -- | Run the migrations of a snapshot on a copy of a database.
 rehearse: forall access. Ref (Conn access) -> (snapshot: String) -> [IO] Result String Rehearsal
 rehearse db snapshot = do
-  -- SQLite keeps this one in a temporary file, for the sake of large databases
+  -- This copy is stored by SQLite in a temporary file, because it can be large
   opened <- sqlite/open ""
   case opened of
     Err failed -> Err (sqlite/message failed)
@@ -319,14 +322,14 @@ rehearse-on db functions copy known = do
   let steps = known.steps
   Ok (Rehearsal { all = map (\one -> one.name) steps, lacking, unlike = list/filter-map (unlike-in reached) goal })
 
--- | Where something isn't as the migrations make it.
+-- | The difference between the SQL of something in the database and in the migrations.
 unlike-in: List Made -> Made -> Option String
 unlike-in reached one = do
   other <-? list/find (is-one one) reached
   (theirs, ours) <-? apart other one
   Some (string/concat-all ["the SQL of ", one.name, " differs: \"", theirs, "\" in the database, and \"", ours, "\" in the migrations"])
 
--- What they make
+-- The results of the migrations
 
 differing: List (String, String) -> List File -> List Made -> List Made -> List Problem
 differing schemas files goal reached = list/append
@@ -344,7 +347,8 @@ differing schemas files goal reached = list/append
 is-one: Made -> Made -> Bool
 is-one one other = one.kind == other.kind && is-same one.name other.name
 
--- | Where some files make something, as far as that shows, or else where the first begins.
+-- | The place in the files where something is created, if it's found, and otherwise the start of
+-- the first file.
 place-of: Made -> List (String, String) -> Place
 place-of one files = case list/find-map (place-within one) files of
   Some place -> place
@@ -385,7 +389,7 @@ is-alike one other = case (named one, named other) of
 around: List Token -> List Token -> List Token
 around backwards rest = list/append (list/reverse (list/take 2 backwards)) (list/take 5 rest)
 
--- | A few words as they stand in a statement, on one line.
+-- | A few words as they are written in a statement, on one line.
 part: String -> List Token -> String
 part sql words = case (list/head words, list/last words) of
   (Some first, Some last) -> scan/string-unwords (scan/string-words (string/slice sql first.start last.end))

@@ -1,14 +1,15 @@
--- Giving a connection functions that are written in Cinch:
+-- Adding functions that are written in Cinch to a connection:
 --
 --   import sqlite/extend (add-functions)
 --
 --   added <- add-functions (borrow db) (functions (Functions { slug = slug-of }))
 --
--- A statement that calls one fails on a connection without it, and so does one that writes to
--- a table with an index on such a call. So add them right after opening, and before `migrate`.
+-- On a connection without the function, a statement that calls it fails, and so does one that
+-- writes to a table with an index on such a call. So add the functions right after opening the
+-- connection, and before `migrate`.
 --
--- Programs import this module by itself, because the compiler that's written in Cinch can't
--- build it yet. `sqlite/keep` says why.
+-- This module has to be imported separately, because it can't be built yet with the compiler that's
+-- written in Cinch. The reason is in `sqlite/keep`.
 
 import data/array as array
 import data/machine
@@ -32,8 +33,9 @@ import sqlite/virtual as virtual
 
 export add-functions
 
--- | Add functions to a connection, for all statements that it runs from now on. One of the
--- same name and number of arguments takes the place of an earlier one, also of SQLite's own.
+-- | Add functions to a connection, for all statements that are run on it from now on. An earlier
+-- function with the same name and number of arguments is replaced, even if it's one of SQLite's
+-- own.
 add-functions: forall access. Ref (Conn access) -> List Function -> [IO] Result Error Unit
 add-functions conn all = do
   others <- cache/calls-of (conn/statements conn)
@@ -47,8 +49,8 @@ add-each connection calls all = case all of
     _ <-? add connection calls one
     add-each connection calls rest
 
--- | SQLite lets go of the function when the connection closes, when another takes its place,
--- and if it can't be added.
+-- | The function is released by SQLite when the connection is closed, when the function is
+-- replaced, and if it can't be added.
 add: (connection: I64) -> (calls: I64) -> Function -> [IO] Result Error Unit
 add connection calls one = if ffi/has-zero one.name then do
     failed <- coded 21
@@ -68,12 +70,14 @@ add connection calls one = if ffi/has-zero one.name then do
         word <- keep compare
         orders <- address calls 5
         added <- ffi/with-text one.name (\name _ -> create-collation connection name 1 word orders drops)
-        -- Here SQLite doesn't let go of the word if it fails
+        -- If a collation can't be added, its word isn't released by SQLite, unlike that of a
+        -- function
         _ <- if added == 0 then () else let-go word
         added
       EachTable columns _ -> if one.arguments < 0 then 21 else do
-        -- SQLite only compiles statements again if another function of a row takes the place of
-        -- one. So this has one of those too, which is also there for a call outside of a FROM.
+        -- When a table-valued function is replaced, statements aren't compiled again by SQLite,
+        -- unlike for a scalar function. So a scalar function is added as well, which is also the
+        -- one that's called outside of a FROM clause.
         reserved <- add-row connection calls (elsewhere one.name)
         if reserved /= 0 then reserved else add-table connection calls one columns
     if code == 0 then Ok () else do
@@ -108,9 +112,9 @@ foreign import ccall "sqlite3_create_module_v2" create-module: I64 -> I64 -> I64
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
 foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
 
--- Aggregates. SQLite has eight bytes for each group, which begin as zero. The address of a cell
--- with the state goes there between the rows. `on-final` always comes last, also when a
--- statement stops halfway, so no cell is left behind.
+-- Aggregates. There are eight bytes of memory from SQLite for each group, which are zero at first.
+-- Between the rows, they contain the address of a cell with the state. `on-final` is always called
+-- last, even if a statement is stopped halfway, so every cell is released.
 
 callbacks: forall s. (name: String) -> Group s -> Callbacks
 callbacks name group = Callbacks
@@ -141,20 +145,20 @@ change name group (Change by-row) context count values = do
         ()
       Err failed -> answer context name (Err failed)
 
--- | The state of a group, or the first one if there has been no row.
+-- | The state of a group, or the initial state if there has been no row.
 state-in: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-in first slot = if slot == 0 then first else do
   cell <- ffi/load slot
   if cell == 0 then first else kept first cell
 
--- | The same, which leaves the slot empty.
+-- | The same, but the slot is empty afterwards.
 state-from: forall s. (first: s) -> (slot: I64) -> [IO] s
 state-from first slot = if slot == 0 then first else do
   cell <- ffi/load slot
   _ <- ffi/store slot 0
   if cell == 0 then first else taken first cell
 
--- What SQLite calls
+-- Callbacks
 
 run-function: I64 -> I32 -> I64 -> [IO] Unit
 run-function context count values = do
@@ -202,8 +206,8 @@ run-compare word one-size one other-size other = do
 drop-function: I64 -> [IO] Unit
 drop-function word = let-go word
 
--- Functions that give rows. `sqlite/virtual` has the rest. A cursor holds a cell with an array
--- of the rows, so that each step only changes a number.
+-- Table-valued functions. The rest is in `sqlite/virtual`. A cursor contains a cell with an array
+-- of the rows, so that only a number is changed at each step.
 
 run-table: (cursor: I64) -> I32 -> I64 -> (count: I32) -> (values: I64) -> [IO] I32
 run-table cursor _ _ count values = do
@@ -270,13 +274,14 @@ foreign export ccall "cinch_export_sqlite_filter" run-table: I64 -> I32 -> I64 -
 foreign export ccall "cinch_export_sqlite_column" run-column: I64 -> I64 -> I32 -> [IO] I32
 foreign export ccall "cinch_export_sqlite_close" close: I64 -> [IO] I32
 
--- | The address of one of the first eight, by its place from 0.
+-- | The address of one of the first eight callbacks, by its position from 0.
 address: (calls: I64) -> (at: I64) -> [IO] I64
 address calls at = ffi/load (wrapping-add-i64 calls (wrapping-mul-i64 at 8))
 
--- | The addresses of the first eight, and after them SQLite's structure for a virtual table. The
--- assembler makes this, because Cinch has no address of a function. In the text, `\40` is an @,
--- which the compiler would take for a function that has to be in `uses`.
+-- | The addresses of the first eight callbacks, followed by SQLite's structure for a virtual table.
+-- They are written in assembly, because there's no expression for the address of a function in
+-- Cinch. `\40` stands for an @, which would be read by the compiler as a function that has to be
+-- listed in `uses`.
 prim addresses: I64 -> [IO] I64
   unsafe llvm {
     %a = call i64 asm ".pushsection .data.rel.ro,\22aw\22\0A.balign 8\0A${:private}cinch_sqlite_calls${:uid}:\0A.quad cinch_export_sqlite_call, cinch_export_sqlite_step, cinch_export_sqlite_inverse, cinch_export_sqlite_value, cinch_export_sqlite_final, cinch_export_sqlite_compare, cinch_export_sqlite_drop, cinch_export_sqlite_drop_table, 1, 0, cinch_export_sqlite_connect, cinch_export_sqlite_plan, cinch_export_sqlite_disconnect, 0, cinch_export_sqlite_open, cinch_export_sqlite_close, cinch_export_sqlite_filter, cinch_export_sqlite_next, cinch_export_sqlite_is_past, cinch_export_sqlite_column, cinch_export_sqlite_number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\0A.popsection\0Aleaq ${:private}cinch_sqlite_calls${:uid}(%rip), $0", "=r"()

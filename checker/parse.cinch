@@ -1,10 +1,10 @@
--- Reading a statement as SQLite does.
+-- A parser with SQLite's own grammar.
 --
--- SQLite's parser is made by Lemon, from a grammar that says what each part of a statement can
--- be made of. checker/grammar has the tables that Lemon makes. The parser goes along the words
--- with a stack of parts. The state on top of the stack and the next word decide whether that
--- word goes on the stack too, or whether the topmost parts are all that a rule needs. Then what
--- the rule makes takes their place.
+-- SQLite's parser is generated with Lemon from a grammar, which is a list of rules for the parts of
+-- a statement. The generated tables are in checker/grammar. The tokens are read one after another,
+-- with a stack of parts. The next step depends on the state on top of the stack and on the next
+-- token: either the token is pushed onto the stack, or, if the topmost parts are all that a rule
+-- consists of, they are replaced with the result of the rule.
 
 import algebra/semigroup
 import data/array as array
@@ -22,15 +22,15 @@ import checker/tokens (Blob, Decimal, Number, Parameter, Quoted, Sign, Text, Tok
 
 export Grammar, grammar, Node (..), parsed
 
--- | A word of a statement, or what a rule makes of its parts. The text of the rule says what
--- they are, as in `expr ::= expr AND expr`.
+-- | A token of a statement, or the result of a rule with its parts. The meaning of the parts is
+-- visible in the text of the rule, as in `expr ::= expr AND expr`.
 data Node
   | Written Token
   | Made String (List Node)
 
 data Production = { makes: Nat, size: Nat, text: String }
 
--- | The tables, ready to look things up in. A symbol is the number of a kind of word or part.
+-- | The tables in a form for quick lookups. A symbol is the number of a kind of token or part.
 data Grammar =
   { actions: Array Nat
   , lookaheads: Array Nat
@@ -78,9 +78,9 @@ number-at numbers at = option/from 0 (array/get numbers at)
 symbol-named: Grammar -> String -> Nat
 symbol-named grammar name = option/from 0 (map-of/lookup name grammar.symbols)
 
--- Words
+-- Tokens
 
--- | The grammar's name for a word by itself.
+-- | The name of a token in the grammar, without regard to its neighbours.
 name-of: Grammar -> Token -> String
 name-of grammar one = case one.kind of
   Word -> option/from "ID" (map-of/lookup (scan/string-upcase-ascii one.text) grammar.keywords)
@@ -92,7 +92,7 @@ name-of grammar one = case one.kind of
   Blob -> "BLOB"
   Sign -> option/from "ILLEGAL" (list/lookup one.text signs)
 
--- | A number can have underscores between its digits.
+-- | There can be underscores between the digits of a number.
 number-name: String -> Token -> String
 number-name name one = if list/elem '_' (string/unpack one.text) then "QNUMBER" else name
 
@@ -103,8 +103,8 @@ signs =
   , ("+", "PLUS"), ("-", "MINUS"), ("*", "STAR"), ("/", "SLASH"), ("%", "REM"), ("||", "CONCAT"), ("->", "PTR"), ("->>", "PTR")
   , ("&", "BITAND"), ("|", "BITOR"), ("~", "BITNOT"), ("<<", "LSHIFT"), (">>", "RSHIFT")]
 
--- | The words of a statement with their symbols. WINDOW, OVER and FILTER are only keywords
--- in front of certain others, and otherwise names.
+-- | The tokens of a statement with their symbols. WINDOW, OVER and FILTER are only keywords in
+-- front of certain tokens, and names otherwise.
 numbered: Grammar -> Bool -> List Token -> List (Nat, Token)
 numbered grammar after-bracket words = case words of
   [] -> []
@@ -127,7 +127,8 @@ can-be-name: Grammar -> String -> Bool
 can-be-name grammar name =
   list/elem name ["ID", "STRING", "JOIN_KW", "WINDOW", "OVER"] || fallback grammar (symbol-named grammar name) == Some (symbol-named grammar "ID")
 
--- | What a keyword is where it can't be one: mostly a name.
+-- | The symbol that's used for a keyword in places where it can't be one, which is mostly that of a
+-- name.
 fallback: Grammar -> Nat -> Option Nat
 fallback grammar symbol = case number-at grammar.fallbacks symbol of
   0 -> None
@@ -135,14 +136,14 @@ fallback grammar symbol = case number-at grammar.fallbacks symbol of
 
 -- Parts
 
--- | The tree of a statement, unless its syntax isn't in this grammar.
+-- | The syntax tree of a statement, or `None` if the statement doesn't match the grammar.
 parsed: Grammar -> List Token -> Option Node
 parsed grammar words =
   let
     end = Token { kind = Sign, text = ";", start = 0, end = 0 }
-    -- A statement ends with a semicolon, and the text of all statements with the symbol 0
+    -- A statement ends with a semicolon, and the input with the symbol 0
     symbols = numbered grammar False words <> [(symbol-named grammar "SEMI", end), (0, end)]
-  -- Few words complete more than ten parts
+  -- There are rarely more than ten steps for a token
   in run grammar (100 * list/length-nat symbols) [] symbols
 
 run: Grammar -> Nat -> List (Nat, Node) -> List (Nat, Token) -> Option Node
@@ -154,7 +155,7 @@ run grammar left stack words = if left == 0 then None else case words of
         Some rule -> run grammar (left - 1) (reduced grammar rule stack) words
         None -> None)
       else if action <= table/last-state then run grammar (left - 1) ((action, Written one) : stack) rest
-      -- With this word, a rule has all of its parts
+      -- This token is the last part of a rule
       else if action >= table/first-shift-reduce && action <= table/last-shift-reduce then
         run grammar (left - 1) ((nat/saturating-sub action table/first-shift-reduce + table/first-reduce, Written one) : stack) rest
       else if action == table/accepting then map (\(_, whole) -> whole) (list/head stack)
@@ -165,7 +166,7 @@ state stack = case stack of
   (top, _) : _ -> top
   [] -> 0
 
--- | What to do in a state when a word comes: go to another state, use a rule, or stop.
+-- | The action for a state and the next token: go to another state, apply a rule, or stop.
 next: Grammar -> Nat -> Nat -> Nat
 next grammar here symbol = if here > table/last-state then here else
   option/from (number-at grammar.defaults here)
@@ -176,7 +177,7 @@ action-for grammar here symbol =
   let at = number-at grammar.shifts here + symbol
   in if array/get grammar.lookaheads at == Some symbol then array/get grammar.actions at else None
 
--- | Put what a rule makes in the place of its parts.
+-- | Replace the parts of a rule with its result.
 reduced: Grammar -> Production -> List (Nat, Node) -> List (Nat, Node)
 reduced grammar rule stack =
   let

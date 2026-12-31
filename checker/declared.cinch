@@ -1,6 +1,6 @@
--- The functions that a program has for SQL, as its files declare them, and what can be wrong
--- with them and with the SQL that uses them. `checker/stand-ins` has what the tool uses in their
--- place.
+-- The application-defined functions that are declared in the files, and the errors in these
+-- declarations and in the SQL in which the functions are used. The stand-ins that are used here in
+-- place of these functions are in `checker/stand-ins`.
 
 import algebra/semigroup
 import data/list as list
@@ -21,8 +21,9 @@ import sqlite as sqlite
 
 export declared, own-names, unusable, unsafe, with-hint, unknown-in, unmoving
 
--- | What SQLite has itself, as `function lower` and `collation nocase`. It only lists some of
--- its functions with rows once something has used them, so this tries the names of the program's.
+-- | SQLite's own functions and collations, as `function lower` and `collation nocase`. Some of the
+-- table-valued functions are only listed once they have been used, so the names of the program's
+-- functions are tried here.
 own-names: Ref (Conn ReadWrite) -> List Promised -> [IO] Result Error (List String)
 own-names db all = do
   tables <- own-tables db (list/nub (map name-promised all))
@@ -46,7 +47,8 @@ listed-names db = sqlite/query db (sqlite/dynamic """
   UNION SELECT 'collation ' || lower(name) FROM pragma_collation_list
   """ (\row -> sqlite/text row 0)) []
 
--- | The functions that the files declare, given what SQLite has itself.
+-- | The functions that are declared in the files. `known` is the list of SQLite's own functions and
+-- collations.
 declared: (known: List String) -> Source -> Result (List Problem) (List Declared)
 declared known source =
   let
@@ -55,7 +57,7 @@ declared known source =
     problems = result/errors read-all <> list/filter-map (\(at, one) -> clash known (list/take at source.functions) one) (list/indexed source.functions)
   in if list/is-empty problems then Ok (result/results read-all) else Err problems
 
--- | The name of a type that the texts in a CHECK make.
+-- | The name of a type that's generated from the strings in a CHECK constraint.
 made-type: Typing -> Option String
 made-type one = if one.is-made then one.typed else None
 
@@ -82,13 +84,14 @@ is-unclear made given = option/is-none (held-by made given)
 type-name: Given -> String
 type-name given = option/from "" given.typed
 
--- | A type that's made of the texts in a CHECK is held as one of them.
+-- | The type of an argument, a result or a column. One that's generated from the strings in a CHECK
+-- constraint is stored as TEXT.
 held-by: List String -> Given -> Option Held
 held-by made given =
   let known = if option/maybe False (\name -> list/elem name made) given.typed then Some Words else None
   in option/map (\holds -> Held { holds, typed = given.typed, nullable = given.nullable }) (class-for given.typed given.holds known)
 
--- | Two functions of one name, for SQL or for Cinch, or one that SQLite has itself.
+-- | Two functions with the same name, in SQL or in Cinch, or one with the name of SQLite's own.
 clash: List String -> List Promised -> Promised -> Option Problem
 clash known before one =
   let
@@ -113,7 +116,7 @@ name-promised one = one.name
 sort-of: Kind -> String
 sort-of kind = if kind == OfPair then "collation" else "function"
 
--- | Those whose names mean something else in SQL, as `natural` does.
+-- | Functions whose names have another meaning in SQL, such as `natural`.
 unusable: Ref (Conn ReadWrite) -> List Promised -> [IO] List Problem
 unusable db all = case all of
   [] -> []
@@ -129,8 +132,8 @@ unusable db all = case all of
         Problem { place = one.place, why = string/concat-all ["the word ", one.name, " has another meaning in SQL. Use another name for this ", sort-of one.kind] } : others
       _ -> others
 
--- | Where a file of a schema calls functions that only a statement can call. In a view or a
--- trigger, SQLite doesn't notice before something uses it.
+-- | The places in a schema file with a call of a function that can only be called in a statement.
+-- In a view or a trigger, this isn't an error in SQLite until the view or the trigger is used.
 unsafe: List Declared -> (String, String) -> List Problem
 unsafe all (file, sql) =
   let names = list/filter-map (\one -> if one.is-pure then None else Some one.name) all
@@ -139,7 +142,7 @@ unsafe all (file, sql) =
     , why = name <> "() has effects, so it can only be called in a statement, and not in a schema"
     }) (calls-of names (tokens sql))
 
--- | The calls of some functions, with their names.
+-- | The calls of these functions, with their names.
 calls-of: List String -> List Token -> List (String, Token)
 calls-of names words = case words of
   one : open : rest ->
@@ -149,7 +152,7 @@ calls-of names words = case words of
       _ -> others
   _ -> []
 
--- | Something that SQLite doesn't know and that the program could have.
+-- | A name that's unknown in SQLite, and that could be one of the program's.
 data Unknown
   | NoFunction: String -> Unknown
   | NoTable: String -> Unknown
@@ -165,8 +168,7 @@ unknown failed =
 after-start: String -> String -> Option String
 after-start start text = if string/has-prefix start text then Some (string/slice text (string/length start) (string/length text)) else None
 
--- | SQLite's message for some SQL, with what to do about a function or a collation that it
--- doesn't know.
+-- | SQLite's message for some SQL, with advice if a function or a collation in it is unknown.
 with-hint: List Declared -> Error -> String
 with-hint all failed = case (unknown failed, failed) of
   (Some one, Failed known) | not (list/is-empty (uses-of one (tokens known.sql))) -> sqlite/message failed <> hint all one
@@ -182,9 +184,8 @@ hint all one = case one of
       else string/concat-all [". If it's a function of the program, declare it, as in \"-- function: ", name, "(TEXT) TABLE (word TEXT)\""]
   NoCollation name -> string/concat-all [". If it's a collation of the program, declare it, as in \"-- collation: ", name, "\""]
 
--- | Where the files of a schema use the function or the collation that an error is about.
--- SQLite takes a view with one that it doesn't know, and only has an error once something
--- reads the view.
+-- | The places in the schema files with the function or the collation of an error. A view with an
+-- unknown one can be created, and there's only an error once the view is read.
 unknown-in: List Declared -> List (String, String) -> Error -> List Problem
 unknown-in all schemas failed = case unknown failed of
   Some one -> list/concat-map (\(file, sql) -> map (\word -> Problem
@@ -200,8 +201,8 @@ uses-of one words = case one of
 called: String -> List Token -> List Token
 called name words = map (\(_, one) -> one) (calls-of [scan/string-downcase-ascii name] words)
 
--- | The calls of a function for its rows. A foreign key and an INSERT also have a name and then
--- brackets.
+-- | The calls of a table-valued function. In a foreign key and an INSERT, there's also a name
+-- before brackets.
 in-from: String -> List Token -> List Token
 in-from name words = case words of
   before : one : open : rest ->
@@ -217,8 +218,9 @@ sorted-by name words = case words of
     in if named sign == Some "collate" && named one == Some name then one : others else others
   _ -> []
 
--- | The aggregates that would have to take rows back for some SQL and can't. SQLite only does
--- that where a window's start moves, and its own listing of the program shows it.
+-- | The aggregates from which rows would have to be removed for some SQL, although that isn't
+-- possible. In SQLite, this is only done if the start of a window moves, and it's visible in the
+-- output of EXPLAIN.
 unmoving: forall access. Ref (Conn access) -> List Declared -> (parameters: Nat) -> String -> [IO] Result Error (List String)
 unmoving db all parameters sql =
   let names = list/filter-map (\one -> if one.kind == OfGroup then Some one.name else None) all
@@ -226,7 +228,8 @@ unmoving db all parameters sql =
     taking-back <-? sqlite/query db (sqlite/dynamic ("EXPLAIN " <> sql) taken-back) (list/replicate parameters Null)
     Ok (list/filter (\name -> list/elem (Some name) taking-back) names)
 
--- | The function of an instruction that takes a row back. SQLite writes it as `median(1)`.
+-- | The function in a line of output from EXPLAIN, if a row is removed from an aggregate by the
+-- instruction. It's written as `median(1)`.
 taken-back: forall (r: Region). Ref r Row -> [IO] Result Error (Option String)
 taken-back row = do
   does <-? sqlite/text row 1

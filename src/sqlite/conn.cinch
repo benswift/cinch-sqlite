@@ -1,8 +1,8 @@
 -- Connections.
 --
--- A connection is linear, so the type checker makes every path close it once. Its type says
--- whether it can write. A statement that writes doesn't fit one that can't, and SQLite
--- enforces the same for the statements whose text the compiler doesn't know.
+-- A connection is linear, so it's a type error if it isn't closed exactly once on every path. Its
+-- access is part of its type, and a statement that writes can't be used with a read-only
+-- connection. For statements that aren't checked at compile time, the same is enforced by SQLite.
 
 import data/bytes as bytes
 import data/machine
@@ -21,50 +21,51 @@ export Mode, open-with, creating, existing, read-only, no-links
 export busy-timeout, pragma, exec-script, interrupt, changes, last-insert-rowid, in-transaction
 export version, raw, statements, settle, lend
 
--- | The access of a connection that can only read.
+-- | The access of a read-only connection.
 data ReadOnly
 
--- | The access of a connection that can write as well.
+-- | The access of a connection for reading and writing.
 data ReadWrite
 
 -- | An open database: its address, and that of its compiled statements.
 data %1 Conn access
   | MkConn I64 I64
 
--- | Open a database file, and make it if it isn't there.
+-- | Open a database file, and create it if it doesn't exist.
 --
--- Every connection waits up to five seconds for a lock and enforces foreign keys, which
--- SQLite doesn't do by itself. A name that starts with `file:` is a URI.
+-- On every connection, foreign keys are enforced, and the timeout for a lock is five seconds.
+-- Neither is the default in SQLite. A name that starts with `file:` is a URI.
 open: String -> [IO] Result Error (Conn ReadWrite)
 open path = open-with creating path
 
--- | The same, but it's an error if the file isn't there.
+-- | The same, but it's an error if the file doesn't exist.
 open-existing: String -> [IO] Result Error (Conn ReadWrite)
 open-existing path = open-with existing path
 
 open-read-only: String -> [IO] Result Error (Conn ReadOnly)
 open-read-only path = open-with read-only path
 
--- | A new database that's gone when it's closed.
+-- | Open a new database in memory, which is deleted when the connection is closed.
 open-in-memory: [IO] Result Error (Conn ReadWrite)
 open-in-memory = open-with creating ":memory:"
 
--- | How to open a file, as SQLite's flags. Only this module makes one, so its type is true.
+-- | How to open a file, as SQLite's flags. A mode can only be created in this module, so its type
+-- always matches the flags.
 data Mode access
   | MkMode I32
 
--- | Read and write a file, and make it if it isn't there.
+-- | Read and write a file, and create it if it doesn't exist.
 creating: Mode ReadWrite
 creating = MkMode 6
 
--- | Read and write a file that's there.
+-- | Read and write an existing file.
 existing: Mode ReadWrite
 existing = MkMode 2
 
 read-only: Mode ReadOnly
 read-only = MkMode 1
 
--- | The same, but it's an error if any part of the path is a symbolic link.
+-- | The same mode, but it's an error if any part of the path is a symbolic link.
 no-links: forall access. Mode access -> Mode access
 no-links (MkMode flags) = MkMode (bit-or-i32 flags 16777216)
 
@@ -74,7 +75,7 @@ open-with (MkMode flags) path = if ffi/has-zero path then
     Err (Failed (Failure { code = 14, extended = 14, message = "there can't be a zero byte in the name of a file", sql = "", offset = None }))
   else do
     let slot = bytes/new 8
-    -- 64 lets a name be a URI
+    -- With 64, the name can be a URI
     code <- ffi/with-text path (\address _ -> with-alive slot (ffi/open-v2 address (bytes-data slot) (bit-or-i32 flags 64) 0))
     let connection = ffi/address-in slot
     if code /= 0 then do
@@ -97,15 +98,15 @@ open-with (MkMode flags) path = if ffi/has-zero path then
                 _ <- ffi/close-v2 connection
                 Err failed
 
--- | Close a connection. Nothing can still be using it, because statements borrow it.
+-- | Close a connection. It can't be in use, because it's borrowed for as long as a statement runs.
 close: forall access. Conn access %1 -> [IO] Unit
 close (MkConn connection table) = do
   cache/destroy table
   _ <- ffi/close-v2 connection
   ()
 
--- | Let a function use a connection that somebody else has opened and closes later.
--- `sqlite/extension` gets such a one, and says what SQLite calls for functions there.
+-- | Call a function with a connection that was opened elsewhere, and is closed there too. This is
+-- for `sqlite/extension`, where `calls` is the address of the list of callbacks for functions.
 lend: (connection: I64) -> (calls: I64) -> (forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String Unit) -> [IO] Result String Unit
 lend connection calls use = do
   table <- cache/create calls
@@ -121,34 +122,35 @@ lend connection calls use = do
 forget-statements: Conn ReadWrite %1 -> [IO] Unit
 forget-statements (MkConn _ table) = cache/destroy table
 
--- | The address of a connection, for calls that this library lacks. Don't close it, and
--- don't keep it.
+-- | The address of a connection, for functions of SQLite that are missing in this library. Don't
+-- use it to close the connection, and don't store it.
 raw: forall access. Ref (Conn access) -> I64
 raw conn = case conn of
   MkConn connection _ -> copyOut connection
 
--- | The address of its compiled statements.
+-- | The address of the compiled statements.
 statements: forall access. Ref (Conn access) -> I64
 statements conn = case conn of
   MkConn _ table -> copyOut table
 
--- | How many milliseconds to wait for another connection's lock, before the call fails.
+-- | Set the maximum time to wait for a lock of another connection, in milliseconds. It's an error
+-- if the database is still locked after that.
 busy-timeout: forall access. Ref (Conn access) -> I32 -> [IO] Unit
 busy-timeout conn milliseconds = do
   _ <- ffi/busy-timeout (raw conn) milliseconds
   ()
 
--- | Run statements that take no values, and drop the rows that they give. It stops at the
--- first that fails, and those before it stay done unless they are in a transaction.
+-- | Run statements without parameters, and ignore any rows. The script ends at the first error. The
+-- changes before the error are kept, unless the script is run in a transaction.
 exec-script: Ref (Conn ReadWrite) -> String -> [IO] Result Error Unit
 exec-script conn sql = run-script (raw conn) (statements conn) sql
 
--- | The same on any connection, for the statements that begin and end a transaction.
+-- | The same for any connection, for the statements that begin and end a transaction.
 settle: forall access. Ref (Conn access) -> String -> [IO] Result Error Unit
 settle conn sql = run-script (raw conn) (statements conn) sql
 
--- | Change a setting of the connection, as in `pragma conn "temp_store = MEMORY"`. SQLite
--- ignores a name that it doesn't know.
+-- | Change a setting of the connection, as in `pragma conn "temp_store = MEMORY"`. An unknown name
+-- is ignored by SQLite.
 pragma: forall access. Ref (Conn access) -> String -> [IO] Result Error Unit
 pragma conn setting = run-script (raw conn) (statements conn) (string/concat "PRAGMA " setting)
 
@@ -156,7 +158,8 @@ pragma conn setting = run-script (raw conn) (statements conn) (string/concat "PR
 interrupt: forall access. Ref (Conn access) -> [IO] Unit
 interrupt conn = ffi/interrupt (raw conn)
 
--- | How many rows the last INSERT, UPDATE or DELETE changed by itself, without triggers.
+-- | The number of rows that were changed by the last INSERT, UPDATE or DELETE itself, without
+-- triggers.
 changes: forall access. Ref (Conn access) -> [IO] I64
 changes conn = ffi/changes (raw conn)
 

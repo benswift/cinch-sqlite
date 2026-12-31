@@ -9,8 +9,8 @@ import sqlite/ffi as ffi
 
 export backup
 
--- | Copy a whole database over another one, which loses what it had. It's how to save a
--- database in memory to a file, or to copy a file that others are writing to.
+-- | Copy a complete database over another one, whose contents are lost. Use it to save an in-memory
+-- database to a file, or to copy a file that others are writing to.
 backup: forall access. (from: Ref (Conn access)) -> (to: Ref (Conn ReadWrite)) -> [IO] Result Error Unit
 backup from to = do
   let target = conn/raw to
@@ -25,6 +25,7 @@ backup from to = do
           failed <- failure target ""
           Err failed
         else do
-          -- A lock on either database isn't reported by the end
+          -- If either database is locked, the error is in the result of `backup-step`, and not in
+          -- that of `backup-finish`
           failed <- coded copied
           Err failed

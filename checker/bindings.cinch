@@ -1,4 +1,4 @@
--- What the compiler is to make of a schema and its statements, or what's wrong with them.
+-- The declarations to generate for a schema and its statements, or the problems in them.
 
 import algebra/semigroup
 import data/list as list
@@ -31,12 +31,12 @@ import sqlite/error (line-at)
 export Field (..), Statement-binding (..), Table-binding (..), Function-binding (..), Bindings (..)
 export bindings
 
--- | A field of a record, or a value by itself.
+-- | A field of a record, or a single value.
 data Field =
   { sql: String
-  -- ^ empty if SQLite made it up from an expression
+  -- ^ the name in SQL, or an empty string if it's only the text of an expression
   , field: String
-  -- ^ empty for a value by itself
+  -- ^ empty for a single value
   , held: Held
   }
   deriving (Eq)
@@ -48,30 +48,32 @@ data Statement-binding =
   , reads-only: Bool
   , takes: List Field
   , params: Option String
-  -- ^ the type of what it takes, if that's a record
+  -- ^ the type of the parameters, if that's a record
   , gives: List Field
   , rows: Count
-  -- ^ how many of them there can be
+  -- ^ the number of rows that can be returned
   , row: Option String
   , makes-row: Bool
-  -- ^ whether that type is made for this one, and not for a table or an earlier statement
+  -- ^ whether that type is generated for this statement, and isn't the one of a table, a function
+  -- or an earlier statement
   }
 
--- | A table with the field of each column. A program that wants its types gets them.
+-- | A table with the field of each column. Its types are only generated if it's listed in
+-- `-- table:`.
 data Table-binding =
   { table: Table
   , fields: List String
   , base: Option String
-  -- ^ what the names of its types begin with
+  -- ^ the start of the names of the types, if they are generated
   , value: String
-  -- ^ and those of its values
+  -- ^ and of the names of the values
   }
 
 data Function-binding =
   { function: Declared
   , field: String
   , gives: List Field
-  -- ^ the columns of its rows, if it gives those
+  -- ^ the columns of its rows, for a table-valued function
   , row: Option String
   }
 
@@ -81,7 +83,7 @@ data Bindings =
   , types: List (Made-type, List String)
   -- ^ each with its constructors
   , named: List (String, String)
-  -- ^ the types that the program has to have, each with something that it's for
+  -- ^ the types that have to be defined in the program, each with a place where it's used
   , statements: List Statement-binding
   }
 
@@ -128,7 +130,7 @@ row-of one = one.row
 function-row: Function-binding -> Option (String, List Field)
 function-row one = option/map (\name -> (name, one.gives)) one.row
 
--- | The record of a function's rows, with the place where the files declare it.
+-- | The record of a function's rows, with the place of its declaration.
 row-place: List Promised -> Function-binding -> Option (String, Place)
 row-place all one = case (one.row, list/find (\its -> its.name == one.function.name) all) of
   (Some name, Some its) -> Some (name, its.place)
@@ -142,7 +144,8 @@ each act all = case all of
     others <- each act rest
     here : others
 
--- | The types that the files name, apart from those that are made and the library's.
+-- | The types that are named in the files, except those that are generated and those of the
+-- library.
 named-types: Source -> List String -> List (String, String)
 named-types source made =
   let
@@ -194,7 +197,7 @@ table-binding wanted table =
     , value = field-name table.name
     }
 
--- | The record of a table's rows, if the program wants its types.
+-- | The record of a table's rows, if its types are generated.
 table-row: Table-binding -> Option (String, List Field)
 table-row binding = case binding.base of
   None -> None
@@ -245,7 +248,7 @@ statement-binding db syntax scope asked =
 left-behind: String -> String
 left-behind name = name <> "() can't be used here, because rows have to be removed from the state if the start of the window moves. Declare it with \"-- window:\", and define a function that removes a row"
 
--- | The line that SQLite's error is about.
+-- | The line of SQLite's error.
 error-line: Asked -> Error -> Nat
 error-line asked failed = case failed of
   Failed known -> case known.offset of
@@ -253,12 +256,12 @@ error-line asked failed = case failed of
     None -> asked.first
   _ -> asked.first
 
--- | What a statement takes, in the order of its parameters.
+-- | The parameters of a statement, in order.
 data Taken =
   { fields: List Field
   , types: List (String, Held)
-  -- ^ for the columns. A parameter whose type isn't clear has the one that its message suggests,
-  -- so that no column is reported for the same reason.
+  -- ^ used for the columns. If the type of a parameter isn't clear, this is the type that's
+  -- suggested in the message, so that no column is reported for the same reason.
   , problems: List String
   }
 
@@ -286,7 +289,8 @@ parameter-field is-one given name found = case (given, found) of
   (_, Ok held) -> Ok (Field { sql = name, field = field-name (bare name), held })
   (_, Err why) -> Err why
 
--- | Columns whose names are the texts of expressions. SQLite doesn't promise to keep those.
+-- | Columns whose names are only the text of an expression. Such a name can be different in another
+-- version of SQLite.
 unnamed: List Field -> List String
 unnamed fields = if list/length fields < 2 then [] else list/filter-map (\one ->
   if is-plain one.sql then None else Some (string/concat-all ["a name is required for column \"", one.sql, "\", as in \"", one.sql, " AS total\""])) fields
@@ -296,10 +300,10 @@ same-field what fields = case fields of
   [] -> []
   one : rest -> (if list/any (\other -> other.field == one.field) rest then [string/concat-all ["two ", what, " would be the field \"", one.field, "\". Give one of them another name"]] else []) <> same-field what rest
 
--- Together
+-- Shared records and repeated names
 
--- | Let statements with the same name for their rows share a record, which is that of a table or
--- of a function if there is one.
+-- | Use one record for all statements with the same name for their rows. If a table or a function
+-- has a record with this name, that one is used.
 share: List (String, List Field) -> List Statement-binding -> (List Statement-binding, List Problem)
 share taken statements = case statements of
   [] -> ([], [])
@@ -320,7 +324,7 @@ alike some others =
 is-alike: (Field, Field) -> Bool
 is-alike (one, other) = one.field == other.field && one.held == other.held
 
--- | Names that two things would have: values, or types with their constructors.
+-- | Names that would be used twice: for values, or for types and constructors.
 repeated: Bool -> List Table-binding -> List String -> List (Made-type, List String) -> List Statement-binding -> List Problem
 repeated is-without tables records types statements =
   let values = (if is-without then ["schema"] else ["schema", "functions"]) <> list/concat-map (\one -> if option/is-some one.base then [one.value <> "-table", one.value <> "-unchanged"] else []) tables

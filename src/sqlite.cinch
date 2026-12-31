@@ -1,6 +1,6 @@
 -- SQLite for Cinch: connections, typed statements, transactions, migrations and backup.
 --
--- Import it as `sqlite`, and the types and constructors that you name without that:
+-- Import the module as `sqlite`, and list the types and constructors to use without a prefix:
 --
 --   import sqlite (Conn, Error, Integer, ReadWrite, Text)
 --   import sqlite as sqlite
@@ -55,7 +55,7 @@ export Row, row/integer, row/real, row/text, row/blob, row/value, row/nullable, 
 export Stored, to-stored, from-stored, stored/typed
 export View, row/text-view, row/blob-view, row/view-length, row/view-byte, row/view-copy
 
--- `sqlite/extend` gives a connection these, and programs import that by itself.
+-- To add these to a connection, import `sqlite/extend` as well, which isn't part of this module.
 export Function, function/function, function/action, function/table-function
 export function/from-aggregate, function/from-window
 export Aggregate, Window, function/aggregate, function/window, function/collation

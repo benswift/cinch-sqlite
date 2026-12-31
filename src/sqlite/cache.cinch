@@ -1,10 +1,11 @@
--- What a connection remembers: the statements that it has compiled, so that each is compiled
--- once, whether it's in a transaction, and which addresses SQLite gets for a program's functions.
+-- The state of a connection: its compiled statements, whether a transaction has begun, and the
+-- addresses that are passed to SQLite for application-defined functions. The statements are stored
+-- in a table, so that each is only compiled once.
 --
--- A slot in use isn't given out again, so a statement can run inside itself. The table is
--- divided into sets of four slots, and a new statement takes the place of the one in its set
--- that was used longest ago. It's memory of SQLite's, because a linear value can only lend
--- out machine words.
+-- A slot that's in use isn't used a second time, so a statement can be run while it's already
+-- running. The table is divided into sets of four slots, and the least recently used statement of a
+-- set is replaced by a new one. The memory is allocated with SQLite, because only machine words can
+-- be borrowed from a linear value.
 
 import data/bytes as bytes
 import data/machine
@@ -17,8 +18,8 @@ import sqlite/ffi as ffi
 export Compiled, address-of, is-new, create, destroy, acquire, release, prepare, compile-raw
 export set-transaction, check-transaction, calls-of
 
--- | A statement in use: its address, its slot or 0 if it has none, and whether it was
--- compiled just now.
+-- | A statement in use: its address, its slot, or 0 if there is none, and whether it has just been
+-- compiled.
 data %1 Compiled
   | MkCompiled I64 I64 Bool
 
@@ -30,11 +31,11 @@ is-new: Ref Compiled -> Bool
 is-new compiled = case compiled of
   MkCompiled _ _ fresh -> copyOut fresh
 
--- The table is a clock, whether a transaction has begun, the addresses, and then 32 sets of
--- four slots. A slot has five words: the statement, the hash and the length of its text, when it
--- was last used, and whether it's in use.
+-- The table contains a clock, whether a transaction has begun, the addresses, and then 32 sets of
+-- four slots. A slot consists of five words: the statement, the hash and the length of its SQL, the
+-- time of its last use, and whether it's in use.
 
--- | Where the slots begin.
+-- | The offset of the first slot.
 slots: I64
 slots = 24
 
@@ -44,8 +45,8 @@ slot-size = 40
 set-size: I64
 set-size = 160
 
--- | An empty table, or 0 if there's no memory for one. `calls` is 0, or the address of what SQLite
--- calls for functions, if that isn't what `sqlite/extend` has.
+-- | An empty table, or 0 if there isn't enough memory. `calls` is the address of the list of
+-- callbacks for functions, or 0 to use those in `sqlite/extend`.
 create: (calls: I64) -> [IO] I64
 create calls = do
   let words = 643
@@ -64,7 +65,8 @@ clear table words at = if at < words then do
     clear table words (wrapping-add-i64 at 1)
   else ()
 
--- | Finalise every statement. None can be in use, because each borrows the connection.
+-- | Finalise every statement. None of them can be in use, because the connection is borrowed for as
+-- long as one is.
 destroy: I64 -> [IO] Unit
 destroy table = do
   finalize-from table 0
@@ -77,15 +79,16 @@ finalize-from table at = if at < 128 then do
     finalize-from table (wrapping-add-i64 at 1)
   else ()
 
--- | Say whether a transaction has begun, and get what it was before.
+-- | Set whether a transaction has begun, and return the previous value.
 set-transaction: (table: I64) -> I64 -> [IO] I64
 set-transaction table begun = do
   before <- ffi/load (wrapping-add-i64 table 8)
   _ <- ffi/store (wrapping-add-i64 table 8) begun
   before
 
--- | After some errors, such as a full disk, SQLite undoes a whole transaction by itself.
--- Anything that the program did next would be outside it and stay, so it fails instead.
+-- | After some errors, such as a full disk, the complete transaction is rolled back by SQLite. Any
+-- later statement would then be run outside of the transaction, and its changes would be kept, so
+-- it's an error.
 check-transaction: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
 check-transaction connection table sql = do
   begun <- ffi/load (wrapping-add-i64 table 8)
@@ -93,7 +96,7 @@ check-transaction connection table sql = do
     committing <- ffi/get-autocommit connection
     if committing == 0 then Ok () else unfit sql "the transaction was rolled back after an earlier error"
 
--- | Find a statement that isn't in use, or compile it.
+-- | Find a compiled statement that isn't in use, or compile one.
 acquire: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Compiled
 acquire connection table sql = do
   _ <-? check-transaction connection table sql
@@ -126,7 +129,8 @@ occupy table slot = do
   _ <- ffi/store (wrapping-add-i64 slot 32) 1
   ()
 
--- | Give a statement back. The values that it was given are dropped.
+-- | Return a statement to the table, and clear the values of its parameters. If there's no slot for
+-- it, it's finalised.
 release: Compiled %1 -> [IO] Unit
 release (MkCompiled statement slot _) =
   if slot == 0 then do
@@ -138,7 +142,7 @@ release (MkCompiled statement slot _) =
       _ <- ffi/store (wrapping-add-i64 slot 32) 0
       ()
 
--- | The slot in a set that holds a statement and isn't in use, or 0.
+-- | The slot in a set that contains the statement and isn't in use, or 0.
 find: I64 -> I64 -> I64 -> String -> I64 -> [IO] I64
 find set key size sql way = if way < 4 then do
     let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
@@ -153,7 +157,7 @@ find set key size sql way = if way < 4 then do
     if same then slot else find set key size sql (wrapping-add-i64 way 1)
   else 0
 
--- | The slot in a set that was used longest ago and isn't in use now, or 0.
+-- | The least recently used slot of a set, apart from those in use, or 0 if there's none left.
 oldest: I64 -> I64 -> I64 -> I64 -> [IO] I64
 oldest set way best since = if way < 4 then do
     let slot = wrapping-add-i64 set (wrapping-mul-i64 way slot-size)
@@ -163,7 +167,8 @@ oldest set way best since = if way < 4 then do
       else oldest set (wrapping-add-i64 way 1) best since
   else best
 
--- | Whether the text at an address is the same, eight bytes at a time and then one.
+-- | Whether the string at an address is the same. Eight bytes at a time are compared, and then the
+-- rest one by one.
 is-same: I64 -> String -> I64 -> I64 -> I64 -> [IO] Bool
 is-same address sql size words word =
   let at = wrapping-mul-i64 word 8
@@ -196,7 +201,8 @@ mix word =
   let spread = wrapping-mul-i64 word (-7046029254386353131)
   in bit-xor-i64 spread (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 spread) 32))
 
--- | Compile one statement. SQLite would ignore a second one, and whatever follows a zero.
+-- | Compile one statement. A second one or a zero byte is an error, because anything after the
+-- first statement or a zero would be ignored by SQLite.
 prepare: (connection: I64) -> String -> [IO] Result Error I64
 prepare connection sql =
   if ffi/has-zero sql then unfit sql "there is a zero byte in the statement" else do
@@ -225,8 +231,8 @@ compile connection sql from end = do
         unfit sql "there is more than one statement"
     else Ok statement
 
--- | Compile the first statement between two addresses, with a zero at the second. The 1 tells
--- SQLite that the statement will be kept for long.
+-- | Compile the first statement between two addresses, with a zero at the second. The 1 is the flag
+-- for a statement that's kept for a long time.
 compile-raw: I64 -> I64 -> I64 -> Bytes -> Bytes -> [IO] I32
 compile-raw connection from end slot rest-slot =
   with-alive slot (with-alive rest-slot

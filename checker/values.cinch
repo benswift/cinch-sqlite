@@ -1,9 +1,9 @@
--- What a value can be.
+-- The types of values.
 
 import data/list as list
 import data/option as option
 import data/string as string
--- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+-- Required for `deriving (Eq, Show)` with the compiler that's written in Cinch
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
@@ -11,7 +11,7 @@ import text/scan as scan
 export Class (..), Held (..), class-name, class-named, class-for, library-class, type-name,
   affinity, is-numeric
 
--- | What a parameter or a column can hold.
+-- | The storage class of a parameter or a column.
 data Class
   | Whole
   | Fraction
@@ -19,14 +19,14 @@ data Class
   | Raw
   | Anything
   | RawWords
-  -- ^ text that the program has as bytes, for a parameter
+  -- ^ a string that's stored as bytes in the program, only for parameters
   deriving (Eq, Show)
 
--- | What a parameter or a column holds, and as what the program has it.
+-- | The type of a parameter or a column, in SQLite and in the program.
 data Held =
   { holds: Class
   , typed: Option String
-  -- ^ one of the program's types, if it isn't the plain one
+  -- ^ the custom type, if there is one
   , nullable: Bool
   }
   deriving (Eq)
@@ -51,15 +51,15 @@ class-named name = case name of
   "UTF8" -> Some RawWords
   _ -> None
 
--- | What SQLite holds for a type: what the file says, what the library's instance does, or what
--- SQLite makes sure of.
+-- | The storage class for a type: the one that's declared in the file, the one of the library's
+-- instance, or the one that's guaranteed by SQLite.
 class-for: Option String -> (said: Option Class) -> (known: Option Class) -> Option Class
 class-for type-of said known = case (said, type-of) of
   (Some holds, _) -> Some holds
   (None, Some name) -> option/or-else (library-class name) known
   (None, None) -> known
 
--- | What SQLite holds for the types of which the library has an instance.
+-- | The storage class for the types with an instance in the library.
 library-class: String -> Option Class
 library-class name = case name of
   "Bool" -> Some Whole
@@ -67,14 +67,14 @@ library-class name = case name of
   "DateTime" -> Some Words
   _ -> None
 
--- | A type for a message.
+-- | A type as it's written in a message.
 type-name: Class -> Option String -> String
 type-name holds type-of = case type-of of
   Some name -> string/concat-all [name, ", which is stored as ", class-name holds]
   None -> class-name holds
 
--- | What SQLite makes of any name for a type, by some letters in it. There's nothing for one
--- like DATE or DECIMAL, which SQLite takes to be for any number.
+-- | The affinity of a type in SQLite, which depends on parts of its name. It's `None` for a name
+-- like DATE or DECIMAL, which stands for any number.
 affinity: String -> Option Class
 affinity name =
   let has part = scan/string-contains part (scan/string-downcase-ascii name)
@@ -84,6 +84,6 @@ affinity name =
     else if has "real" || has "floa" || has "doub" then Some Fraction
     else None
 
--- | Whether SQLite reads a number from a text if it's for this type.
+-- | Whether a string is converted to a number by SQLite for a type with this name.
 is-numeric: String -> Bool
 is-numeric name = not (list/elem (affinity name) [Some Words, Some Raw])

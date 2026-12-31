@@ -1,8 +1,8 @@
 -- Reading the current row of a statement, or the arguments of a function.
 --
--- A row is only lent to the function that reads it, because the next step of the statement
--- replaces it. Each reader checks the storage class first. SQLite would convert the value
--- without a word, and a database can come from elsewhere.
+-- A row is only borrowed by the function that reads it, because it's replaced at the next step of
+-- the statement. The storage class is always checked first. Otherwise the value would be converted
+-- by SQLite without an error, and a database can come from elsewhere.
 
 import data/machine
 import data/result (map)
@@ -15,15 +15,15 @@ import sqlite/value (Blob, Integer, Null, Real, Text, Value, class-name)
 export Row (..), integer, real, text, blob, value, nullable, all-from, unlike
 export View, text-view, blob-view, view-length, view-byte, view-copy
 
--- | What the readers take values from.
+-- | The source of the values: a row, or the arguments of a function.
 data Row
   | MkRow I64
-  -- ^ the current row of a statement in use. Only `sqlite/statement` makes one.
+  -- ^ the current row of a statement in use. It's only created in `sqlite/statement`.
   | MkArguments I64 I32
-  -- ^ the arguments of a function that SQLite calls: where they are, and how many. Only
-  -- `sqlite/function` makes one.
+  -- ^ the arguments of an application-defined function: their address and their number. It's only
+  -- created in `sqlite/function`, `sqlite/extend` and `checker/stand-ins`.
 
--- | The columns of a row count from zero, and so do arguments.
+-- | The columns of a row are numbered from 0, and so are arguments.
 integer: Ref Row -> I32 -> [IO] Result Error I64
 integer row column = do
   kind <- kind-of row column
@@ -32,8 +32,8 @@ integer row column = do
       Ok found
     else mismatch row column kind "INTEGER"
 
--- | A whole number that a REAL holds exactly is accepted too. SQLite's sums and the like can
--- give either.
+-- | An INTEGER from -2^53 to 2^53 is accepted too, because the result of a sum and the like can be
+-- either, and these numbers are exact as an F64.
 real: Ref Row -> I32 -> [IO] Result Error F64
 real row column = do
   kind <- kind-of row column
@@ -69,7 +69,7 @@ blob row column = do
       Ok raw
     else mismatch row column kind "BLOB"
 
--- | Whatever a column holds.
+-- | The value of a column, whatever its storage class.
 value: Ref Row -> I32 -> [IO] Result Error Value
 value row column = do
   kind <- kind-of row column
@@ -87,7 +87,7 @@ value row column = do
       map (\raw -> Blob raw) found
     else Ok Null
 
--- | What a column holds unless that's NULL, as in `nullable text row 2`.
+-- | The value of a column, or `None` if it's NULL, as in `nullable text row 2`.
 nullable: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (Option a)
 nullable read row column = do
   kind <- kind-of row column
@@ -95,8 +95,8 @@ nullable read row column = do
     found <- read row column
     map (\known -> Some known) found
 
--- | What a row has from one column on, or what a function gets from one argument on, as in
--- `all-from text row 1`.
+-- | The values of a row from the given column on, or the arguments of a function from the given
+-- position on, as in `all-from text row 1`.
 all-from: forall a. (Ref Row -> I32 -> [IO] Result Error a) -> Ref Row -> I32 -> [IO] Result Error (List a)
 all-from read row column = do
   count <- width row
@@ -114,8 +114,8 @@ width row = case row of
   MkRow statement -> ffi/column-count (copyOut statement)
   MkArguments _ count -> copyOut count
 
--- Where a value is. SQLite says how long a text or a blob is in the form that the call before
--- asked for, so the address comes first.
+-- The address and the length of a value. The length is that of the form that was requested last, a
+-- string or a blob, so the address has to be requested first.
 
 kind-of: Ref Row -> I32 -> [IO] I32
 kind-of row column = case row of
@@ -161,7 +161,7 @@ size-in row column = case row of
     found <- argument (copyOut start) column
     ffi/value-bytes found
 
--- | The address of one of the values that SQLite gives a function.
+-- | The address of one of the values that are passed to a function by SQLite.
 argument: I64 -> I32 -> [IO] I64
 argument start at = ffi/load (wrapping-add-i64 start (wrapping-mul-i64 (i32-to-i64 at) 8))
 
@@ -185,7 +185,7 @@ name-of row column = case row of
     ffi/text-at address
   MkArguments _ _ -> Some (string/from-i64 (wrapping-add-i64 (i32-to-i64 column) 1))
 
--- | The error for a value that has the right storage class, and isn't one of a type.
+-- | The error for a value of the right storage class that isn't valid for a type.
 unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
 unlike row column wanted = do
   kind <- kind-of row column
@@ -193,7 +193,7 @@ unlike row column wanted = do
 
 -- Reading in place
 
--- | A text or a blob where SQLite has it. The region is that of the row, so it can't be kept
+-- | A string or a blob in SQLite's memory. The region is that of the row, so a view can't be stored
 -- for longer.
 data View (r: Region)
   | MkView I64 I64
@@ -216,11 +216,11 @@ blob-view row column = do
       Ok (MkView address (i32-to-i64 size))
     else mismatch row column kind "BLOB"
 
--- | How many bytes there are.
+-- | The length in bytes.
 view-length: forall (r: Region). View r -> I64
 view-length (MkView _ size) = size
 
--- | One byte, or none beyond the end.
+-- | One byte, or `None` beyond the end.
 view-byte: forall (r: Region). View r -> I64 -> [IO] Option I64
 view-byte (MkView address size) at =
   if 0 <= at && at < size then do

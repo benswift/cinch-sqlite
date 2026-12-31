@@ -1,13 +1,13 @@
--- The words of an SQL statement.
+-- The tokens of an SQL statement.
 --
--- This only tells names, numbers, texts and signs from each other, leaves out comments, and
--- divides a script into statements. `checker/parse` puts them together as SQLite does.
+-- Here, names, numbers, strings and operators are only told apart. Comments are left out, and a
+-- script is split into statements. The tokens are parsed in `checker/parse`, as in SQLite.
 
 import data/char as char
 import data/list as list
 import data/option as option
 import data/string as string
--- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+-- Required for `deriving (Eq, Show)` with the compiler that's written in Cinch
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
@@ -17,22 +17,22 @@ export Piece (..), pieces-of, line-in
 
 data Kind
   | Word
-  -- ^ a keyword or a name, as it's written
+  -- ^ a keyword or a name, as written
   | Quoted
   -- ^ a name in quotes, without them
   | Number
   | Decimal
   -- ^ a number with a point or an exponent
   | Text
-  -- ^ without its quotes, and so is a blob
+  -- ^ a string without its quotes, which are also left out for a blob
   | Blob
   | Parameter
-  -- ^ with what's before its name, as in `:id`
+  -- ^ with the sign before its name, as in `:id`
   | Sign
   -- ^ an operator, a bracket or a comma
   deriving (Eq, Show)
 
--- | The offsets count characters.
+-- | The offsets are in characters.
 data Token = { kind: Kind, text: String, start: Nat, end: Nat }
 
 data State
@@ -45,8 +45,8 @@ data State
 tokens: String -> List Token
 tokens sql = list/reverse (scan-from Between 0 (string/unpack sql) [])
 
--- | Go on from an offset, with the characters that are left. The tokens found so far are
--- backwards, and so are the characters of the one that has begun.
+-- | Continue at an offset, with the remaining characters. The tokens found so far are in reverse
+-- order, and so are the characters of the current one.
 scan-from: State -> Nat -> List Char -> List Token -> List Token
 scan-from state at left found = case left of
   [] -> case state of
@@ -61,7 +61,7 @@ scan-from state at left found = case left of
         else begin at c rest (token kind start at so-far : found)
     Enclosed kind start close so-far ->
       if c /= close then scan-from (Enclosed kind start close (c : so-far)) (at + 1) rest found else case rest of
-        -- A quote inside is written twice
+        -- A quote inside is doubled
         d : more | d == close && close /= ']' -> scan-from (Enclosed kind start close (c : so-far)) (at + 2) more found
         _ -> scan-from Between (at + 1) rest (token kind start (at + 1) so-far : found)
     Line -> scan-from (if c == '\n' then Between else Line) (at + 1) rest found
@@ -69,7 +69,7 @@ scan-from state at left found = case left of
       d : more | c == '*' && d == '/' -> scan-from Between (at + 2) more found
       _ -> scan-from Block (at + 1) rest found
 
--- | What the character at an offset starts.
+-- | Start a token or a comment with the character at an offset.
 begin: Nat -> Char -> List Char -> List Token -> List Token
 begin at c rest found =
   let next = list/head rest
@@ -113,14 +113,14 @@ token kind start end backwards = Token
   { kind = if kind == Number && is-decimal backwards then Decimal else kind
   , text = string/pack (list/reverse backwards), start, end }
 
--- | Whether a number has a point or an exponent. One in hexadecimal digits can have an e.
+-- | Whether a number contains a point or an exponent. In a hexadecimal number, an e is a digit.
 is-decimal: List Char -> Bool
 is-decimal digits = list/elem '.' digits || (not (is-hexadecimal digits) && (list/elem 'e' digits || list/elem 'E' digits))
 
 is-hexadecimal: List Char -> Bool
 is-hexadecimal digits = list/elem 'x' digits || list/elem 'X' digits
 
--- | Whether a token is a keyword, given in capitals.
+-- | Whether a token is this keyword, which has to be passed in capitals.
 is-word: String -> Token -> Bool
 is-word keyword one = one.kind == Word && scan/string-upcase-ascii one.text == keyword
 
@@ -133,7 +133,8 @@ is-sign text one = one.kind == Sign && one.text == text
 is-literal: Token -> Bool
 is-literal one = list/elem one.kind [Number, Decimal, Text, Blob]
 
--- | The name that a token can be, in lower case. SQLite's names don't differ by case.
+-- | The name for a token in lower case, or `None` if it can't be a name. Names aren't
+-- case-sensitive in SQLite.
 named: Token -> Option String
 named one = case one.kind of
   Word -> Some (scan/string-downcase-ascii one.text)
@@ -142,14 +143,14 @@ named one = case one.kind of
 
 -- Scripts
 
--- | A statement of a script, and the line on which it begins.
+-- | A statement of a script, with the line on which it starts.
 data Piece = { line: Nat, tokens: List Token }
 
 pieces-of: String -> List Piece
 pieces-of sql = divided sql (tokens sql) []
 
--- | Divide the words of a script into statements. In a trigger, a semicolon ends one of its own
--- statements, unless END is before it and another semicolon before that.
+-- | Split the tokens of a script into statements. In a trigger, a semicolon is the end of one of
+-- the statements inside it, unless there's an END before it and another semicolon before that.
 divided: String -> List Token -> List Token -> List Piece
 divided sql left backwards = case left of
   [] -> piece sql backwards
@@ -162,7 +163,7 @@ piece sql backwards = case list/reverse backwards of
   [] -> []
   first : rest -> [Piece { line = line-in sql first, tokens = first : rest }]
 
--- | The line that a token of a script is on.
+-- | The line of a token in a script.
 line-in: String -> Token -> Nat
 line-in sql one = list/foldl (\total c -> if c == '\n' then total + 1 else total) 1 (string/unpack (string/slice sql 0 one.start))
 

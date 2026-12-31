@@ -1,6 +1,6 @@
--- The file that the compiler reads: a JSON object with a list for each table of facts in
--- `sqlite/catalog`. Each fact is on a line of its own, so that a change to a statement is a
--- change to its lines.
+-- The file that's read by the compiler: a JSON object with a list for each table of facts in
+-- `sqlite/catalog`. Each fact is on a line of its own, so that only the lines of a statement change
+-- with the statement.
 
 import algebra/semigroup
 import data/json (JBool, JNum, JObj, JObjEnd, JStr, Json)
@@ -49,7 +49,8 @@ render version schema migrations bindings =
         ]) ",\n"
     , "\n}\n"]
 
--- | What a snapshot has in it if this version of SQLite made it.
+-- | The part of a snapshot by which it's recognised that it was written with this version of
+-- SQLite.
 made-with: (version: String) -> String
 made-with version = string/concat-all ["\"sqlite_version\":", json/print (JStr version)]
 
@@ -123,7 +124,7 @@ index-fact table one =
 part-facts: Index -> List (List (String, Json))
 part-facts index = map (part-fact index) (list/indexed index.parts)
 
--- | An expression has no column name.
+-- | The name of the column is empty for an expression.
 part-fact: Index -> (Nat, Part) -> List (String, Json)
 part-fact index (at, part) =
   [("index_name", JStr index.name)

@@ -1,4 +1,4 @@
--- What SQLite can store.
+-- The values that can be stored in SQLite.
 
 import data/bytes as bytes
 import data/machine
@@ -16,8 +16,8 @@ data Value
   | Text String
   | Blob Bytes
   | Utf8 Bytes
-  -- ^ text as bytes, for writing only, which saves a copy. SQLite doesn't check that it's
-  -- UTF-8, and gives it back as `Text`.
+  -- ^ a string as bytes, for writing only, which saves a copy. The bytes aren't checked to be valid
+  -- UTF-8, and the value is read as `Text`.
 
 instance Eq Value
   (==) one other = case (one, other) of
@@ -39,13 +39,13 @@ instance Show Value
     Blob raw -> string/concat-all ["a blob of ", show (bytes/len raw), " bytes"]
     Utf8 raw -> string/concat-all ["a string of ", show (bytes/len raw), " bytes"]
 
--- | A value that can be missing, as in `or-null Text person.nick`.
+-- | A value or NULL, as in `or-null Text person.nick`.
 or-null: forall a. (a -> Value) -> Option a -> Value
 or-null as-value one = case one of
   Some known -> as-value known
   None -> Null
 
--- | The name of a storage class, from the number that SQLite gives it.
+-- | The name of a storage class, from its number in SQLite.
 class-name: I32 -> String
 class-name kind =
   if kind == 1 then "INTEGER"

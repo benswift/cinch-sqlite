@@ -1,7 +1,8 @@
--- What a statement gives, worked out from its tables up.
+-- The results of a statement, inferred from its tables upwards.
 --
--- An expression has what its parts can be to go by, and what the conditions around it say of
--- its columns. What can't be told is unknown, and never a guess.
+-- The possible values of an expression are inferred from those of its parts, and from the
+-- conditions that apply to its columns. If something can't be inferred, it's unknown, and never a
+-- guess.
 
 import algebra/semigroup
 import data/list as list
@@ -43,13 +44,13 @@ export outermost, given-by
 export value-of, values-in, with-tables, clauses-of, in-brackets, width, item-width, changed,
   returning
 
--- | What's known of an expression. A depth of 0 stands for a query that can't be told.
+-- | What's known about an expression. A depth of 0 stands for an unknown query.
 data About =
   { value: Possible
   , needs: List Fact
-  -- ^ what's known of columns if it isn't NULL
+  -- ^ what's known about columns if it isn't NULL
   , yes: List Fact
-  -- ^ if it's true
+  -- ^ the same if it's true
   , no: List Fact
   -- ^ and if it's false
   , ties: List Tie
@@ -58,15 +59,14 @@ data About =
   , parts: List About
   -- ^ the values of a row
   , steady: Bool
-  -- ^ whether it's always the same for the same rows, with nothing in it that changes how it's
-  -- compared
+  -- ^ whether it's always the same for the same rows, and there's no COLLATE in its parts
   , reads: List (Nat, Nat)
-  -- ^ the sources whose columns are in it, by the depth of a query and the place there
+  -- ^ the sources whose columns are in it, by the depth of a query and the position there
   , owners: List Nat
-  -- ^ the depths of the queries whose rows an aggregate in it takes together
+  -- ^ the depths of the queries whose rows are aggregated in it
   }
 
--- | A value that says nothing of any column.
+-- | A value from which nothing follows for any column.
 plain: Possible -> List About -> About
 plain value parts = About
   { value, needs = [], yes = [], no = [], ties = [], side = no-side, parts = [], steady = list/all (\one -> one.steady && not one.side.chosen) parts
@@ -76,7 +76,7 @@ plain value parts = About
 strict: Possible -> List About -> About
 strict value parts = needing value parts parts
 
--- | A value that's NULL if one of the first list is.
+-- | A value that's NULL if one in the first list is.
 needing: Possible -> List About -> List About -> About
 needing value needed parts =
   let needs = list/foldl (\so-far one -> both so-far one.needs) [] needed
@@ -109,7 +109,7 @@ about scope expr = case expr of
       wanted = about scope pattern
       parts = [value, wanted] <> list/map (\each -> about scope each) escape
     in if how == "like" || how == "glob" then flipped-if negated (strict (compared (values-of parts)) parts)
-      -- `a REGEXP b` calls `regexp(b, a)`
+      -- `a REGEXP b` is a call of `regexp(b, a)`
       else case declared-as scope.schema.functions how of
         Some its -> let found = own-call its [wanted, value] parts in if negated then unary "not" expr found else found
         None -> plain (unknown "the result depends on the module of a virtual table") parts
@@ -142,18 +142,18 @@ about scope expr = case expr of
     in About { ..strict (Possible { ..nothing, null = list/any (\one -> one.value.null) parts }) parts, parts }
   Strange -> About { ..plain (unknown "part of the expression isn't recognised") [], steady = False, reads = [somewhere], owners = 0 : list/map (\one -> one.depth) scope.levels }
 
--- | A source that can't be told.
+-- | An unknown source.
 somewhere: (Nat, Nat)
 somewhere = (0, 0)
 
--- | What a query inside of an expression has to do with those around it. If it doesn't use
--- their columns, SQLite only runs it once.
+-- | The relation between a subquery and the queries around it. If none of their columns are used in
+-- it, it's only run once.
 from-rows: Option Shown -> About
 from-rows found = case found of
   None -> plain nothing []
   Some its -> About { ..plain nothing [], steady = its.steady || list/is-empty its.reads, reads = its.reads, owners = its.owners }
 
--- | The value of a query in brackets, which is that of its first row.
+-- | The value of a subquery in an expression, which is that of its first row.
 first-value: Shown -> Possible
 first-value found = case found.columns of
   [(_, value)] -> Possible { ..value, null = value.null || not found.some }
@@ -172,7 +172,7 @@ named scope name = case meaning scope.levels name of
 lost: About
 lost = About { ..plain (unknown "its origin isn't clear") [], reads = [somewhere] }
 
--- | The first of some columns that isn't NULL, which is usually the only one.
+-- | The value of the first of these columns that isn't NULL. There is usually only one.
 from-positions: Scope -> List Position -> About
 from-positions scope positions =
   let
@@ -188,15 +188,15 @@ from-positions scope positions =
     , steady = list/all (\one -> option/maybe False (\seen -> seen.relation.steady) (source-at scope.levels one)) positions
     , reads = list/nub (map (\one -> (one.level, one.source)) positions), owners = [] }
 
--- | A value that can be a column on one side of a comparison. What its table says of it counts
--- there, also for what a subquery gives.
+-- | One side of a comparison, which can be a column. The declaration in its table applies then,
+-- also to the result of a subquery.
 side-of: Scope -> Option Position -> Possible -> Side
 side-of scope column value =
   let stored = and-then (\(name, one) -> and-then (\table -> option/map (\found -> (table, found)) (schema/column-named table one)) (schema/table-named scope.schema name)) value.origin
   in case (stored, value.origin) of
     (Some (table, one), _) | not one.numbers-rows -> Side
       { column, collation = Some (scan/string-downcase-ascii one.collation), chosen = False, numeric = schema/is-for-numbers table one }
-    -- The number of a row says nothing of texts
+    -- There is no collation for a rowid
     (_, Some _) -> Side { ..no-side, column, numeric = True }
     _ -> Side { column, collation = Some "", chosen = False, numeric = True }
 
@@ -204,7 +204,8 @@ unary: String -> Expr -> About -> About
 unary sign expr one = case (sign, expr) of
   ("-", Literal kind written) | kind == Number -> plain (negative written) []
   ("-", _) -> strict (minus (whole-from 0 0) one.value) [one]
-  -- Another TEXT could make the same text of several numbers in the column
+  -- In a comparison with TEXT, different numbers in the column could be converted to the same
+  -- string
   ("+", _) -> About { ..one, value = Possible { ..one.value, origin = None }, side = Side { ..one.side, column = None, numeric = False } }
   ("not", _) -> About { ..plain (compared [one.value]) [one], needs = one.needs, yes = one.no, no = one.yes }
   ("~", _) -> strict (bits "~" one.value one.value) [one]
@@ -238,8 +239,8 @@ binary sign one other =
     "->>" -> together (\x y -> option/maybe (unknown "") (\(value, _) -> value) (scalar "->>" [x, y]))
     _ -> if list/elem sign ["&", "|", "<<", ">>"] then together (bits sign) else plain (unknown "the result type of this operator isn't known") [a, b]
 
--- | `a = b`, which says that neither is NULL. If they're rows, then one that differs can
--- still have a NULL somewhere else.
+-- | `a = b`, from which it follows that neither is NULL. If two row values aren't equal, there can
+-- still be a NULL in one of them.
 equal: (Expr, About) -> (Expr, About) -> About
 equal (one, a) (other, b) =
   let
@@ -247,13 +248,13 @@ equal (one, a) (other, b) =
     no = if is-vector one || is-vector other then [] else both a.needs b.needs
   in About { ..plain (compared [a.value, b.value]) [a, b], needs = common yes no, yes, no, ties = ties-of False a b }
 
--- | What two equal things say of the columns on either side, with whether a NULL is equal to
--- another. Rows are equal if each pair of their values is.
+-- | What follows for the columns on either side if two things are equal. `has-nulls` is whether a
+-- NULL is equal to another. Row values are equal if each pair of their values is.
 ties-of: Bool -> About -> About -> List Tie
 ties-of has-nulls one other = if list/is-empty one.parts && list/is-empty other.parts then pair-ties has-nulls one other
   else list/concat (list/zip-with (pair-ties has-nulls) one.parts other.parts)
 
--- | A COLLATE on one side comes first, and then what the left side says.
+-- | A COLLATE on one side applies first, and then the collation of the left side.
 pair-ties: Bool -> About -> About -> List Tie
 pair-ties has-nulls one other =
   let
@@ -262,7 +263,7 @@ pair-ties has-nulls one other =
     collation = option/from "binary" (if a.chosen || (option/is-some a.collation && not b.chosen) then a.collation else b.collation)
   in column-ties has-nulls collation one other <> column-ties has-nulls collation other one
 
--- | What the column on one side is equal to, if that's always the same.
+-- | The value that's equal to the column on one side, if it's always the same.
 column-ties: Bool -> String -> About -> About -> List Tie
 column-ties has-nulls collation one other = case one.side.column of
   Some column | other.steady && not (list/elem somewhere other.reads) -> [Tie
@@ -294,7 +295,7 @@ alike (one, a) (other, b) =
     no = both (if is-null other then a.needs else []) (if is-null one then b.needs else [])
   in About { ..plain truth [a, b], yes, no, ties = if is-truth other then [] else ties-of True a b }
 
--- | Whether an `IS` before this only asks if something is true, or false.
+-- | Whether an `IS` before this is only a test for true or false.
 is-truth: Expr -> Bool
 is-truth expr = case expr of
   Named [name] -> name == "true" || name == "false"
@@ -310,8 +311,8 @@ among a all =
     needs = if is-empty then [] else a.needs
   in About { ..found, needs, yes = a.needs, no = if is-empty then [] else list/foldl (\so-far one -> both so-far one.needs) needs all }
 
--- | What a comparison says of an expression. A column isn't more than another INTEGER can be,
--- if it's a number itself, because then SQLite compares numbers.
+-- | The facts that follow from a comparison for an expression. The range of an INTEGER on the other
+-- side is only applied to a column that's a number itself, because only then are numbers compared.
 bounded: Expr -> About -> Option Int -> Option Int -> List Fact
 bounded expr one low high = case expr of
   Named _ | list/all (\class -> class == Whole || class == Fraction) (classes one.value) -> map (\its -> Fact { ..its, low, high }) one.needs
@@ -333,8 +334,8 @@ is-null expr = case expr of
   Null -> True
   _ -> False
 
--- | The conditions and the results of a CASE, with whether each is a result. In a result, its
--- own condition is true, and those before it aren't.
+-- | The conditions and the results of a CASE, each with whether it's a result. In a result, its own
+-- condition is true, and those before it aren't.
 chosen: Scope -> List About -> List (Expr, Expr) -> List Expr -> List (Bool, About)
 chosen scope operand branches otherwise = case branches of
   [] -> case otherwise of
@@ -381,7 +382,7 @@ called scope call =
             found = needing value (list/take count arguments) parts
           in About { ..found, steady = found.steady && is-steady call.function }
 
--- | A call of a function that the program has.
+-- | A call of an application-defined function.
 own-call: Declared -> List About -> List About -> About
 own-call one arguments parts =
   let
@@ -389,7 +390,8 @@ own-call one arguments parts =
     found = needing (by-declaration one (values-of arguments)) strict parts
   in About { ..found, steady = found.steady && one.is-pure }
 
--- | What a function gives that only tells SQLite how often something is true.
+-- | The result of a function that's only a hint for the query planner, about how often something is
+-- true.
 expected: About -> About
 expected one = About { ..one, side = no-side, steady = one.steady && not one.side.chosen }
 
@@ -404,7 +406,8 @@ together scope name is-whole arguments parts =
       _ -> True
   in About { ..found, value = option/from (unknown (string/concat-all ["the result type of ", name, " isn't known"])) (of-group scope is-empty name arguments), owners = list/nub (owners <> found.owners) }
 
--- | What an aggregate gives, SQLite's or the program's, with whether there can be no row.
+-- | The result of an aggregate, SQLite's own or an application-defined one. `is-empty` is whether
+-- there can be no rows for it.
 of-group: Scope -> Bool -> String -> List About -> Option Possible
 of-group scope is-empty name arguments = case declared-as scope.schema.functions name of
   Some its -> Some (by-declaration its (values-of arguments))
@@ -413,12 +416,13 @@ of-group scope is-empty name arguments = case declared-as scope.schema.functions
 owners-of: List Level -> List (Nat, Nat) -> List Nat
 owners-of levels reads = case levels of
   _ | list/is-empty reads -> [list/length-nat levels]
-  -- With no query around this one, a column that can't be told is still from here
+  -- With no query around this one, an unknown column is still from here
   [only] -> [only.depth]
   _ -> if list/elem somewhere reads then 0 : map (\one -> one.depth) levels
     else [list/foldl (\so-far (one, _) -> if one > so-far then one else so-far) 0 reads]
 
--- | The innermost query for one of its aggregates, which only works on rows that are there.
+-- | The innermost query for the parts of an aggregate, which are only evaluated for rows that
+-- exist.
 present: List Level -> List Level
 present levels = case levels of
   level : around -> Level { ..level, absent = None } : around
@@ -440,24 +444,24 @@ text-of expr = case expr of
 
 -- Queries
 
--- | What a query gives.
+-- | The result of a query.
 data Shown =
   { columns: List (Option String, Possible)
   , complete: Bool
-  -- ^ whether it's clear how many columns there are
+  -- ^ whether the number of columns is known
   , some: Bool
   -- ^ whether there's always a row
   , keys: List (List Unique)
-  -- ^ what tells the rows apart
+  -- ^ the keys, which are unique for each row
   , steady: Bool
   -- ^ whether it's always the same for the same rows of the queries around it
   , reads: List (Nat, Nat)
-  -- ^ the sources of those whose columns it uses
+  -- ^ the sources in those queries whose columns are used in it
   , owners: List Nat
-  -- ^ the depths of those whose rows an aggregate in it takes together
+  -- ^ the depths of those queries whose rows are aggregated in it
   }
 
--- | There's nothing as long as no row is known of a table that this reads from.
+-- | The result of a query, or `None` as long as no row is known of a table in it.
 rows: Scope -> Select -> Option Shown
 rows scope select =
   let
@@ -467,7 +471,7 @@ rows scope select =
     [] -> None
     (_, first) : others -> Some (limited select.limit (list/foldl (\so-far (how, one) -> combined how so-far one) first others))
 
--- | What each column of a query can be, as far as it's clear.
+-- | The possible values of each column of a query, as far as they are known.
 values-in: Scope -> Select -> List Possible
 values-in scope select = option/maybe [] (\found -> values-of-rows found) (rows scope select)
 
@@ -498,9 +502,9 @@ combined how one other =
     , keys = list/filter list/is-empty fewer, steady = one.steady && other.steady
     , reads = list/nub (one.reads <> other.reads), owners = list/nub (one.owners <> other.owners) }
 
--- | What EXCEPT keeps of its left side. In a query around it, SQLite makes a REAL of an
--- INTEGER if the column on the right is one. There it also says that the value comes from the
--- column on the right.
+-- | The possible values after an EXCEPT, which are from its left side. In a query around it, an
+-- INTEGER is converted to a REAL by SQLite if the column on the right is a REAL. There, the column
+-- on the right is also reported as the origin of the value.
 kept: Possible -> Possible -> Possible
 kept one other =
   let from = if one.origin == other.origin then one.origin else None
@@ -519,7 +523,7 @@ limited limit found =
     { ..found, some = found.some && (list/is-empty limit || (list/length limit == 1 && option/maybe False (\number -> number > 0) count))
     , keys = if is-single then [[]] else found.keys, steady = found.steady && is-fixed }
 
--- | An INTEGER that the statement has by itself.
+-- | The value of an expression that's only an INTEGER literal.
 written-number: Expr -> Option Int
 written-number expr = case expr of
   Literal kind written | kind == Number -> option/map (\(low, _) -> low) (literal kind written).whole
@@ -536,8 +540,8 @@ arm-rows scope is-alone order arm = if not (list/is-empty arm.values) then Some 
       <> (if is-alone then list/map (\one -> about parts.later one) order else []) <> list/concat-map (\(_, window) -> window-parts parts.later window) arm.windows
     all = plain nothing (map from-source sources <> parts.filter <> map (\(_, one) -> one) parts.joins <> map (\(_, one) -> one) results <> others)
     is-lone = list/is-empty arm.groups && list/elem depth all.owners
-    -- One in a WHERE doesn't take the rows together. It's a mistake, though SQLite can leave out
-    -- that part before it notices.
+    -- With an aggregate in a WHERE clause, the rows aren't aggregated. It's an error, although the
+    -- part of the condition with the aggregate can be left out by SQLite before the error is found.
     owners = (plain nothing (map (\(_, one) -> one) results)).owners
     is-certain = list/is-empty arm.groups && list/elem depth owners && not (list/elem 0 owners)
     without = Scope { ..parts.inside, levels = absent sources parts.inside.levels }
@@ -548,8 +552,7 @@ arm-rows scope is-alone order arm = if not (list/is-empty arm.values) then Some 
     , keys = if is-certain then [[]] else told-apart parts arm (map (\(_, one) -> one) results), steady = all.steady
     , reads = list/filter (\(one, _) -> one < depth) all.reads, owners = list/filter (\one -> one < depth) all.owners })
 
--- | What tells the rows of an arm apart if they aren't taken together, by the places of its
--- results.
+-- | The keys of an arm's rows if they aren't aggregated, by the positions of its results.
 told-apart: Opened -> Arm -> List About -> List (List Unique)
 told-apart parts arm results =
   let
@@ -559,19 +562,20 @@ told-apart parts arm results =
     is-whole = \some -> list/all (\place -> list/elem place some) parts.found.places
     groups = list/map (\one -> about parts.later one) arm.groups
     is-one one = has-one-value level parts.ties found one
-    -- Those that are the same in every row tell nothing apart
+    -- Results that are the same in every row are left out of a key
     apart some = option/to-list (placed results (map (\one -> option/map (\column -> (column, key-part one)) one.side.column) some))
-    -- If an outer join leaves a source out, that's one more row, with NULL in all columns of a key
+    -- If a source is without a row in an outer join, there's one more row, with NULL in all columns
+    -- of a key
     from-source = \(at, seen) -> if not (is-whole (settled-with [at])) then [] else
       list/filter-map (\key -> if list/is-empty key && not (list/is-empty seen.pads) then None
         else placed results (map (\part -> Some (Position { level = level.depth, source = at, column = part.place }, part)) key)) seen.relation.keys
   in if is-whole found then [[]]
-    -- A number alone would be the place of a result
+    -- A number by itself would be the position of a result
     else if not (list/is-empty groups) then apart (list/filter (\one -> list/is-empty one.reads || not (is-one one)) groups)
     else (if arm.distinct && list/all option/is-some parts.items then apart (list/filter (\one -> not (is-one one)) results) else [])
       <> list/concat-map from-source (list/indexed level.sources)
 
--- | An arm of a query with what's known in each part of it.
+-- | An arm of a query, with what's known in each part of it.
 data Opened =
   { found: Joined
   , level: Level
@@ -579,12 +583,12 @@ data Opened =
   , filter: List About
   , ties: List Tie
   , certain: Bool
-  -- ^ whether there's always a row, if no aggregate takes them together
+  -- ^ whether there's always a row, if the rows aren't aggregated
   , inside: Scope
-  -- ^ where its conditions are true
+  -- ^ the scope in which the conditions are true
   , items: List (Option (List (Option String, About)))
   , later: Scope
-  -- ^ for the clauses that can use the names of its results
+  -- ^ the scope for the clauses in which the names of the results can be used
   }
 
 opened: Scope -> Arm -> Opened
@@ -608,7 +612,8 @@ opened scope arm =
 has-frame: (String, Window) -> Bool
 has-frame (_, window) = window.framed
 
--- | A query where its conditions are true, and what they make equal.
+-- | The scope of a query in which its conditions are true, and the equal values that follow from
+-- them.
 conditioned: Scope -> Joined -> List About -> List (Nat, About) -> (Scope, List Tie)
 conditioned open found filter joins =
   let
@@ -623,14 +628,14 @@ conditioned open found filter joins =
       [] -> []
   in (Scope { ..open, levels }, ties)
 
--- | Whether an expression has the same value in every row that a query gives, with some sources
--- settled.
+-- | Whether an expression has the same value in every row of a query, with some sources settled.
 has-one-value: Level -> List Tie -> List Nat -> About -> Bool
 has-one-value level ties found one =
   (one.steady && list/all (\(depth, place) -> depth /= 0 && (depth /= level.depth || list/elem place found)) one.reads)
     || option/maybe False (\column -> is-tied level ties found [] column (key-part one)) one.side.column
 
--- | A column that SQLite tells rows apart by. It takes all that are NULL together.
+-- | A column by which rows are compared in GROUP BY and DISTINCT. There, a NULL is equal to
+-- another.
 key-part: About -> Unique
 key-part one = Unique
   { place = and-then own-place one.side.column, collation = if one.value.words then option/or-else one.side.collation (Some "binary") else None, nullable = False }
@@ -668,7 +673,7 @@ aliases-of one found = case (alias-of one, found) of
   (Some name, Some [(_, its)]) -> [(name, its.value)]
   _ -> []
 
--- | The columns that a part of a result list gives, if it's clear how many there are.
+-- | The columns for a part of a result list, if their number is known.
 item: Scope -> Item -> Option (List (Option String, About))
 item scope one =
   let all = \columns -> map (\(name, positions) -> (name, from-positions scope positions)) columns
@@ -677,17 +682,18 @@ item scope one =
     All -> option/map all (and-then every-column (list/head scope.levels))
     AllOf table -> option/map all (and-then (\level -> own-columns level table) (list/head scope.levels))
 
--- | How many columns a part of a result list gives.
+-- | The number of columns for a part of a result list, if it's known.
 item-width: Scope -> Item -> Option Nat
 item-width scope one = option/map list/length-nat (item scope one)
 
--- | What `*` gives, if it's known.
+-- | The columns for `*`, if they are known.
 every-column: Level -> Option (List (Option String, List Position))
 every-column level =
   if level.clear && list/all (\seen -> seen.relation.complete || not (list/is-empty seen.relation.cells)) level.sources then Some level.star else None
 
--- | The name that a column has for the query around it. That of a longer expression is its
--- text, and SQLite makes up a name instead of `true`.
+-- | The name of a column in the query around this one. A longer expression has none, because its
+-- name is only its text, and neither have the aliases `true` and `false`, for which another name is
+-- generated by SQLite.
 label: Expr -> List String -> Option String
 label expr name = case (name, expr) of
   ([given], _) -> if given == "true" || given == "false" then None else Some given
@@ -715,7 +721,8 @@ row-of scope row = list/map (\one -> about scope one) row
 
 -- Sources
 
--- | The sources of a FROM. The first has a place among all of those of a query.
+-- | The sources of a FROM clause. `start` is the position of the first one among all sources of a
+-- query.
 joined: Scope -> Nat -> Nat -> List (Join, Source) -> Joined
 joined scope depth start from = list/foldl (\so-far (join, source) ->
   let at = start + list/length-nat so-far.sources in beside at join so-far (one-source scope depth at source)) no-sources from
@@ -728,7 +735,7 @@ one-source scope depth at source = case source of
   Group inside alias ->
     let
       all = joined scope depth at inside
-      -- SQLite puts shared columns first here, and some of the others can come twice
+      -- Here, shared columns come first in SQLite, and some of the others can appear twice
       is-plain = list/all (\(join, _) -> not join.natural && list/is-empty join.using) inside
       star = if is-plain then all.star else []
     in Joined { ..all, star, clear = all.clear && is-plain, groups = map (\name -> (name, star)) alias <> all.groups }
@@ -736,14 +743,14 @@ one-source scope depth at source = case source of
 called-by: List String -> List String -> String
 called-by name alias = option/from "" (option/or-else (list/head alias) (list/last name))
 
--- | There's nothing for a table of a WITH of which no row is known yet.
+-- | The table with this name, or `None` for a table in a WITH clause of which no row is known yet.
 table-for: Scope -> List String -> Option Relation
 table-for scope name = case name of
   [only] -> option/from (Some (function-for scope only)) (list/lookup only scope.withs)
   [database, only] | database == "main" -> Some (option/from no-relation (list/lookup only scope.tables))
   _ -> Some no-relation
 
--- | A virtual table can be called like a function, and a function can stand for a table.
+-- | A virtual table can be called like a function, and a function can be used like a table.
 function-for: Scope -> String -> Relation
 function-for scope name = case (list/lookup name scope.tables, declared-in-from scope.schema.functions name, table-columns name) of
   (Some found, _, _) -> found
@@ -755,7 +762,7 @@ function-for scope name = case (list/lookup name scope.tables, declared-in-from 
     in Relation { ..no-relation, cells = map (cell False) columns <> map (cell True) [("json", given), ("root", given)], number = Some number, complete = True, steady = True }
   _ -> no-relation
 
--- | The rows of a function that the program has. SQLite has its arguments in hidden columns.
+-- | The rows of an application-defined function. Its arguments are hidden columns in SQLite.
 own-rows: Declared -> Relation
 own-rows its = Relation
   { ..no-relation, number = Some number, complete = True, steady = its.is-pure
@@ -767,7 +774,7 @@ own-column one = Cell { name = one.label, value = of-held one.held, hidden = Fal
 own-argument: (Nat, Argument) -> Cell
 own-argument (at, one) = Cell { name = Some (string/concat "argument " (string/from-nat (at + 1))), value = or-null (of-held one.held), hidden = True }
 
--- | What a query gives, as something to read from. Its columns can get other names.
+-- | The result of a query as a source for another one. Its columns can be renamed.
 relation-of: List String -> Shown -> Relation
 relation-of names found = if not found.complete then Relation { ..no-relation, keys = found.keys, reads = found.reads, owners = found.owners } else
   let
@@ -777,8 +784,8 @@ relation-of names found = if not found.complete then Relation { ..no-relation, k
     { ..no-relation, complete = is-clear, some = found.some, keys = found.keys, steady = found.steady, reads = found.reads, owners = found.owners
     , cells = map (\(name, (_, value)) -> Cell { name, value, hidden = False }) (list/zip labels found.columns) }
 
--- | The conditions of joins, and the arguments of functions, with the place of the source
--- that each is about.
+-- | The conditions of joins, and the arguments of functions, each with the position of the source
+-- to which it belongs.
 conditions: Scope -> Nat -> List (Join, Source) -> List (Nat, About)
 conditions scope start from = case from of
   [] -> []
@@ -792,7 +799,8 @@ condition scope at join source =
         _ -> []
   in (at, option/from (plain nothing []) (list/head (list/map (\one -> about scope one) join.on))) : inner
 
--- | A query for the conditions in brackets, which can only name what's in there too.
+-- | The scope for conditions inside brackets, in which only the sources in these brackets can be
+-- used.
 in-brackets: Scope -> Nat -> List (Join, Source) -> Scope
 in-brackets scope at inside = case scope.levels of
   [] -> scope
@@ -803,7 +811,7 @@ in-brackets scope at inside = case scope.levels of
       sources = map (\(place, seen) -> if place < at || place >= at + list/length-nat all.sources then outside else seen) (list/indexed level.sources)
     in Scope { ..scope, levels = Level { ..level, sources, star = all.star, clear = all.clear, groups = all.groups } : around }
 
--- | How many sources there are in one.
+-- | The number of sources in this one, which can be a join in brackets.
 width: Source -> Nat
 width source = case source of
   Group inside _ -> list/foldl (\so-far (_, one) -> so-far + width one) 0 inside
@@ -811,13 +819,15 @@ width source = case source of
 
 -- WITH
 
--- | The tables of a WITH. One of them can read from itself or from a later one, so this
--- starts as if none had a row, and goes on until nothing changes.
+-- | The tables of a WITH clause. The query of a table can refer to the table itself or to a later
+-- one. So the tables have no rows at first, and their queries are evaluated again until nothing
+-- changes.
 with-tables: Scope -> List (With, Select) -> Scope
 with-tables scope withs = if list/is-empty withs then scope
   else rounds 12 (Scope { ..scope, withs = map (\(table, _) -> (table.name, None)) withs <> scope.withs }) withs
 
--- | A number that has gone up a few times can go up for ever, so then it can be any.
+-- | If the bounds of a number still change after several rounds, this could go on forever, so any
+-- number is possible from then on.
 rounds: Nat -> Scope -> List (With, Select) -> Scope
 rounds left scope withs =
   let
@@ -862,7 +872,8 @@ same-cell one other = same one.value other.value
 
 -- Statements
 
--- | What every statement can use: the tables of a schema, with what its views give.
+-- | The scope of every statement: the tables of a schema, and its views with the results of their
+-- queries.
 outermost: Grammar -> Schema -> Scope
 outermost grammar all =
   let views = list/filter-map (view-in grammar) all.tables
@@ -877,8 +888,8 @@ view-in grammar table = if table.shape /= schema/View then None else case read g
   Some (View _ select) -> Some (name-of table, select)
   _ -> None
 
--- | A view can read from another one, so this takes as many rounds as there are views, or
--- fewer if nothing changes.
+-- | A view can refer to another one. So the queries of all views are evaluated again until nothing
+-- changes, or as often as there are views.
 with-views: Nat -> Scope -> List (String, Select) -> Scope
 with-views left scope views =
   let
@@ -887,15 +898,15 @@ with-views left scope views =
     is-settled = list/all (\(name, _) -> is-same (Some (list/lookup name scope.tables)) (Some (list/lookup name next.tables))) views
   in if left == 0 || is-settled then next else with-views (left - 1) next views
 
--- | The columns of a view with what its query gives for them.
+-- | The columns of a view, with the results of its query.
 filled: Relation -> Option Shown -> Relation
 filled view found = case found of
   Some its | its.complete && list/length its.columns == list/length view.cells -> Relation
     { ..view, some = its.some, keys = its.keys, steady = its.steady, cells = list/zip-with (\cell (_, value) -> Cell { ..cell, value }) view.cells its.columns }
   _ -> view
 
--- | What each column of a statement's rows can be, if it's clear how many there are, and how
--- many rows it can give.
+-- | The possible values of each column in a statement's rows, if the number of columns is known,
+-- and the number of rows that can be returned.
 given-by: Scope -> Statement -> (Option (List Possible), Count)
 given-by scope statement = case statement of
   Reads select -> case rows scope select of
@@ -918,7 +929,8 @@ is-single found = list/any list/is-empty found.keys
 always-and-single: Shown -> (Bool, Bool)
 always-and-single found = (found.some, is-single found)
 
--- | How many rows a change can give back. Each row that it adds, changes or deletes is one.
+-- | The number of rows that can be returned by a change. There is one for each row that's added,
+-- changed or deleted.
 given-back: Scope -> Change -> Count
 given-back scope change =
   let
@@ -942,14 +954,14 @@ given-back scope change =
     Update _ from filter -> chosen-by from filter
     Delete filter -> chosen-by [] filter
 
--- | The scope of a RETURNING, which is about a row of the table. What an expression makes of
--- one that has just been written isn't the same as for one that's read.
+-- | The scope of a RETURNING clause, with one row of the table. The result of an expression can be
+-- different for a row that has just been written than for one that's read.
 returning: Scope -> Change -> Bool -> Scope
 returning scope change is-read =
   let
     name = option/from "" (list/last change.table)
     target = target-of scope change
-    -- What's put into a table has to fit its columns, and nothing checks that for a view
+    -- The values in a table have to match its columns, and for a view, that isn't checked
     row = if target.shape == Some schema/Ordinary then target
       else Relation { ..target, cells = map (\cell -> Cell { ..cell, value = unknown (name <> " isn't an ordinary table") }) target.cells }
   in Scope { ..scope, levels = [level-of (alone 1 0 name (Some (if is-read then row else Relation { ..row, cells = map passed-on row.cells })))] }
@@ -961,11 +973,12 @@ level-of: Joined -> Level
 level-of found = Level
   { depth = 1, sources = found.sources, star = found.star, clear = found.clear, groups = found.groups, aliases = [], empty = False, absent = None, framed = False }
 
--- | The scope of the other clauses of a change. An UPDATE can read from more than its table.
+-- | The scope of the other clauses of a change. In an UPDATE, there can be other sources beside the
+-- table.
 changed: Scope -> Change -> Scope
 changed scope change = let all = changing scope change in Scope { ..scope, levels = [level-of (Joined { ..all, groups = ("excluded", (row-of-target scope change).star) : all.groups })] }
 
--- | The row that's changed, with what an UPDATE reads besides that.
+-- | The row that's changed, with the other sources of an UPDATE.
 changing: Scope -> Change -> Joined
 changing scope change =
   let target = row-of-target scope change
@@ -976,7 +989,7 @@ changing scope change =
 row-of-target: Scope -> Change -> Joined
 row-of-target scope change = alone 1 0 (called-by change.table change.alias) (Some (target-of scope change))
 
--- | Whether a part of a result list is only columns, and doesn't calculate anything.
+-- | Whether a part of a result list consists only of columns, without a calculation.
 is-column: Item -> Bool
 is-column one = case one of
   Single (Named _) _ -> True
@@ -984,8 +997,9 @@ is-column one = case one of
   Single _ _ -> False
   _ -> True
 
--- | A REAL column of a row that has just been written. SQLite has a whole number in it as an
--- INTEGER, and gives it back as one if an expression such as `coalesce` passes it on.
+-- | A REAL column of a row that has just been written. A whole number in it is stored as an INTEGER
+-- by SQLite, and it's still one in the result of an expression such as `coalesce`, in which the
+-- value isn't changed.
 passed-on: Cell -> Cell
 passed-on cell = if not cell.value.fraction || cell.value.any then cell else
   Cell { ..cell, value = Possible { ..either cell.value number, why = "a whole number from a REAL column can be returned as an INTEGER by SQLite" } }

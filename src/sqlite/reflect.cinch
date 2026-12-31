@@ -1,32 +1,33 @@
--- Types and functions from a snapshot of a schema and its statements.
+-- Types and functions that are generated from the snapshot of a schema and its statements.
 --
--- A module gets them with two lines:
+-- They are added to a module with two lines:
 --
 --   import sqlite/reflect
 --   snapshot people = "people.json"
 --
--- `cinch-sqlite` writes the file, and has worked out all names and types by then. A
--- statement `person-by-id` is a `Statement` of that name, with the records
--- `PersonByIdParams` and `PersonByIdRow` if it takes or gives several values. A table that
--- the file asks for has `PersonRow`, `PersonNew`, `PersonChange`, for a key of several
--- columns `PersonKey`, and the values `person-table` and `person-unchanged`. `schema` is the
--- SQL that makes the database, and `migrations` is for `sqlite/migrate`. If the files declare
--- functions, the record `Functions` has a field for each, and `functions` makes of it what
--- `sqlite/extend` adds to a connection. A function `split` whose rows have several columns
--- gives a list of `SplitRow`.
+-- The file is written with `cinch-sqlite`, and already contains all names and types. For a
+-- statement `person-by-id`, there is a `Statement` with this name, and the records
+-- `PersonByIdParams` and `PersonByIdRow` if it has several parameters or columns. For a table
+-- that's listed with `-- table:`, there are `PersonRow`, `PersonNew`, `PersonChange`, `PersonKey`
+-- if the key has several columns, and the values `person-table` and `person-unchanged`. `schema` is
+-- the SQL that creates the database, and `migrations` is for `sqlite/migrate`. If functions are
+-- declared in the files, the record `Functions` has a field for each, and `functions` converts it
+-- to the list for `sqlite/extend`. The result of a function `split` whose rows have several columns
+-- is a list of `SplitRow`.
 --
--- Where the file names a type of the program, as in `-- type: person.id PersonId`, the module
--- has to have that type or import it. `sqlite/stored` says what it needs. `Bool`, `Date` and
--- `DateTime` are there already.
+-- A type that's declared in the files, as in `-- type: person.id PersonId`, has to be defined in
+-- the module or imported there, with an instance of `Stored`, as described in `sqlite/stored`.
+-- `Bool`, `Date` and `DateTime` are already available.
 --
--- A package that uses these rules from another package grants them in its manifest:
+-- If these rules are used in another package, they have to be allowed in the manifest of that
+-- package:
 --
 --   [[meta_plugins]]
 --   module = "sqlite/reflect"
 --   allow = ["decls", "diagnostics"]
 --
--- Cinch's reference calls `meta rule` and `meta table` legacy. The library keeps them, because
--- `meta insert` can't make declarations yet.
+-- In Cinch's reference, `meta rule` and `meta table` are called legacy. They are still used here,
+-- because declarations can't be generated with `meta insert` yet.
 -- workaround: insert-that-makes-a-function
 
 import algebra/semigroup ((<>))
@@ -76,8 +77,8 @@ meta plain-type holds = case holds of
   "UTF8" -> quote-type { Bytes }
   _ -> quote-type { Value }
 
--- | The type of a value: the one that the file names, or else that of what SQLite holds. A
--- `Value` can be NULL by itself.
+-- | The type of a value: the custom type, if there is one, or else the Cinch type for its storage
+-- class. A `Value` can be NULL without an `Option`.
 meta host-type: (named: String) -> (holds: String) -> Bool -> reflect/TypeExpr
 meta host-type named holds nullable =
   if named == "" && holds == "ANY" then quote-type { Value }
@@ -96,13 +97,14 @@ meta record-field: String -> reflect/TypeExpr -> TypeDeclAst
 meta record-field name type-of = quote-type
   data Slot = { $(intern name): $(type-of) }
 
--- | A list. The one in `meta/ast` has names that only the seed finds in another module.
+-- | A list. The function for this in `meta/ast` isn't used, because the names in its result are
+-- only found from another module by the seed compiler.
 meta list-of: List ExprAst -> ExprAst
 meta list-of parts = case parts of
   Nil -> quote-value { Nil }
   Cons part rest -> quote-value { Cons $(part) $(list-of rest) }
 
--- Values going in
+-- Parameters
 
 meta plain-maker: String -> ExprAst
 meta plain-maker holds = case holds of
@@ -113,7 +115,7 @@ meta plain-maker holds = case holds of
   "UTF8" -> quote-value { Utf8 }
   _ -> quote-value { (\one -> one) }
 
--- | The function that makes a `Value` of what isn't NULL.
+-- | The function that converts a value that isn't NULL to a `Value`.
 meta some-maker: (named: String) -> (holds: String) -> ExprAst
 meta some-maker named holds = if named == "" then plain-maker holds else quote-value { kept-as $(plain-maker holds) }
 
@@ -127,7 +129,7 @@ meta made named holds nullable one =
     else if nullable then quote-value { or-null $(some-maker named holds) $(one) }
     else quote-value { $(some-maker named holds) $(one) }
 
--- | A function of a record, given what to do with its fields `v0`, `v1` and so on.
+-- | A function of a record. In its body, the fields are `v0`, `v1` and so on.
 meta on-fields: Symbol -> Nat -> ExprAst -> ExprAst
 meta on-fields record count body =
   ast/lam (ast/var "given") (case-of (ast/var "given") [ast/alt (ast/pat-ctor record (ast/vars "v" count)) body])
@@ -137,7 +139,7 @@ meta case-of scrutinee alts = quote-value
   case $(scrutinee) of
     $(# alts alts)
 
--- Rows coming out
+-- Rows
 
 meta plain-reader: String -> ExprAst
 meta plain-reader holds = case holds of
@@ -155,7 +157,7 @@ meta read-at named holds nullable at =
   if nullable && not (named == "" && holds == "ANY") then quote-value { row/nullable $(some-reader named holds) $(ast/var "row") $(index at) }
     else quote-value { $(some-reader named holds) $(ast/var "row") $(index at) }
 
--- | A number as an `I32`. `quoteInt` always makes an `Int`.
+-- | A number as an `I32`. The result of `quoteInt` is always an `Int`.
 meta index: Nat -> ExprAst
 meta index at = case at of
   0 -> quote-value { 0 }
@@ -168,12 +170,12 @@ meta index at = case at of
   7 -> quote-value { 7 }
   _ -> if at >= 8 then quote-value { wrapping-add-i32 8 $(index (at - 8)) } else quote-value { 0 }
 
--- | Read each column in turn, and stop at the first that isn't what it should be.
+-- | Read each column in turn, up to the first with a value that isn't valid.
 meta reading: Symbol -> List ExprAst -> ExprAst
 meta reading record reads =
   ast/lam (ast/var "row") (reading-from reads 0 (quote-value { Ok $(ast/apply (ast/con record) (ast/vars "v" (length-nat reads))) }))
 
--- | The last part is what to do then with `v0`, `v1` and so on.
+-- | The last argument is the expression for what follows, with the columns as `v0`, `v1` and so on.
 meta reading-from: List ExprAst -> Nat -> ExprAst -> ExprAst
 meta reading-from reads at then-do = case reads of
   Nil -> then-do
@@ -183,7 +185,7 @@ meta reading-from reads at then-do = case reads of
 
 -- Types from CHECK constraints
 
--- | A type with a constructor for each text that a column can hold.
+-- | A type with a constructor for each string that's allowed in a column.
 meta rule emit-enums = do
   e <- SqliteEnumFact
   all <- sort-by (.ordinal) (SqliteEnumValueFact { snapshot_module = e.snapshot_module, type_name = e.type_name })
@@ -246,8 +248,8 @@ meta gives-type s gives = if s.row_type /= "" then quote-type { $(intern s.row_t
   Cons r _ -> host-type r.type_name r.holds r.is_nullable
   Nil -> quote-type { Unit }
 
--- | One that only reads is for any connection. One that always gives a row is also one that
--- gives one at most, so any function takes it.
+-- | A statement that only reads can be used with any connection. One that always returns a row can
+-- also be used as one that returns at most one, so it's accepted by every function for rows.
 meta statement-type: SqliteStatementFact -> reflect/TypeExpr -> reflect/TypeExpr -> reflect/TypeExpr
 meta statement-type s takes gives = case s.rows of
   "one" -> if s.reads_only then quote-type { forall access rows. Statement access rows $(takes) $(gives) }
@@ -339,12 +341,13 @@ meta column-type c = host-type c.type_name c.holds c.is_nullable
 meta is-key: SqliteColumnFact -> Bool
 meta is-key c = c.key_position > 0
 
--- | Whether a program gives the column a value.
+-- | Whether a value can be given for the column in a new or a changed row.
 meta is-given: SqliteColumnFact -> Bool
 meta is-given c = not (c.is_generated || c.is_hidden)
 
--- | Whether SQLite finds a value for a column that a new row leaves out. One that can be
--- NULL has to be left out on purpose.
+-- | Whether a column can be left out of a new row, because it has a default or is an alias of the
+-- rowid. For any other column, a value is required, even if it can be NULL, so that it isn't left
+-- out by accident.
 meta can-omit: SqliteColumnFact -> Bool
 meta can-omit c = c.has_default || c.numbers_rows
 
@@ -382,11 +385,11 @@ meta column-reads columns at = case columns of
   Nil -> Nil
   Cons c rest -> Cons (read-at c.type_name c.holds c.is_nullable at) (column-reads rest (at + 1))
 
--- | A name as SQL, whatever is in it.
+-- | A name as SQL, in quotes, with any characters.
 quoted: String -> String
 quoted name = concat-all ["\"", pack (doubled (unpack name)), "\""]
 
--- Without `list/concat-map`, which gives an empty list here on Stage 3.
+-- Written without `list/concat-map`, which returns an empty list here on Stage 3.
 -- workaround: concat-map-in-a-rule
 doubled: List Char -> List Char
 doubled chars = case chars of
@@ -424,7 +427,7 @@ meta rule emit-tables = do
 
 -- Functions
 
--- | The rows of a function that gives several columns.
+-- | The records for the rows of functions with several columns.
 meta rule emit-function-rows = do
   f <- SqliteFunctionFact
   guard (any? (SqliteFunctionColumnFact { snapshot_module = f.snapshot_module, function_name = f.function_name }))
@@ -436,7 +439,7 @@ meta rule emit-function-rows = do
       $(# fields fields)
     }))
 
--- | A field for each function that the files declare.
+-- | The record with a field for each declared function.
 meta rule emit-function-types = do
   s <- SqliteSnapshotFact
   guard (any? (SqliteFunctionFact { snapshot_module = s.snapshot_module }))
@@ -480,15 +483,16 @@ meta argument-types f takes = case takes of
   Cons a Nil -> [if f.repeats then quote-type { List $(argument-type a) } else argument-type a]
   Cons a rest -> Cons (argument-type a) (argument-types f rest)
 
--- | A function without arguments takes a `Unit`, so that it can run more than once.
+-- | A function without arguments has a `Unit` as its argument, so that it can be called more than
+-- once.
 meta arrows: SqliteFunctionFact -> reflect/TypeExpr -> List reflect/TypeExpr -> reflect/TypeExpr
 meta arrows f result takes = case takes of
   Nil -> arrow (quote-type { Unit }) f result
   Cons a Nil -> arrow a f result
   Cons a rest -> quote-type { $(a) -> $(arrows f result rest) }
 
--- | What an aggregate gets of a row, which is a tuple if there are several arguments. The tool
--- allows five.
+-- | The type of the `a` of an aggregate, which is a tuple if there are several arguments. There can
+-- be at most five, which is checked by `cinch-sqlite`.
 meta together: List reflect/TypeExpr -> reflect/TypeExpr
 meta together all = case all of
   Nil -> quote-type { Unit }
@@ -507,7 +511,7 @@ meta tuple-of all = case all of
   Cons a (Cons b (Cons c (Cons d Nil))) -> quote-value { ($(a), $(b), $(c), $(d)) }
   Cons a (Cons b (Cons c (Cons d (Cons e _)))) -> quote-value { ($(a), $(b), $(c), $(d), $(e)) }
 
--- | The last arrow of a function, which has its effects.
+-- | The last arrow of a function, with its effects.
 meta arrow: reflect/TypeExpr -> SqliteFunctionFact -> reflect/TypeExpr -> reflect/TypeExpr
 meta arrow last f result = if f.is_pure then quote-type { $(last) -> $(result) } else quote-type { $(last) -> [IO] $(result) }
 
@@ -526,7 +530,7 @@ meta row-type f gives = case gives of
   Cons c Nil -> host-type c.type_name c.holds c.is_nullable
   _ -> quote-type { $(intern f.row_type) }
 
--- | The descriptions for SQLite of functions `call0`, `call1` and so on.
+-- | The descriptions of the functions `call0`, `call1` and so on, for SQLite.
 meta functions-from: List SqliteFunctionFact -> List SqliteArgumentFact -> List SqliteFunctionColumnFact -> Nat -> List ExprAst
 meta functions-from all arguments columns at = case all of
   Nil -> Nil
@@ -568,11 +572,12 @@ meta described f takes gives call =
         , run = EachRow $(body (made f.type_name f.holds f.is_nullable))
         }
 
--- | A column as a CREATE TABLE has it. ANY would make a number of a text to compare it.
+-- | A column as in a CREATE TABLE. ANY is left out, because with it, a string would be converted to
+-- a number for a comparison.
 meta column-text: SqliteFunctionColumnFact -> ExprAst
 meta column-text c = ast/string-lit (quoted c.sql_name <> (if c.holds == "ANY" then "" else " " <> c.holds))
 
--- | A function from a row, and from the place of a column, to what SQLite gets.
+-- | A function from a row and the position of a column to the value for SQLite.
 meta row-values: SqliteFunctionFact -> List SqliteFunctionColumnFact -> ExprAst
 meta row-values f gives = case gives of
   Cons c Nil -> ast/lam (ast/var "one") (quote-value { \_ -> $(made c.type_name c.holds c.is_nullable (ast/var "one")) })
@@ -584,7 +589,8 @@ meta value-in gives at = case gives of
   Cons c rest -> quote-value
     if $(ast/var "column") == $(index at) then $(made c.type_name c.holds c.is_nullable (ast/var ("v" <> from-nat at))) else $(value-in rest (at + 1))
 
--- | What a function gives, as SQLite gets it. The third part makes an error of a message.
+-- | The result of a function as a value for SQLite. The third argument converts a message to an
+-- error.
 meta outcome: SqliteFunctionFact -> (ExprAst -> ExprAst) -> (ExprAst -> ExprAst) -> ExprAst -> ExprAst
 meta outcome f result failing called =
   let give one = quote-value { Ok $(result one) }
@@ -620,18 +626,18 @@ meta rule emit-migrations = do
     $(intern "migrations"): Migrations
     $(intern "migrations") = Migrations { steps = $(list-of steps), shape = Some $(quoteString after.shape) }))
 
--- | The compiler passes over a file that isn't there or isn't JSON.
+-- | A file that doesn't exist or isn't valid JSON is ignored by the compiler.
 meta rule report-missing-snapshot = do
   i <- meta/imports { to_module = module-path "sqlite/reflect" }
   guard (none? (SqliteSnapshotFact { snapshot_module = i.from_module }))
   insert compiler/Diagnostic (
     diag/error "E-SQLITE-NO-SNAPSHOT" current-span ("there's no SQLite snapshot for the module " <> reflect/module-path-name i.from_module <> ", in which sqlite/reflect is imported. Write one with cinch-sqlite, beside the module, and declare it in the module, as in: snapshot people = \"people.json\""))
 
--- | For a type that nothing defines, the compiler only gives its name.
+-- | For a type that isn't defined, the message of the compiler contains nothing but its name.
 meta rule report-missing-type = do
   t <- SqliteTypeFact
-  -- The rules of a package see no declarations of a program that depends on it, and on Stage 3
-  -- they see none at all.
+  -- The declarations of a program aren't available to the rules of a package on which it depends,
+  -- and on Stage 3 none are available at all.
   -- workaround: declarations-in-a-rule
   guard (any? (meta/source-decls { module = t.snapshot_module }))
   guard (none? (meta/source-decls { name = t.type_name }))

@@ -1,4 +1,4 @@
--- What SQLite says of a schema.
+-- A schema as described by SQLite.
 
 import data/bytes as bytes
 import data/list as list
@@ -6,7 +6,7 @@ import data/nat as nat
 import data/option as option
 import data/string as string
 import foreign/managed (with-alive)
--- The compiler that's written in Cinch needs these for `deriving (Eq, Show)`
+-- Required for `deriving (Eq, Show)` with the compiler that's written in Cinch
 import meta/derive/eq
 import meta/derive/show
 import text/scan as scan
@@ -27,9 +27,9 @@ export Made (..), read, made-by, dump, table-named, column-named, is-same, taken
 data Schema =
   { tables: List Table
   , aggregates: List String
-  -- ^ the functions that make one row of many, or can
+  -- ^ the functions that are aggregates, or can be
   , functions: List Declared
-  -- ^ those that the program has
+  -- ^ the application-defined ones
   }
 
 data Shape
@@ -43,28 +43,29 @@ data Table =
   , shape: Shape
   , strict: Bool
   , rowid: Bool
-  -- ^ whether its rows have numbers
+  -- ^ whether there is a rowid
   , sql: String
   , columns: List Column
   , indexes: List Index
   , references: List Reference
   , skips: Bool
-  -- ^ whether a constraint or a trigger of its own can leave out a new row without an error
+  -- ^ whether a new row can be left out without an error, because of a constraint or a trigger of
+  -- the table
   }
 
 data Column =
   { name: String
   , declared: String
   , collation: String
-  -- ^ how SQLite compares its texts, which it doesn't say for a view
+  -- ^ the collation, which isn't reported by SQLite for a view
   , value: Possible
-  -- ^ what SQLite lets into it
+  -- ^ the values that are allowed by SQLite
   , said: Option Possible
-  -- ^ and what a statement takes it to be, if there's more to say
+  -- ^ the same with a type that's declared in a file or inferred, if there is one
   , key: Nat
-  -- ^ its place in the primary key, or 0
+  -- ^ its position in the primary key, or 0
   , numbers-rows: Bool
-  -- ^ whether it's another name for the row's number, which SQLite can choose
+  -- ^ whether it's an alias of the rowid, for which a value can be chosen by SQLite
   , default: Option String
   , generated: Bool
   , hidden: Bool
@@ -72,14 +73,14 @@ data Column =
 
 data Index = { name: String, unique: Bool, origin: String, partial: Bool, sql: Option String, parts: List Part }
 
--- | A column of an index, or an expression if it has no name.
+-- | A column of an index, or an expression if there's no name.
 data Part = { column: Option String, descending: Bool, collation: String }
 
 data Reference = { parent: String, on-update: String, on-delete: String, links: List Link }
 
 data Link = { column: String, parent-column: Option String }
 
--- | The schema of a database, for which the program declares some functions.
+-- | The schema of a database with these application-defined functions.
 read: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Schema
 read db functions = do
   found <-? sqlite/query db (sqlite/dynamic "SELECT l.name, l.type, l.strict, l.wr, s.sql FROM pragma_table_list l JOIN sqlite_schema s ON s.name = l.name WHERE l.schema = 'main' AND l.type <> 'shadow' AND s.type IN ('table', 'view') ORDER BY l.name" (\row -> do
@@ -151,7 +152,7 @@ collation-of connection table column = do
   found <- ffi/text-at (ffi/address-in slot)
   option/from "" found
 
--- | Whether some words follow each other somewhere.
+-- | Whether these tokens occur somewhere, one directly after another.
 has-row: List (Token -> Bool) -> List Token -> Bool
 has-row wanted all = case all of
   [] -> False
@@ -163,7 +164,7 @@ begins-with wanted all = case (wanted, all) of
   (is-it : more, one : rest) -> is-it one && begins-with more rest
   _ -> False
 
--- | What a column of a STRICT table holds. SQLite allows no other types there.
+-- | The storage class of a column in a STRICT table, where only these types are allowed.
 strict-class: String -> Option Class
 strict-class declared = case scan/string-upcase-ascii declared of
   "INTEGER" -> Some Whole
@@ -174,26 +175,28 @@ strict-class declared = case scan/string-upcase-ascii declared of
   "ANY" -> Some Anything
   _ -> None
 
--- | What a statement can take a column to be.
+-- | The possible values of a column in a statement.
 taken: Column -> Possible
 taken column = option/from column.value column.said
 
--- | What a column always holds if it isn't NULL, where SQLite sees to that or a file says so.
+-- | The storage class of all values in a column that aren't NULL, if it's guaranteed by SQLite or
+-- declared in a file.
 holds: Column -> Option Class
 holds column = option/map (\(class, _) -> class) (claimed (taken column))
 
--- | What a column is for, if only by its declaration. SQLite only insists on that in a STRICT
--- table.
+-- | The intended storage class of a column, even if it's only declared. It's only enforced by
+-- SQLite in a STRICT table.
 meant-for: Table -> Column -> Option Class
 meant-for table column = if option/is-some (holds column) then holds column
   else if table.shape == Virtual then (if is-searched table && not column.hidden then Some Words else None)
   else affinity column.declared
 
--- | Whether SQLite reads a number from a text that it puts in a column, or compares with one.
+-- | Whether a string is converted to a number by SQLite when it's stored in a column or compared
+-- with one.
 is-for-numbers: Table -> Column -> Bool
 is-for-numbers table column = column.declared /= "" && not (table.strict && strict-class column.declared == Some Anything) && is-numeric column.declared
 
--- | Whether it's a table of FTS5, whose columns are texts.
+-- | Whether it's a table of FTS5, in which every column contains strings.
 is-searched: Table -> Bool
 is-searched table =
   let (_, using) = list/break (\one -> is-word "USING" one) (tokens table.sql)
@@ -230,7 +233,7 @@ references-of db table = do
     Ok (id, Reference { parent, on-update, on-delete, links = [Link { column, parent-column }] }))) [Text table]
   Ok (list/reverse (map (\(_, one) -> one) (list/foldl with-link [] found)))
 
--- | Join the rows for the columns of one foreign key, which follow each other.
+-- | Combine the rows for the columns of one foreign key, which follow each other.
 with-link: List (I64, Reference) -> (I64, Reference) -> List (I64, Reference)
 with-link backwards (id, reference) = case backwards of
   (last, one) : before | last == id -> (id, Reference { ..one, links = list/append one.links reference.links }) : before
@@ -239,7 +242,7 @@ with-link backwards (id, reference) = case backwards of
 -- | A table, an index, a view or a trigger, with its SQL.
 data Made = { kind: String, name: String, sql: String }
 
--- | What the program's own SQL made, in the same order.
+-- | Everything that was created with the program's own SQL, in the same order.
 made-by: forall access. Ref (Conn access) -> [IO] Result Error (List Made)
 made-by db = sqlite/query db (sqlite/dynamic "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name <> '_cinch_migrations' AND name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow') ORDER BY rowid" (\row -> do
   kind <-? sqlite/text row 0
@@ -247,13 +250,13 @@ made-by db = sqlite/query db (sqlite/dynamic "SELECT type, name, sql FROM sqlite
   sql <-? sqlite/text row 2
   Ok (Made { kind, name, sql }))) []
 
--- | The statements that make a database like this one, without its rows.
+-- | The statements for a database like this one, without its rows.
 dump: forall access. Ref (Conn access) -> [IO] Result Error String
 dump db = do
   found <-? made-by db
   Ok (string/concat-all (map (\one -> string/concat one.sql ";\n") found))
 
--- | Names that differ only in case are one name for SQLite.
+-- | Names that differ only in case are the same in SQLite.
 table-named: Schema -> String -> Option Table
 table-named schema name = list/find (\one -> is-same one.name name) schema.tables
 

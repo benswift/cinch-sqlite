@@ -1,11 +1,12 @@
--- Stand-ins for the functions that a program has for SQL.
+-- Stand-ins for application-defined functions.
 --
--- SQLite only compiles a call of a function that the connection has, and an index only takes
--- one that always gives the same. The tool can't call those of the program, so it has stand-ins
--- for them. They make up a value of the type that a function gives, or NULL where it would be
--- NULL without a call. Other arguments give another value, for the sake of UNIQUE columns, and
--- so do other rows for an aggregate. One for a collation compares bytes, and one for a function
--- with rows gives two of them. The snapshot has none of these values.
+-- A statement with a call of a function can only be compiled in SQLite if the function exists on
+-- the connection, and in an index, only functions are allowed whose result is always the same. The
+-- program's own functions can't be called here, so they are replaced with stand-ins. The result of
+-- a stand-in is a made-up value of the declared type, or NULL if the function wouldn't be called
+-- because of a NULL. It's different for other arguments, because of UNIQUE columns, and for an
+-- aggregate also for other rows. With the stand-in for a collation, bytes are compared, and the one
+-- for a table-valued function returns two rows. None of these values is in the snapshot.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -34,12 +35,13 @@ import sqlite/virtual as virtual
 
 export stand-in-for, varied-for, declared-in, sort-again, stood-in
 
--- | Give a connection a stand-in for each function.
+-- | Register a stand-in for each function on a connection.
 stand-in-for: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Unit
 stand-in-for db all = add-each db False all
 
--- | The same, for the tests, with functions that also give NULL or False if they can. The tool
--- doesn't use these, so that a condition with such a function leaves it the rows to try.
+-- | The same for the tests, with functions whose result can also be NULL or False if that's
+-- allowed. They aren't used in the checker, because rows could be excluded from a test by a
+-- condition with such a function.
 varied-for: forall access. Ref (Conn access) -> List Declared -> [IO] Result Error Unit
 varied-for db all = add-each db True all
 
@@ -74,10 +76,10 @@ foreign import ccall "sqlite3_create_module_v2" create-module: I64 -> I64 -> I64
 foreign import ccall "sqlite3_user_data" user-data: I64 -> [IO] I64
 foreign import ccall "sqlite3_aggregate_context" aggregate-context: I64 -> I32 -> [IO] I64
 
--- | What a stand-in needs, in the one word that SQLite passes on to it: what the function
--- gives in the lowest four bits, whether it has effects in the next, whether it's varied, and
--- then whether it can give NULL. From the ninth on, the bits say whether each argument is
--- strict. The last one is also for those after it.
+-- | The data for a stand-in, in the one word that can be passed to it through SQLite: the type of
+-- the result in the lowest four bits, whether there are effects in the next one, whether the result
+-- is varied, and then whether it can be NULL. From the ninth bit on, there's one for each argument,
+-- for whether it's strict. The last bit also applies to the arguments after it.
 as-word: (varied: Bool) -> Declared -> I64
 as-word varied one =
   let strict = map (\(_, held) -> is-strict held) (expected-by one (list/replicate 56 ()))
@@ -118,8 +120,8 @@ stand-in context count values = do
     Some all -> made-up word (string/concat-all (all <> [more]))
     None -> Null))
 
--- | Add a row to a group, as a sum of digests. A row that's taken back is added too, which
--- also gives another value.
+-- | Add a row to a group, as a sum of digests. A removed row is added as well, which also results
+-- in another value.
 group-step: I64 -> I32 -> I64 -> [IO] Unit
 group-step context count values = do
   word <- user-data context
@@ -146,9 +148,9 @@ by-bytes _ one-size one other-size other = do
   let found = bytes/compare first second
   if found < 0 then -1 else if found > 0 then 1 else 0
 
--- For a function with rows, `sqlite/virtual` has the rest. What the stand-in needs is a word as
--- above, and after it one for each column, with what that gives. A cursor keeps the digest of
--- the arguments.
+-- The rest for a table-valued function is in `sqlite/virtual`. The data for its stand-in consists
+-- of a word as above, and one after it for each column, with the type of its values. The digest of
+-- the arguments is stored in the cursor.
 
 words-for: (varied: Bool) -> Declared -> [IO] I64
 words-for varied one = do
@@ -164,7 +166,8 @@ store-each into all = case all of
     _ <- ffi/store into one
     store-each (wrapping-add-i64 into 8) rest
 
--- | A column as a CREATE TABLE has it. ANY would make a number of a text to compare it.
+-- | A column as in a CREATE TABLE. With ANY as the type, a string would be converted to a number in
+-- a comparison.
 column-text: Argument -> String
 column-text one = string/concat-all ["\"", option/from "" one.label, "\"", if one.held.holds == Anything then "" else " " <> class-name one.held.holds]
 
@@ -200,7 +203,7 @@ rows-drop block = do
   ffi/free words
   virtual/forget block
 
--- | Digits that are others each time, as what a function with effects gives can be.
+-- | Digits that are different each time, like the result of a function with effects.
 some-digits: [IO] String
 some-digits = do
   let slot = bytes/new 8
@@ -209,8 +212,8 @@ some-digits = do
 
 foreign import ccall "sqlite3_randomness" randomness: I32 -> I64 -> [IO] Unit
 
--- | The arguments from one on as texts, so many of them, or nothing if one of them makes the
--- result NULL.
+-- | This many arguments as strings, starting with one of them, or `None` if the result is NULL
+-- because of one.
 texts-of: Ref Row -> I32 -> I64 -> (word: I64) -> (bit: I64) -> [IO] Option (List String)
 texts-of row at left word bit = if left > 0 then do
     found <- sqlite/value row at
@@ -223,7 +226,7 @@ texts-of row at left word bit = if left > 0 then do
       (_, None) -> None
   else Some []
 
--- | A value for a type, which depends on some text.
+-- | A value of a type, which depends on a string.
 made-up: (word: I64) -> String -> Value
 made-up word seed =
   let
@@ -238,7 +241,7 @@ made-up word seed =
     else if kind == 7 then Text "2000-01-01 00:00:00"
     else Text seed
 
--- | A number from a text, which fits in 31 bits.
+-- | A number from a string, which fits in 31 bits.
 digest: String -> I64
 digest text = list/foldl (\sum c -> bit-and-i64 (wrapping-add-i64 (wrapping-mul-i64 sum 31) (code-of c)) 2147483647) 7 (string/unpack text)
 
@@ -256,7 +259,7 @@ foreign export ccall "cinch_export_sqlite_rows_drop" rows-drop: I64 -> [IO] Unit
 
 -- Around them
 
--- | What a stand-in needs to know of the functions in the text of a snapshot.
+-- | The data for stand-ins, from the functions in the text of a snapshot.
 declared-in: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List Declared)
 declared-in db snapshot = sqlite/query db (sqlite/dynamic """
   SELECT f.value ->> 'function_name', f.value ->> 'holds', f.value ->> 'type_name', f.value ->> 'is_pure', f.value ->> 'repeats',
@@ -297,7 +300,7 @@ column-in text = case scan/string-words text of
   name : holds : type-of -> Argument { label = Some name, held = held-as holds (string/concat-all type-of) }
   _ -> Argument { label = None, held = held-as "" "" }
 
--- | What to add to a problem with some SQL that calls functions.
+-- | An addition to the message about some SQL in which functions are called.
 stood-in: List Declared -> String -> String
 stood-in all sql =
   let
@@ -312,8 +315,8 @@ name-of one = one.name
 is-order: Declared -> Bool
 is-order one = one.kind == OfPair
 
--- | Sort what an existing database has sorted by the program's collations as the stand-ins do,
--- because a search in an index only works with the order that made it.
+-- | Rebuild the indexes of an existing database that are sorted by the program's collations, now
+-- with the stand-ins, because a search in an index only works with the order in which it was built.
 sort-again: Ref (Conn ReadWrite) -> List Declared -> [IO] Result Error Unit
 sort-again db all = case all of
   [] -> Ok ()
@@ -321,8 +324,9 @@ sort-again db all = case all of
     _ <-? (if is-order one then sqlite/exec-script db ("REINDEX " <> one.name) else Ok ())
     sort-again db rest
 
--- | The addresses of the first five, and at byte 64 SQLite's structure for a virtual table.
--- `sqlite/extend` has more on this.
+-- | The address of a table. It contains the addresses of the first four functions above and of
+-- `rows-drop`, and SQLite's structure for a virtual table from byte 64 on. More on this is in
+-- `sqlite/extend`.
 prim addresses: I64 -> [IO] I64
   unsafe llvm {
     %a = call i64 asm ".pushsection .data.rel.ro,\22aw\22\0A.balign 8\0A${:private}cinch_sqlite_stand_ins${:uid}:\0A.quad cinch_export_sqlite_stand_in, cinch_export_sqlite_group_step, cinch_export_sqlite_group_value, cinch_export_sqlite_order, cinch_export_sqlite_rows_drop, 0, 0, 0, 1, 0, cinch_export_sqlite_connect, cinch_export_sqlite_plan, cinch_export_sqlite_disconnect, 0, cinch_export_sqlite_open, cinch_export_sqlite_rows_end, cinch_export_sqlite_rows_begin, cinch_export_sqlite_next, cinch_export_sqlite_is_past, cinch_export_sqlite_rows_value, cinch_export_sqlite_number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\0A.popsection\0Aleaq ${:private}cinch_sqlite_stand_ins${:uid}(%rip), $0", "=r"()

@@ -1,7 +1,8 @@
--- SQLite's C interface, as Cinch sees it.
+-- SQLite's C interface.
 --
--- Nothing here is safe. A connection, a statement and a buffer are all bare addresses, and a
--- wrong one crashes the program. The other modules wrap these calls, and programs use those.
+-- Nothing here is safe. Connections, statements and buffers are all plain addresses, and the
+-- program crashes with a wrong one. These calls are wrapped in the other modules, so use those in a
+-- program.
 
 import data/bytes as bytes
 import data/nat as nat
@@ -105,7 +106,8 @@ foreign import ccall "memmove" memmove: I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "memset" memset: I64 -> I32 -> I64 -> [IO] I64
 foreign import ccall "strlen" strlen: I64 -> [IO] I64
 
--- | So many zeros, which `free` takes, or 0 if there's no memory left.
+-- | The address of zeroed memory of this size, or 0 if there's no memory left. Release it with
+-- `free`.
 zeroed: (size: I64) -> [IO] I64
 zeroed size = do
   block <- malloc64 size
@@ -135,7 +137,7 @@ prim load-byte: I64 -> [IO] I64
     ret i64 %v
   }
 
--- | Copy memory that C owns. It never gives a size below 0.
+-- | Copy memory that's owned by C, for which the size is never below 0.
 copy-from: I64 -> (size: I64) -> [IO] Bytes
 copy-from address size = do
   let
@@ -145,15 +147,16 @@ copy-from address size = do
   _ <- with-alive out (memmove (bytes-data out) address (bytes/len-i64 out))
   out
 
--- | The text at an address, up to its final zero, or none if there's no address. SQLite
--- writes these texts itself, so they are UTF-8.
+-- | The string at an address, up to its final zero, or `None` if the address is 0. The strings are
+-- messages and names from SQLite, the C library or this library, which are valid UTF-8.
 text-at: I64 -> [IO] Option String
 text-at address = if address == 0 then None else do
   size <- strlen address
   raw <- copy-from address size
   string/from-bytes raw
 
--- | Call C with the address of a text and its length in bytes. A zero follows the text.
+-- | Call a function with the address of a string and its length in bytes. The string is followed by
+-- a zero.
 with-text: forall a. String -> (I64 -> I64 -> [IO] a) -> [IO] a
 with-text text call = do
   let
@@ -163,15 +166,15 @@ with-text text call = do
     _ = bytes/copy-range ended raw 0 0 size
   with-alive ended (call (bytes-data ended) (bytes/len-i64 raw))
 
--- | A copy of a text, with a zero after it, which `free` takes. It's 0 if there's no memory
--- left.
+-- | The address of a copy of a string, followed by a zero, or 0 if there's no memory left. Release
+-- it with `free`.
 owned-text: String -> [IO] I64
 owned-text text = with-text text (\address size -> do
   copy <- zeroed (wrapping-add-i64 size 1)
   if copy == 0 then 0 else memmove copy address size)
 
--- | Whether a text has a zero byte, where C would take it to end. The library's own search
--- isn't proved to end, so tasks couldn't call it.
+-- | Whether a string contains a zero byte, which would be its end in C. The search function in
+-- Cinch's library isn't proved to terminate, so it couldn't be called in a task.
 has-zero: String -> Bool
 has-zero text = zero-from text (string/byte-length-i64 text) 0
 
@@ -179,6 +182,6 @@ zero-from: String -> I64 -> I64 -> Bool
 zero-from text size at =
   if at < size then (if string/get-u8-at text at == 0 then True else zero-from text size (wrapping-add-i64 at 1)) else False
 
--- | The address that C stored in an eight-byte buffer.
+-- | The address that was stored in an eight-byte buffer by C.
 address-in: { slot: Bytes | bytes/len slot == 8 } -> I64
 address-in slot = wrapping-u64-to-i64 (bytes/load-le64 slot 0)

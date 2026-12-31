@@ -1,19 +1,19 @@
--- The types of a program, and what SQLite holds for them.
+-- Custom types for the values in a database.
 --
--- An instance of `Stored` says how a type goes into a database and how it comes back:
+-- An instance of `Stored` defines how a type is converted for the database and back:
 --
 --   instance Stored Flags I64
 --     to-stored flags = flag/to-bits flags
 --     from-stored bits = flag/from-bits bits
 --
--- A type that wraps one value can derive it. SQLite then holds an `AuthorId` as its number,
--- and the type checker tells it from the number of a book:
+-- For a type that wraps one value, the instance can be derived. An `AuthorId` is then stored as its
+-- number, and it's a type error to use the ID of a book in its place:
 --
 --   data AuthorId
 --     | AuthorId I64
 --     deriving (Eq, Stored)
 --
--- Checked statements use the instances where their file names a type, as in
+-- The instances are used in checked statements where a type is declared in the file, as in
 -- `-- type: author.id AuthorId`.
 
 import algebra/semigroup ((<>))
@@ -36,34 +36,35 @@ import sqlite/value (Value)
 
 export Stored, to-stored, from-stored, typed, kept-as, is-same-text
 
--- | A type that SQLite holds as a `held`, which is `I64`, `F64`, `String`, `Bytes` or `Value`.
--- `from-stored` gives `None` for what isn't one. If `to-stored` gives something else for a value
--- than what that was read from, SQL doesn't find the row by it.
+-- | A type that's stored as a `held`, which is `I64`, `F64`, `String`, `Bytes` or `Value`. The
+-- result of `from-stored` is `None` if the value isn't valid for the type. If `to-stored` then
+-- returns another value than the one that was read, the row can't be found by it in SQL.
 signature Stored a held
   to-stored: a -> held
   from-stored: held -> Option a
 
--- | As SQLite does it: a condition is 0 or 1.
+-- | Stored as 0 or 1, like a condition in SQLite.
 instance Stored Bool I64
   to-stored one = if one then 1 else 0
   from-stored number = if number == 0 then Some False else if number == 1 then Some True else None
 
--- The next two are here because only the module of the signature or of the type can have them.
+-- The next two are here because an instance has to be in the module of the signature or of the
+-- type.
 
 -- | Such as `2026-12-27`.
 instance Stored Date String
   to-stored day = time/date-text day
   from-stored text = time/date-from text
 
--- | Such as `2026-12-27 10:30:00`, which is what `CURRENT_TIMESTAMP` gives in UTC. The type
--- doesn't have a time zone. A fraction is read with up to nine digits, and written with three, six
--- or nine if it isn't 0.
+-- | Such as `2026-12-27 10:30:00`, which is the form of `CURRENT_TIMESTAMP`, in UTC. There is no
+-- time zone in the type. A fraction is read with up to nine digits, and written with three, six or
+-- nine if it isn't 0.
 instance Stored DateTime String
   to-stored moment = time/date-time-text moment
   from-stored text = time/date-time-from text
 
--- | Read a column as a type of the program, as in `typed "Flags" integer row 2`. The name is
--- for the message if it holds something else.
+-- | Read a column as a custom type, as in `typed "Flags" integer row 2`. The name is for the
+-- message if the value isn't valid.
 typed: forall a held. Stored a held => String -> (Ref Row -> I32 -> [IO] Result Error held) -> Ref Row -> I32 -> [IO] Result Error a
 typed name read row column = do
   found <-? read row column
@@ -71,9 +72,9 @@ typed name read row column = do
     Some one -> Ok one
     None -> unlike row column name
 
--- For the declarations that the compiler makes
+-- For generated declarations
 
--- | A value of the program as one of SQLite's, as in `kept-as Integer flags`.
+-- | A value of a custom type as a `Value`, as in `kept-as Integer flags`.
 kept-as: forall a held. Stored a held => (held -> Value) -> a -> Value
 kept-as as-value one = as-value (to-stored one)
 

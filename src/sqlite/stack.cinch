@@ -1,13 +1,14 @@
 -- A second stack for the code of an extension.
 --
--- In Cinch, many functions call themselves for each element of a list, `list/length` and
--- `list/sort-by` too. So a program runs on a stack of 1 GiB. An extension would be on that of
--- the program that loads it, which often has 8 MB or less and crashes when that's full. So
--- each thread gets another 1 GiB when it first calls the extension. That sets aside addresses,
--- and memory is only used as far as the calls get. The thread keeps it until it ends.
+-- Many functions in Cinch are called recursively for each element of a list, also `list/length` and
+-- `list/sort-by`. For this reason, a program has a stack of 1 GiB. An extension would be run on the
+-- stack of the program in which it's loaded. This is often 8 MB or less, and the program would
+-- crash if it was full. So another 1 GiB is allocated for each thread when the extension is first
+-- called from it. These are only reserved addresses, and memory is only used for the part of the
+-- stack that's reached. The stack is freed when the thread ends.
 --
--- `sqlite/api` changes from one stack to the other. If there can't be a second one, it calls
--- the function where it is.
+-- The code that switches from one stack to the other is in `sqlite/api`. If a second one can't be
+-- allocated, the function is called on the current stack.
 
 import data/bytes as bytes
 import data/machine
@@ -27,13 +28,13 @@ foreign import ccall "pthread_key_delete" key-delete: I64 -> [IO] I32
 foreign import ccall "pthread_setspecific" set-specific: I64 -> I64 -> [IO] I32
 foreign import ccall "cinch_sqlite_own_begin" begin-there: I64 -> [IO] I32
 
--- | The size, which `sqlite/api` knows as well.
+-- | The size, which is also written in `sqlite/api`.
 size: I64
 size = 1073741824
 
--- | Get ready for calls, and give the addresses of what SQLite has to call. Each thread's stack
--- is under a key, which is the same for the whole library. A word has the key and one more,
--- because the first key can be 0.
+-- | Prepare the library for calls, and return the address of the list of callbacks. The stack of
+-- each thread is stored under a key, which is the same for the whole library. The key plus one is
+-- stored in a word, because the first key can be 0.
 prepare: [IO] I64
 prepare = do
   all <- calls 0
@@ -46,11 +47,11 @@ prepare = do
     let key = ffi/address-in slot
     if code /= 0 then all else do
       is-ours <- claim place (wrapping-add-i64 key 1)
-      -- Another thread can be here at the same time
+      -- This can run in another thread at the same time
       _ <- (if is-ours then 0 else key-delete key)
       all
 
--- | Put a word where there's still 0. It's False if another thread was first.
+-- | Store a word where there's still a 0. The result is False if another thread was first.
 prim claim: I64 -> I64 -> [IO] Bool
   unsafe llvm {
     %p = inttoptr i64 %0 to ptr
@@ -60,7 +61,7 @@ prim claim: I64 -> I64 -> [IO] Bool
     ret i8 %z
   }
 
--- | Run this on the second stack.
+-- | Run a function on the second stack.
 on-stack: (Unit -> [IO] I32) -> [IO] I32
 on-stack act = do
   word <- put act
@@ -71,8 +72,8 @@ begin word = do
   act <- taken (\_ -> 0) word
   act ()
 
--- | Make a stack for this thread. This gives its top, or 0. The end that calls get to last
--- can't be used, so that they never write to what's below it.
+-- | Allocate a stack for this thread, and return its top, or 0 if that fails. The end that's
+-- reached last is protected, so that nothing below it can be overwritten.
 make: (key: I64) -> [IO] I64
 make key = do
   bottom <- map 0 size 3 (reserved 0) (-1) 0
@@ -84,14 +85,14 @@ make key = do
       _ <- unmap bottom size
       0
 
--- | C calls this when a thread ends.
+-- | Called by C when a thread ends.
 drop-stack: (top: I64) -> [IO] Unit
 drop-stack top = do
   _ <- unmap (wrapping-sub-i64 top size) size
   ()
 
--- | Private memory without a file. On Linux it doesn't count as used before it is, and doesn't
--- get large pages, which would use 2 MB at once.
+-- | The flags for private memory without a file. On Linux, it only counts as used once it is, and
+-- there are no large pages, with which 2 MB would be used at once.
 prim reserved: I64 -> I32
   unsafe llvm {
     ret i32 147490

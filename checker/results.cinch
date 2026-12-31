@@ -1,5 +1,5 @@
--- What the columns of a statement's rows hold: what's possible for each, and what the file
--- says of it.
+-- The types of the columns in a statement's rows, from their possible values and the declarations
+-- in the file.
 
 import algebra/semigroup
 import data/list as list
@@ -21,20 +21,22 @@ import checker/values (Anything, Class, Fraction, Held, Whole, class-for, class-
 
 export Known (..), Outcome (..), known, decided
 
--- | A column with what it can be.
+-- | A column with its possible values.
 data Known =
   { name: String
   , value: Possible
   , likely: Class
-  -- ^ what a message takes for an example: what it's for, by a calculation or a declaration
+  -- ^ the type in the example of a message, which is the intended one of a calculation or a
+  -- declaration
   , origin: Option String
   }
 
 data Outcome = { name: String, held: Held }
 
--- | What's possible for each column, and how many rows there can be. SQLite says how many
--- columns there are, and for many of them which table's column it is. If that isn't what the
--- tool has found, it doesn't know.
+-- | The possible values of each column, and the number of rows. The number of columns is also
+-- reported by SQLite, and so are the table and the column of origin for many of them. If the number
+-- is different, the values of all columns are unknown. If the origin of a column is different, only
+-- its own values are.
 known: Scope -> Option Statement -> Description -> (List Known, Count)
 known scope statement described =
   let
@@ -61,7 +63,8 @@ agrees said found = case (said, found) of
   (Some (table, column), Some (other-table, other)) -> is-same table other-table && is-same column other
   _ -> True
 
--- | What the columns hold, from what is known and what the file says, and what's wrong.
+-- | The types of the columns, from their possible values and the declarations in the file, and the
+-- errors.
 decided: List Known -> List Given -> (List Outcome, List String)
 decided columns given =
   let
@@ -73,7 +76,7 @@ decided columns given =
 name-of: Known -> String
 name-of column = column.name
 
--- | What's wrong with the name that the file gives, if it isn't one of the columns.
+-- | The error for a declared name that isn't one of the columns.
 stranger: Bool -> List String -> Given -> Option String
 stranger is-one names given = case given.name of
   Some name -> if list/any (is-same name) names then None else Some (string/concat-all ["there's no column \"", name, "\" for \"gives:\""])
@@ -102,11 +105,12 @@ settled is-one given column =
           else Err (string/concat-all [quoted, " can't be ", type-name holds one.typed, ": ", option/maybe "it's " (_ <> " is ") column.origin, can-be])
     _ -> Err (string/concat-all [quoted, " is declared twice"])
 
--- | Whether something that the file says is about a column, which needs no name if it's alone.
+-- | Whether a declaration in the file is for this column. No name is required if there's only one
+-- column.
 is-about: Bool -> String -> Given -> Bool
 is-about is-one column given = option/maybe is-one (is-same column) given.name
 
--- | A column's name for an example, if SQLite didn't make it from an expression.
+-- | The name of a column for an example, unless it's the text of an expression.
 example: String -> String
 example name = if list/length (tokens name) == 1 then name <> " " else ""
 

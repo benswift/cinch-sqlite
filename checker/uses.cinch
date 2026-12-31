@@ -1,8 +1,9 @@
--- What SQLite takes in a schema and can't run.
+-- Errors in a schema that aren't reported when it's created.
 --
--- It keeps a view or a trigger as it is, and only looks for the tables, columns and functions
--- in it when something uses it. The same goes for the table that a foreign key names. So this
--- compiles a query of each view, and an INSERT, an UPDATE and a DELETE for each table.
+-- In SQLite, a view or a trigger is stored without a check of the names in it. The tables, columns
+-- and functions are only looked up when it's used, and the same applies to the table in a foreign
+-- key. So a query of each view is compiled here, and an INSERT, an UPDATE and a DELETE for each
+-- table.
 
 import algebra/semigroup
 import data/list as list
@@ -19,8 +20,8 @@ import sqlite as sqlite
 
 export broken-in
 
--- | A statement that uses a part of the schema. The files make that with `CREATE`, the word
--- `sort` and the name.
+-- | A statement in which a part of the schema is used. In the files, this part is created with
+-- `CREATE`, the word `sort` and the name.
 data Use = { sql: String, sort: String, name: String, fails: String }
 
 data Named = { name: String, is-view: Bool, quoted: String }
@@ -39,7 +40,7 @@ broken-in db functions schemas = do
     Ok (Named { name, is-view = is-view == 1, quoted }))) []
   failing <- tried db (list/filter-map reading tables)
   let unreadable = list/concat-map (problems-of functions schemas) failing
-  -- SQLite doesn't give the columns of a view that it can't read
+  -- The columns of a view with an error can't be listed in SQLite
   if not (list/is-empty unreadable) then Ok (once unreadable) else do
     triggers <-? sqlite/query db (sqlite/dynamic "SELECT name, lower(tbl_name), sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY rowid" (\row -> do
       name <-? sqlite/text row 0
@@ -58,7 +59,7 @@ reading one = if one.is-view then Some (Use
     { sql = "SELECT * FROM " <> one.quoted, sort = "VIEW", name = one.name, fails = one.name <> " can't be read" })
   else None
 
--- | What a trigger is for, which is the first of these words that isn't a name.
+-- | The event of a trigger, which is the first of these words that isn't a name.
 event-of: List Token -> String
 event-of words = option/maybe "" (\one -> scan/string-upcase-ascii (option/from "" (named one))) (list/find (any-word ["INSERT", "UPDATE", "DELETE"]) words)
 
@@ -71,12 +72,12 @@ changed db functions schemas triggers tables = case tables of
     others <-? changed db functions schemas triggers rest
     Ok (list/append (list/concat-map (problems-of functions schemas) (first-of-each failing)) others)
 
--- | The first failure for each reason. A foreign key that doesn't fit fails all three changes.
+-- | The first failure for each reason. With an error in a foreign key, all three changes fail.
 first-of-each: List (Use, Error) -> List (Use, Error)
 first-of-each all = list/reverse (list/foldl (\so-far (use, failed) ->
   if list/any (\(_, other) -> sqlite/message other == sqlite/message failed) so-far then so-far else (use, failed) : so-far) [] all)
 
--- | The changes that a table takes. A view only takes those that it has a trigger for.
+-- | The changes that are possible in a table. In a view, only those with a trigger are possible.
 changes: List Trigger -> Named -> (sets: String) -> List Use
 changes triggers one sets =
   let
@@ -90,7 +91,7 @@ changes triggers one sets =
     , change "UPDATE" (string/concat-all ["UPDATE ", one.quoted, " SET ", sets])
     , change "DELETE" ("DELETE FROM " <> one.quoted)]
 
--- | Compile some statements without running them, and give those that fail.
+-- | Compile some statements without running them, and return those that fail.
 tried: Ref (Conn ReadWrite) -> List Use -> [IO] List (Use, Error)
 tried db uses = case uses of
   [] -> []
@@ -106,13 +107,13 @@ problems-of functions schemas (one, failed) = case unknown-in functions schemas 
   [] -> [Problem { place = made-in schemas one, why = string/concat-all [one.fails, ": ", with-hint functions failed] }]
   known -> known
 
--- | Where the files make what a statement uses.
+-- | The place in the files where the view, trigger or table with an error is created.
 made-in: List (String, String) -> Use -> Place
 made-in schemas one =
   let places = list/filter-map (\(file, sql) -> option/map (\token -> Place { file, line = line-in sql token }) (made-by one (tokens sql))) schemas
   in option/from (Place { file = option/maybe "schema" (\(file, _) -> file) (list/head schemas), line = 1 }) (list/head places)
 
--- | `IF NOT EXISTS`, `main` and a dot can come between the word and the name.
+-- | There can be `IF NOT EXISTS`, `main` and a dot between the word and the name.
 made-by: Use -> List Token -> Option Token
 made-by one words = case words of
   sign : rest -> case (if is-word one.sort sign then list/find (\token -> named token == Some (scan/string-downcase-ascii one.name)) (list/take 6 rest) else None) of

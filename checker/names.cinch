@@ -1,8 +1,8 @@
--- The names that a schema and its statements get in Cinch.
+-- The names in Cinch for a schema and its statements.
 --
--- They are made as in Cinch's Postgres package. `pet_owner` is the field `pet-owner` and
--- begins the type names `PetOwnerRow` and so on, and so is `petOwner`. A dash can't come
--- before a digit, so `line_2` is `line2`.
+-- They are formed as in Cinch's Postgres package. `pet_owner` is the field `pet-owner`, and the
+-- names of the types are `PetOwnerRow` and so on. They are the same for `petOwner`. A dash isn't
+-- possible before a digit, so `line_2` is `line2`.
 
 import algebra/semigroup
 import data/char as char
@@ -28,16 +28,16 @@ join-digits name = case name of
   c : d : rest -> if c == '-' && char/is-ascii-digit d then d : join-digits rest else c : join-digits (d : rest)
   _ -> name
 
--- | What the names of types begin with. Each has a word after it, so no keyword is left.
+-- | The start of the names of types. Another word follows in each of them, so none is a keyword.
 type-name: String -> String
 type-name sql = case string/unpack (pascal-case (kebab-case sql)) of
   [] -> "Table"
   c : rest -> if char/is-ascii-digit c then "Table" <> string/pack (c : rest) else string/pack (c : rest)
 
--- | The constructors of some types, given the texts that each is made of. `read-only` is
--- `ReadOnly`. One that starts with a digit has the name of its type in front, and so does one
--- that another type has as well, that a record has or that would hide something familiar. If
--- that isn't enough, its place in the list comes after it.
+-- | The constructors of some types, from the strings for each type. `read-only` is `ReadOnly`. The
+-- name of the type is added in front if a constructor starts with a digit, is also one of another
+-- type or the name of a record, or would shadow a familiar name. If it still isn't unique, its
+-- position in the list is added at the end.
 constructors: (records: List String) -> List (String, List String) -> List (List String)
 constructors records all =
   let every = records <> list/concat-map (\(_, texts) -> map pascal texts) all
@@ -54,36 +54,38 @@ constructor owner bases every at base =
     else if count bases == 1 then owner <> base
     else string/concat-all [owner, base, string/from-nat (at + 1)]
 
--- | What a program uses beside its statements.
+-- | Constructors that are often used in a program with statements.
 familiar: List String
 familiar =
   ["None", "Some", "Ok", "Err", "True", "False", "Nil", "Cons", "Null", "Integer", "Real", "Text", "Blob", "Utf8", "Set", "Unset"]
 
--- | Whether a statement can have a name: words of small letters and digits with dashes
+-- | Whether this can be the name of a statement: words of lower-case letters and digits with dashes
 -- between them, each of which starts with a letter.
 is-value-name: String -> Bool
 is-value-name name = field-name name == name && list/all (\c -> c == '-' || char/is-ascii-lower c || char/is-ascii-digit c) (string/unpack name)
 
--- | Whether something looks like the name of a type in Cinch. One without a small letter is
--- more likely to be a word of SQL with a mistake in it.
+-- | Whether this looks like the name of a type in Cinch. Without a lower-case letter, it's more
+-- likely to be a misspelt keyword of SQL.
 is-type-name: String -> Bool
 is-type-name name = case string/unpack name of
   c : rest -> char/is-ascii-upper c && list/any (\d -> char/is-ascii-lower d) rest && list/all (\d -> char/is-ascii-alpha-numeric d) rest
   [] -> False
 
--- | Whether a program can't have a type of this name, or one of its instances couldn't be made.
+-- | Whether a type can't have this name in a program, or one of its instances couldn't be
+-- generated.
 is-taken: String -> Bool
 is-taken name = list/elem name
   ["Array", "Bool", "Bytes", "Char", "Code", "Date", "DateTime", "Eq", "Int", "Later", "Lazy", "Managed", "Mut", "Name", "Nat", "Option", "Owned", "Prop"
   , "Query", "Ref", "Rule", "Secret", "Stored", "Symbol", "Syntax", "Task", "Tensor", "Thunk", "Type", "Unit"]
 
--- | Whether a column has a name of its own, and not the text of an expression.
+-- | Whether this is the name of a column, and not the text of an expression.
 is-plain: String -> Bool
 is-plain name = case string/unpack name of
   c : rest -> (char/is-ascii-alpha c || c == '_') && list/all (\d -> char/is-ascii-alpha-numeric d || d == '_' || d == '-' || d == ' ') rest
   [] -> False
 
--- | Tell the columns of a table apart: one whose name is taken gets its place after it.
+-- | Unique names for the columns of a table. If a name is already used, the position of the column
+-- is added to it.
 apart: List String -> List String
 apart names = list/reverse (apart-from names 0 [])
 
@@ -92,7 +94,7 @@ apart-from names at taken = case names of
   [] -> taken
   name : rest -> apart-from rest (at + 1) ((if list/elem name taken then string/concat-all [name, "-c", string/from-nat at] else name) : taken)
 
--- | What neither compiler takes as the name of a field or a function.
+-- | The words that can't be the name of a field or a function in at least one of the two compilers.
 keywords: List String
 keywords =
   ["as", "case", "catch", "ccall", "class", "codata", "component", "contract", "corec", "data", "do", "effect", "else", "erased", "export", "extend", "fact"

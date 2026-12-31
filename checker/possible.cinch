@@ -1,7 +1,7 @@
--- What a value can be, as far as that's known before a statement runs.
+-- The possible values of an expression, as far as they are known before a statement is run.
 --
--- Everything here errs on the side of too much. A value can turn out to be less than what's
--- possible, and never something else.
+-- In case of doubt, more is possible here than in SQLite. A value is always one of the possible
+-- ones, although some of them may never occur.
 
 import algebra/semigroup
 import data/char as char
@@ -25,29 +25,28 @@ export plus, minus, times, divided, rest, bits, joined-text, compared, cast
 
 data Possible =
   { whole: Option (Int, Int)
-  -- ^ the least and the greatest that it can be as an INTEGER
+  -- ^ the least and the greatest possible value as an INTEGER
   , fraction: Bool
   -- ^ whether it can be a REAL
   , grown: Bool
-  -- ^ whether that's only an INTEGER that has got too large to be one
+  -- ^ whether it's only a REAL because an INTEGER would be too large
   , zero: Bool
-  -- ^ and whether that can be 0.0
+  -- ^ whether a REAL can be 0.0
   , infinite: Bool
   , words: Bool
   , texts: Option (List String)
-  -- ^ the only ones that it can be as a TEXT, if that's known
+  -- ^ the possible strings, if they are known
   , raw: Bool
   , null: Bool
   , typed: Option String
-  -- ^ which of the program's types it is, such as `Bool`. It stays with a value that's only
-  -- passed on, and a calculation makes a plain one.
+  -- ^ the name of the custom type, or `Bool`. It's preserved if a value is only passed on, and not
+  -- in a calculation.
   , any: Bool
-  -- ^ whether it's from a column that is declared to hold anything, so that nobody has to say
-  -- what it is
+  -- ^ whether it's declared as ANY, so that no other type has to be declared for it
   , origin: Option (String, String)
-  -- ^ the table and the column, if it's only that
+  -- ^ the table and the column, if it's only the value of a column
   , why: String
-  -- ^ how it can be of several classes, to come after "because"
+  -- ^ the reason for several storage classes, as the part of a message after "because"
   }
 
 least: Int
@@ -56,7 +55,7 @@ least = -9223372036854775808
 greatest: Int
 greatest = 9223372036854775807
 
--- | A value that there never is.
+-- | No value at all.
 nothing: Possible
 nothing = Possible
   { whole = None, fraction = False, grown = False, zero = False, infinite = False, words = False, texts = None, raw = False, null = False, typed = None, any = False, origin = None, why = "" }
@@ -67,7 +66,7 @@ null = { ..nothing, null = True }
 whole-from: Int -> Int -> Possible
 whole-from low high = { ..nothing, whole = Some (low, high) }
 
--- | What a condition gives.
+-- | The result of a condition.
 truth: Possible
 truth = { ..whole-from 0 1, typed = Some "Bool" }
 
@@ -75,8 +74,7 @@ truth = { ..whole-from 0 1, typed = Some "Bool" }
 always: Bool -> Possible
 always one = { ..truth, whole = if one then Some (1, 1) else Some (0, 0) }
 
--- | How many of something there are. Counting further than this would take more than ten
--- years.
+-- | The number of some things. Counting any further than this would take more than ten years.
 counted: Possible
 counted = whole-from 0 72057594037927936
 
@@ -105,7 +103,7 @@ of-class class = case class of
   RawWords -> text
   Anything -> { ..unknown "", null = False, any = True }
 
--- | A value of a type that the file gives. For ANY a program has a `Value`, which can be NULL.
+-- | A value of a declared type. For ANY, the type in a program is `Value`, which can be NULL.
 of-held: Held -> Possible
 of-held one = Possible { ..if one.typed == Some "Bool" then truth else of-class one.holds, typed = one.typed, null = one.nullable || one.holds == Anything }
 
@@ -115,7 +113,8 @@ or-null one = { ..one, null = True }
 never-null: Possible -> Possible
 never-null one = { ..one, null = False }
 
--- | Say how it can be of several classes, if it can and nothing says so yet.
+-- | Add the reason why several storage classes are possible, if that's so and there's no reason
+-- yet.
 because: String -> Possible -> Possible
 because why one = if one.why == "" && list/length (classes one) > 1 then { ..one, why } else one
 
@@ -129,7 +128,7 @@ literal kind written = case kind of
   Blob -> blob
   _ -> unknown "the literal isn't recognised"
 
--- | A literal with a minus sign. The least INTEGER has no literal without one.
+-- | A literal with a minus sign. The least INTEGER can only be written with one.
 negative: String -> Possible
 negative written = whole-literal (-1) written
 
@@ -141,7 +140,7 @@ whole-literal sign written = case string/unpack (scan/string-downcase-ascii writ
     let value = sign * numeral 10 digits
     in if least <= value && value <= greatest then whole-from value value else fraction-literal written
 
--- | The digits in base 16 are those of a word of the machine.
+-- | A hexadecimal literal is a signed integer of 64 bits.
 signed: Int -> Int
 signed value = if value > greatest then value - 18446744073709551616 else value
 
@@ -151,7 +150,7 @@ numeral base digits = list/foldl (\total c -> base * total + digit c) 0 digits
 digit: Char -> Int
 digit c = nat/to-int (char/code c) - (if char/is-ascii-digit c then 48 else 87)
 
--- | A REAL has room for numbers of about 300 digits.
+-- | The greatest REAL has about 300 digits.
 fraction-literal: String -> Possible
 fraction-literal written =
   let
@@ -161,7 +160,7 @@ fraction-literal written =
     has-value = list/any (\c -> is-digit c && c /= '0') front
   in { ..fraction, zero = size > 300 || not has-value, infinite = size > 300 }
 
--- Which it is
+-- Storage classes
 
 classes: Possible -> List Class
 classes one = list/filter-map (\(can-be, class) -> if can-be then Some class else None)
@@ -173,14 +172,14 @@ claimed one = if one.any then Some (Anything, one.null) else case classes one of
   [class] -> Some (class, one.null)
   _ -> None
 
--- | The type that it's for, which is INTEGER if it's only something else where that has no
--- room for it.
+-- | The intended type. It's INTEGER if the value can only be something else because an INTEGER
+-- would be too large.
 meant: Possible -> Option Class
 meant one = case claimed one of
   Some (class, _) -> Some class
   None -> if one.grown && classes one == [Whole, Fraction] then Some Whole else None
 
--- | What it can be, in words.
+-- | The possible types, in words.
 described: Possible -> String
 described one = case map class-name (classes one) of
   [] -> "always NULL"
@@ -189,15 +188,15 @@ described one = case map class-name (classes one) of
   [class, other, third] -> string/concat-all [class, ", ", other, " or ", third]
   _ -> "any type"
 
--- | The same after a name.
+-- | The same, after a name.
 could-be: Possible -> String
 could-be one = case described one of
   "any type" -> "can have any type"
   what -> string/concat "can be " what
 
--- Together
+-- Combinations
 
--- | What one or the other can be.
+-- | The values that are possible for one or the other.
 either: Possible -> Possible -> Possible
 either one other =
   because "it's combined from values of different types" (Possible
@@ -212,18 +211,20 @@ either one other =
     , why = if one.why /= "" then one.why else other.why
     })
 
--- | Whether one of two can be a REAL, and only because an INTEGER was too large.
+-- | Whether one of the two can be a REAL, but only because an INTEGER would be too large.
 only-grown: Possible -> Possible -> Bool
 only-grown one other = (one.fraction || other.fraction) && (one.grown || not one.fraction) && (other.grown || not other.fraction)
 
--- | The texts that one or the other can be. A long list of them is as good as any text.
+-- | The strings that are possible for one or the other. If there are very many, any string is
+-- possible.
 either-texts: Possible -> Possible -> Option (List String)
 either-texts one other = if not one.words then other.texts else if not other.words then one.texts else case (one.texts, other.texts) of
   (Some some, Some others) -> let all = some <> list/filter (\text -> not (list/elem text some)) others in if list/length-nat all > 1000 then None else Some all
   _ -> None
 
--- | The type that both have. One without a type has that of the other if it can't be anything
--- else than one of those: a NULL, 0 or 1 beside a condition, or a text from the list of a CHECK.
+-- | The custom type of both. If only one of them has a type, the other one has the same, provided
+-- that it's certain to be a value of this type: a NULL, 0 or 1 beside a condition, or a string from
+-- the list in a CHECK constraint.
 either-type: Possible -> Possible -> Option String
 either-type one other = if one.typed == other.typed then one.typed
   else if option/is-none other.typed && is-one-of one other then one.typed
@@ -250,7 +251,7 @@ smaller a b = if a < b then a else b
 larger: Int -> Int -> Int
 larger a b = if a < b then b else a
 
--- | What the first can be if it's also something that the second can be.
+-- | The values that are possible for both.
 narrower: Possible -> Possible -> Possible
 narrower one other =
   let found = Possible
@@ -270,12 +271,12 @@ is-constant one = not one.null && (case (classes one, one.whole, one.texts) of
   ([Words], _, Some [_]) -> True
   _ -> False)
 
--- | Whether two have the same possibilities.
+-- | Whether the same values are possible for both.
 same: Possible -> Possible -> Bool
 same one other =
   one.whole == other.whole && one.texts == other.texts && classes one == classes other && one.grown == other.grown && one.zero == other.zero && one.infinite == other.infinite && one.null == other.null && one.any == other.any && one.typed == other.typed && one.origin == other.origin
 
--- | What will be possible if a value goes on changing as it did from the first to the second.
+-- | The possible values if the change from the first to the second is repeated any number of times.
 widened: Possible -> Possible -> Possible
 widened before after = case (before.whole, after.whole) of
   (Some (low, high), Some (lower, higher)) -> { ..after, whole = Some (if lower < low then least else lower, if higher > high then greatest else higher) }
@@ -293,7 +294,7 @@ within low high one = case one.whole of
 
 -- Arithmetic
 
--- | What a calculation makes of a value. SQLite reads a number from a text.
+-- | The value that's used in a calculation. A string is converted to a number by SQLite.
 as-number: Possible -> Possible
 as-number one = if one.words || one.raw then because "a number in a TEXT can be either" ({ ..fraction, whole = number.whole, null = one.null, why = one.why })
   else { ..one, typed = None, any = False, origin = None }
@@ -304,8 +305,9 @@ is-number one = option/is-some one.whole || one.fraction
 can-be-zero: Possible -> Bool
 can-be-zero one = one.zero || option/maybe False (\(low, high) -> low <= 0 && 0 <= high) one.whole
 
--- | The result of a calculation with two numbers. It gives the bounds for two INTEGERs, and
--- says whether two REALs can make a NaN, which is NULL in SQLite.
+-- | The result of a calculation with two numbers. The first two arguments are functions: whether
+-- the result of two REALs can be NaN, which is NULL in SQLite, and the bounds of the result of two
+-- INTEGERs.
 calculated: (Possible -> Possible -> Bool) -> ((Int, Int) -> (Int, Int) -> Option (Int, Int)) -> Possible -> Possible -> Possible
 calculated is-undefined bounds one other =
   let
@@ -323,7 +325,7 @@ calculated is-undefined bounds one other =
     , why = if has-fraction then (if a.why /= "" then a.why else b.why) else ""
     })
 
--- | The part of a range that an INTEGER has room for.
+-- | The part of a range that's possible for an INTEGER.
 in-range: (Int, Int) -> Option (Int, Int)
 in-range (low, high) = if low > greatest || high < least then None else Some (larger low least, smaller high greatest)
 
@@ -337,13 +339,13 @@ times: Possible -> Possible -> Possible
 times one other = calculated (\a b -> (a.infinite && can-be-zero b) || (b.infinite && can-be-zero a))
   (\(low, high) (from, to) -> spanned [low * from, low * to, high * from, high * to]) one other
 
--- | A division by zero gives NULL.
+-- | The result of a division by zero is NULL.
 divided: Possible -> Possible -> Possible
 divided one other = calculated (\a b -> can-be-zero b || (a.infinite && b.infinite))
   (\(low, high) (from, to) -> spanned (0 : list/concat-map (\divisor -> [quotient low divisor, quotient high divisor])
     (list/filter (\divisor -> divisor /= 0 && from <= divisor && divisor <= to) [from, to, -1, 1]))) one other
 
--- | SQLite makes an INTEGER of a divisor first, so 0.5 is zero.
+-- | The divisor is converted to an INTEGER first, so 0.5 is zero.
 rest: Possible -> Possible -> Possible
 rest one other = calculated (\_ b -> can-be-zero b || b.fraction)
   (\(low, high) (from, to) ->
@@ -358,7 +360,7 @@ spanned all = case all of
   [] -> None
   first : others -> Some (list/foldl smaller first others, list/foldl larger first others)
 
--- | The operators for bits, which turn everything into an INTEGER first.
+-- | The bitwise operators. Both values are converted to an INTEGER first.
 bits: String -> Possible -> Possible -> Possible
 bits sign one other =
   let high = case (sign, highest-positive one, highest-positive other) of
@@ -370,17 +372,17 @@ bits sign one other =
       never = list/is-empty (classes one) || list/is-empty (classes other)
   in { ..if never then nothing else option/maybe number (whole-from 0) high, null = one.null || other.null }
 
--- | The greatest that an INTEGER can be, if it's certain to be one and not to be negative.
+-- | The greatest possible value, if it's certain to be an INTEGER and not negative.
 highest-positive: Possible -> Option Int
 highest-positive one = case (classes one, one.whole) of
   ([Whole], Some (low, high)) | low >= 0 -> Some high
   _ -> None
 
--- | `||` makes a text of everything.
+-- | The result of `||`, which is always TEXT unless it's NULL.
 joined-text: Possible -> Possible -> Possible
 joined-text one other = { ..text, null = one.null || other.null }
 
--- | 1 or 0, or NULL if one of these is.
+-- | The result of a comparison: 1 or 0, or NULL if one of the values can be NULL.
 compared: List Possible -> Possible
 compared all = { ..truth, null = list/any (\one -> one.null) all }
 

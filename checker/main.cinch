@@ -1,5 +1,5 @@
--- cinch-sqlite: check a schema and the statements that use it, and write what the compiler
--- needs to know of them.
+-- cinch-sqlite: check a schema and the statements for it, and write the snapshot that's read by the
+-- compiler.
 
 import algebra/semigroup
 import data/bytes as bytes
@@ -89,7 +89,7 @@ command words = case words of
       _ -> None
   [] -> None
 
--- | Migrations need a schema to compare with.
+-- | For migrations, a schema is required, because they are compared with it.
 is-enough: Work -> Bool
 is-enough work = not (list/is-empty work.schema) || (list/is-empty work.migrations && not (list/is-empty work.statements))
 
@@ -133,7 +133,7 @@ check work = do
             compare-with work.snapshot version text
           else save work.snapshot text
 
--- | Each file with its text, and those that can't be read.
+-- | Each file with its content, and a message for each one that can't be read.
 read-all: List String -> [IO] (List (String, String), List String)
 read-all files = case files of
   [] -> ([], [])
@@ -146,7 +146,7 @@ read-all files = case files of
         Some text -> ((file, text) : others, unread)
         None -> (others, (file <> ": it isn't valid UTF-8") : unread)
 
--- | `fs/read` runs out of memory on a folder.
+-- | For a folder, `fs/read` would run out of memory.
 read-file: String -> [IO] Result fs/Error Bytes
 read-file file = do
   kind <- fs/metadata (Path file)
@@ -163,8 +163,8 @@ file-error failed = case failed of
   fs/IsADirectory -> "it's a folder"
   _ -> "it can't be read or written"
 
--- | Make a database from the files of a schema, and use it with the functions that the other
--- files declare.
+-- | Create a database from the files of a schema, and use it with the functions that are declared
+-- in the other files.
 on-schema: Source -> (misread: List String) -> List (String, String) -> (Ref (Conn ReadWrite) -> List Declared -> [IO] Result (List String) String) -> [IO] Result (List String) String
 on-schema source misread schemas act = do
   opened <- sqlite/open-in-memory
@@ -197,7 +197,7 @@ with-functions db source misread schemas act = do
           Ok _ -> act db functions
           Err problems -> Err (list/append misread problems)
 
--- | The functions, if a schema calls none that it can't.
+-- | The functions, unless one of them is called in a schema and can only be called in a statement.
 usable: List (String, String) -> Result (List Problem) (List Declared) -> Result (List Problem) (List Declared)
 usable schemas read-all = case read-all of
   Ok all -> case list/concat-map (unsafe all) schemas of
@@ -205,7 +205,7 @@ usable schemas read-all = case read-all of
     problems -> Err problems
   Err problems -> Err problems
 
--- | Whether the schema has nothing that only fails once something uses it.
+-- | Check that there are no errors in the schema that only occur once a part of it is used.
 working: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result (List String) Unit
 working db functions schemas = do
   found <- broken-in db functions schemas
@@ -221,7 +221,7 @@ make db functions schemas = case schemas of
     made <- sqlite/exec-script db text
     case made of
       Ok _ -> make db functions rest
-      -- SQLite doesn't say where a collation is that it doesn't know
+      -- The position of an unknown collation isn't reported by SQLite
       Err failed -> Err (shown (case unknown-in functions [(file, text)] failed of
         first : _ -> first
         [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint functions failed }))
@@ -233,14 +233,14 @@ checked-history db functions schemas files known = do
     Ok all -> Ok (Some all)
     Err problems -> Err problems
 
--- | What several files say.
+-- | The content of several files as one.
 together: List Source -> Source
 together all = Source
   { tables = list/concat-map (\one -> one.tables) all, types = list/concat-map (\one -> one.types) all
   , functions = list/concat-map (\one -> one.functions) all, statements = list/concat-map (\one -> one.statements) all }
 
--- | The snapshot, or what's wrong. The last argument puts the problems of the statements in
--- order, with those that were there before.
+-- | The snapshot, or the problems. The last argument is a function that returns the messages for
+-- the problems of the statements, in order and together with the earlier ones.
 compared: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> Result (List Problem) (Option Migrations) -> Source -> (List Problem -> List String) -> [IO] Result (List String) String
 compared db functions schemas past source with-others = do
   known <- schema/read db functions
@@ -255,7 +255,7 @@ compared db functions schemas past source with-others = do
           Ok _ -> []
           Err others -> map shown others) problems)
 
--- | Problems by their files and lines.
+-- | The messages for these problems, in the order of the files and lines.
 in-order: List (String, String) -> List Problem -> List String
 in-order sources problems = list/concat-map (\(file, _) -> map shown (by-line (list/filter (\one -> one.place.file == file) problems))) sources
 
@@ -281,7 +281,8 @@ save file text = do
     Ok _ -> 0
     Err failed -> complain [string/concat-all [file, ": ", file-error failed]]
 
--- | Say what the migrations of a snapshot would do with a database.
+-- | Print which migrations of a snapshot would be run on a database, and the differences that would
+-- remain.
 try-on: String -> String -> [IO] Int
 try-on snapshot path = do
   (texts, unread) <- read-all [snapshot]
@@ -323,7 +324,7 @@ foreign import ccall "write" write-raw: I32 -> I64 -> I64 -> [IO] I64
 write: I32 -> String -> [IO] Unit
 write stream text = write-from stream (string/to-bytes text) 0
 
--- | Write what's left after an offset. There is nobody to tell if that fails.
+-- | Write everything after an offset. An error is ignored, because it couldn't be reported.
 #[diverges]
 write-from: I32 -> Bytes -> I64 -> [IO] Unit
 write-from stream raw at =

@@ -6,9 +6,9 @@
 
     grammar.py [--check]
 
-Lemon makes tables from SQLite's parse.y, and the source of a release has them, along with the
-text of each rule. So the tool reads a statement in the way that SQLite does. With --check,
-only say whether the module is that of the SQLite that mise has.
+The source of a release contains the tables that Lemon has generated from SQLite's parse.y, and the
+text of each rule. So a statement is parsed by the checker in the same way as in SQLite. With
+--check, nothing is written, and it's an error if the module is out of date.
 """
 
 import re
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 MODULE = ROOT / "checker" / "grammar.cinch"
-# How the actions of the parser are numbered
+# The numbers of the parser's actions
 LIMITS = {
     "last-state": "YY_MAX_SHIFT",
     "first-shift-reduce": "YY_MIN_SHIFTREDUCE",
@@ -37,10 +37,10 @@ TABLES = {
 
 
 def body(source: str, table: str) -> str:
-    """What's between the braces of a table, without the comments."""
+    """The content between the braces of a table, without the comments."""
     found = re.search(rf"\b{table}\[\d*\]\s*=\s*\{{(.*?)\}};", source, re.DOTALL)
     if not found:
-        sys.exit(f"SQLite's source has no table {table}")
+        sys.exit(f"there's no table {table} in SQLite's source")
     return re.sub(r"/\*.*?\*/", "", found[1], flags=re.DOTALL)
 
 
@@ -51,12 +51,12 @@ def numbers(source: str, table: str) -> list[int]:
 def limit(source: str, name: str) -> int:
     found = re.search(rf"^#define {name}\s+(\d+)$", source, re.MULTILINE)
     if not found:
-        sys.exit(f"SQLite's source has no {name}")
+        sys.exit(f"there's no {name} in SQLite's source")
     return int(found[1])
 
 
 def keywords(source: str) -> list[tuple[str, str]]:
-    """Each keyword with the grammar's name for it."""
+    """Each keyword with its name in the grammar."""
     text = "".join(re.findall(r"'(.)'", body(source, "zKWText")))
     places = zip(numbers(source, "aKWOffset"), numbers(source, "aKWLen"), strict=True)
     words = [text[start : start + size] for start, size in list(places)[1:]]
@@ -85,13 +85,13 @@ def module(source: str) -> str:
     gotos = numbers(source, "yy_reduce_ofst")
     least = -min(gotos)
     if not version or not len(rules) == len(made) == len(sizes):
-        sys.exit("SQLite's source isn't as this script expects it")
+        sys.exit("the tables in SQLite's source don't match this script")
     names = [*TABLES, "gotos", *LIMITS, "least-goto", "symbols", "keywords", "rules"]
     parts = [
         f"""\
--- SQLite's grammar, as Lemon has made it into tables for a parser. checker/parse.cinch says how
--- they work. Don't edit them here: tools/grammar.py takes them from the source of SQLite
--- {version[1]}.
+-- SQLite's grammar, as tables for a parser that are generated with Lemon. How they work is explained
+-- in checker/parse.cinch. Don't edit this file: it's written with tools/grammar.py from the source of
+-- SQLite {version[1]}.
 
 {textwrap.fill(f"export {', '.join(names)}", 96, subsequent_indent="  ")}
 """,
@@ -103,7 +103,7 @@ def module(source: str) -> str:
             "symbols",
             "String",
             wrapped(symbols),
-            "The names of its words and of what it makes from them, by number",
+            "The names of the terminal and nonterminal symbols, by number",
         ),
         constant(
             "keywords",
@@ -120,7 +120,7 @@ def module(source: str) -> str:
                     for symbol, size, rule in zip(made, sizes, rules, strict=True)
                 ]
             ),
-            "Each rule after the number of what it makes and how many parts that has",
+            "Each rule, after the number of its left-hand symbol and the number of its parts",
         ),
         *(
             constant(name, "String", wrapped(numbers(source, table)), f"`{table}`")
@@ -130,7 +130,7 @@ def module(source: str) -> str:
             "least-goto",
             "Nat",
             str(least),
-            "What's added to each number in `gotos`, so that none is negative",
+            "The number that's added to each one in `gotos`, so that none is negative",
         ),
         constant(
             "gotos",
@@ -155,7 +155,7 @@ def main() -> int:
         MODULE.write_text(made)
     elif MODULE.read_text() != made:
         print(
-            "checker/grammar.cinch isn't the grammar of this SQLite: run tools/grammar.py"
+            "checker/grammar.cinch is out of date: run tools/grammar.py"
         )
         return 1
     return 0

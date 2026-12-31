@@ -1,12 +1,12 @@
--- What a statement says, as a tree with types of its own.
+-- The syntax tree of a statement, with types for its elements.
 --
--- checker/parse finds the rules of SQLite's grammar that a statement is made with. Here each
--- rule makes what it stands for from what its parts have become, as in SQLite. An expression
--- whose rule isn't known here is `Strange`, and a statement of an unknown form isn't read.
+-- The result of `checker/parse` is a tree of the rules in SQLite's grammar. Here, each rule is
+-- replaced with what it stands for, starting with the innermost parts, as in SQLite. An expression
+-- with an unknown rule becomes `Strange`, and there's no result for a statement of an unknown form.
 --
--- A record in these trees has a list for each part that can hold such a record itself, or is in
--- a pair with it. Cinch's seed compiler can't follow another field, so it couldn't tell that a
--- function that goes through a tree ends.
+-- If a part of a record can contain such a record again, its field is a list, or the part is in a
+-- pair with the record. With any other field, it couldn't be proved with Cinch's seed compiler that
+-- a function terminates if it traverses the tree.
 
 import algebra/semigroup
 import data/list as list
@@ -21,20 +21,20 @@ export Expr (..), Call (..), Window (..)
 export Select (..), Combining (..), Arm (..), With (..), Item (..), Join (..), Source (..)
 export Statement (..), Change (..), What (..), Upsert (..), read, plain-join
 
--- | Names are in lower case, because SQLite's don't differ by case. A Bool says whether there's
--- a NOT. A clause that can be left out is a list, which is empty then.
+-- | Names are in lower case, because they aren't case-sensitive in SQLite. A Bool is True for a
+-- negated condition. A clause that can be left out is a list, which is empty without it.
 data Expr
   | Named (List String)
-  -- ^ a column, perhaps after the names of its table and its database
+  -- ^ a column, which can come after the names of its table and its database
   | Literal Kind String
   | Null
   | Now
-  -- ^ CURRENT_TIMESTAMP and the like
+  -- ^ CURRENT_TIMESTAMP and similar keywords
   | Placeholder String
   | Unary String Expr
   -- ^ with `-`, `+`, `~` or `not`
   | Binary String Expr Expr
-  -- ^ with a sign, `and` or `or`
+  -- ^ with an operator, including `and` and `or`
   | Is Bool Expr Expr
   | Like Bool String Expr Expr (List Expr)
   -- ^ with `like`, `glob`, `match` or `regexp`, and an ESCAPE
@@ -63,22 +63,22 @@ data Call =
 
 data Window =
   { base: List String
-  -- ^ the window that this one adds to, or is
+  -- ^ the name of the window to which this one refers, or on which it's based
   , partition: List Expr
   , order: List Expr
   , bounds: List Expr
   , framed: Bool
-  -- ^ whether it says which rows are in a frame
+  -- ^ whether there's a frame clause
   }
 
--- | Everything that gives rows: one or more arms with a UNION or the like between them.
+-- | A query: one or more arms, with a UNION or a similar operator between them.
 data Select =
   { withs: List (With, Select)
   , arms: List (Combining, Arm)
-  -- ^ how each is combined with those before it, which is `UnionAll` for the first
+  -- ^ each with the operator before it, which is `UnionAll` for the first
   , order: List Expr
   , limit: List Expr
-  -- ^ how many rows, and how many to leave out before them
+  -- ^ the number of rows, and the number of rows to skip before them
   }
 
 data Combining
@@ -96,7 +96,7 @@ data Arm =
   , having: List Expr
   , windows: List (String, Window)
   , values: List (List Expr)
-  -- ^ the rows of a VALUES, which has nothing else
+  -- ^ the rows of a VALUES, for which everything else is empty
   }
 
 data With = { name: String, columns: List String }
@@ -105,63 +105,63 @@ data Item
   | All
   | AllOf String
   | Single Expr (List String)
-  -- ^ with a name for it
+  -- ^ with its alias, if there is one
 
--- | How a source joins those on its left.
+-- | The join of a source with those on its left.
 data Join =
   { natural: Bool
   , pads-left: Bool
-  -- ^ whether there can be NULLs for all of those, as in a RIGHT JOIN
+  -- ^ whether all columns of those can be NULL, as in a RIGHT JOIN
   , pads-right: Bool
-  -- ^ and for the source itself, as in a LEFT JOIN
+  -- ^ whether all columns of the source itself can be NULL, as in a LEFT JOIN
   , on: List Expr
   , using: List String
   }
 
--- | Where rows come from. The last list has another name for it.
+-- | A source of rows. The last list contains its alias, if there is one.
 data Source
   | Table (List String) (List String)
-  -- ^ a name, perhaps after that of its database
+  -- ^ a name, which can come after that of its database
   | Function (List String) (List Expr) (List String)
   | Rows Select (List String)
   | Group (List (Join, Source)) (List String)
-  -- ^ brackets that SQLite keeps: those around several, unless they come first
+  -- ^ several sources in brackets. As in SQLite, brackets that aren't required are removed.
 
 data Statement
   | Reads Select
   | Changes Change
   | View (List String) Select
-  -- ^ a CREATE VIEW, with the names of its columns if it gives them
+  -- ^ a CREATE VIEW, with the names of its columns if they are listed
   | Creates (List Expr)
-  -- ^ a CREATE TABLE, with the conditions of its CHECK constraints and nothing else
+  -- ^ a CREATE TABLE, with only the conditions of its CHECK constraints
 
 data Change =
   { withs: List (With, Select)
   , table: List String
   , alias: List String
   , conflict: List String
-  -- ^ what comes after OR
+  -- ^ the word after OR
   , what: What
   , returning: List Item
   }
 
 data What
   | Insert (List String) (List Select) (List Upsert)
-  -- ^ the names of columns, and the rows unless they're DEFAULT VALUES
+  -- ^ the names of the columns, and the rows unless they're DEFAULT VALUES
   | Update (List (List String, Expr)) (List (Join, Source)) (List Expr)
-  -- ^ the columns that are set together, and to what
+  -- ^ columns that are set together, with the expression for them
   | Delete (List Expr)
 
--- | An ON CONFLICT clause, with no settings if it does nothing.
+-- | An ON CONFLICT clause, without settings for a DO NOTHING.
 data Upsert = { target: List Expr, target-filter: List Expr, settings: List (List String, Expr), filter: List Expr }
 
--- | What a statement says, if all of it can be read.
+-- | The syntax tree of a statement, or `None` if it can't be parsed or its form is unknown.
 read: Grammar -> List Token -> Option Statement
 read grammar words = case option/maybe Other lowered (parsed grammar words) of
   Stated statement -> Some statement
   _ -> None
 
--- | What a part of a statement has become.
+-- | The result for a part of a statement.
 data Part
   | Word-of Token
   | Exprs (List Expr)
@@ -171,7 +171,7 @@ data Part
   | Matching Bool String
   | Branches (List (Expr, Expr))
   | Rest (List Expr) (List Window)
-  -- ^ what follows the arguments of a function
+  -- ^ the FILTER and OVER clauses after the arguments of a function
   | Windows (List (String, Window))
   | Windowed Window
   | Selected Select
@@ -180,7 +180,7 @@ data Part
   | Items (List Item)
   | Sources (List (Join, Source))
   | Joining (List (Join, Source)) Join
-  -- ^ the sources so far, and how the next one joins them
+  -- ^ the sources so far, and the join of the next one with them
   | Matched (List Expr) (List String)
   | Withs (List (With, Select))
   | Settings (List (List String, Expr))
@@ -245,12 +245,12 @@ expression rule parts = case (rule, parts) of
   ("expr ::= LP select RP", [_, Selected rows, _]) -> Scalar rows
   ("expr ::= EXISTS LP select RP", [_, _, Selected rows, _]) -> Exists rows
   ("expr ::= CASE case_operand case_exprlist case_else END", [_, Exprs operand, Branches branches, Exprs otherwise, _]) -> Choice operand branches otherwise
-  -- What's left has an operator before its operand or between two
+  -- The other rules are for an operator before its operand or between two
   (_, [Word-of sign, Exprs [one]]) -> Unary (lower sign) one
   (_, [Exprs [one], Word-of sign, Exprs [other]]) -> Binary (lower sign) one other
   _ -> Strange
 
--- | The arguments of `iif`, which is a CASE that's written as a function.
+-- | The arguments of `iif`, as the branches and the ELSE of a CASE.
 paired: List Expr -> (List (Expr, Expr), List Expr)
 paired arguments = case arguments of
   condition : result : more -> let (branches, otherwise) = paired more in ((condition, result) : branches, otherwise)
@@ -274,7 +274,7 @@ plain-join = Join { natural = False, pads-left = False, pads-right = False, on =
 no-window: Window
 no-window = Window { base = [], partition = [], order = [], bounds = [], framed = False }
 
--- | The clauses of a statement, their lists, and what can be left out.
+-- | The result for a clause of a statement, for a list, or for a part that can be left out.
 clause: String -> List Part -> Part
 clause rule parts = case (rule, parts) of
   ("nm ::= ID|INDEXED|JOIN_KW", [Word-of name]) -> Names [lower name]
@@ -296,7 +296,7 @@ clause rule parts = case (rule, parts) of
   ("typename ::= typename ID|STRING", [Names front, Word-of word]) -> Names (front <> [lower word])
   ("typetoken ::=", _) -> Names []
   ("typetoken ::= typename", [name]) -> name
-  -- The sizes in a type mean nothing to SQLite
+  -- The sizes in a type are ignored by SQLite
   ("typetoken ::= typename LP signed RP", name : _) -> name
   ("typetoken ::= typename LP signed COMMA signed RP", name : _) -> name
 
@@ -434,7 +434,7 @@ clause rule parts = case (rule, parts) of
   ("setlist ::= LP idlist RP EQ expr", [_, Names columns, _, _, Exprs [value]]) -> Settings [(columns, value)]
   ("setlist ::= setlist COMMA nm EQ expr", [Settings front, _, Names columns, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
   ("setlist ::= setlist COMMA LP idlist RP EQ expr", [Settings front, _, _, Names columns, _, _, Exprs [value]]) -> Settings (front <> [(columns, value)])
-  -- Of a new table, these pass on the conditions of its CHECKs
+  -- In a new table, only the conditions of the CHECK constraints are collected
   ("create_table_args ::= LP columnlist conslist_opt RP table_option_set", [_, columns, constraints, _, _]) -> Exprs (conditions columns <> conditions constraints)
   ("columnlist ::= columnname carglist", [_, all]) -> all
   ("columnlist ::= columnlist COMMA columnname carglist", [front, _, _, back]) -> Exprs (conditions front <> conditions back)
@@ -462,7 +462,7 @@ clause rule parts = case (rule, parts) of
     Upserts [Upsert { target = [], target-filter = [], settings, filter }] returning
   _ -> Other
 
--- | The conditions in a part of a CREATE TABLE, which has none unless there's a CHECK in it.
+-- | The conditions in a part of a CREATE TABLE. Without a CHECK in it, there are none.
 conditions: Part -> List Expr
 conditions part = case part of
   Exprs all -> all
@@ -473,7 +473,7 @@ aimed name alias = case name of
   Names table -> Aimed table alias
   _ -> Other
 
--- | A join with some of NATURAL, LEFT, RIGHT, FULL, OUTER, INNER and CROSS.
+-- | The join for some of the words NATURAL, LEFT, RIGHT, FULL, OUTER, INNER and CROSS.
 join-like: List String -> Join
 join-like words =
   let is-in = \all -> list/any (\word -> list/elem word all) words
@@ -497,12 +497,13 @@ statement rule parts = case (rule, parts) of
   ("cmdx ::= cmd", [whole]) -> whole
   ("ecmd ::= cmdx SEMI", [whole, _]) -> whole
   ("input ::= cmdlist", [whole]) -> whole
-  -- A semicolon at the end makes an empty statement after the first
+  -- With a semicolon at the end, there's an empty statement after the first
   ("cmdlist ::= cmdlist ecmd", [whole, Other]) -> whole
   _ -> Other
 
--- | Brackets in a FROM. SQLite takes them away from the first part if it has no name or
--- condition of its own, and from a single source, which loses the name that it has inside.
+-- | The sources for brackets in a FROM clause. As in SQLite, the brackets are removed if they come
+-- first and there's no alias or condition for them. They are also removed from around a single
+-- source, and then its alias inside them is lost.
 bracketed: Bool -> Join -> List (Join, Source) -> List String -> List (Join, Source)
 bracketed is-first join inside alias = case inside of
   _ | is-first && list/is-empty alias && list/is-empty join.on && list/is-empty join.using -> inside

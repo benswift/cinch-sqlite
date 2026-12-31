@@ -1,4 +1,5 @@
--- Extensions that any program with SQLite can load, such as the `sqlite3` shell or Python:
+-- Extensions, which can be loaded in any program with SQLite, such as the `sqlite3` shell or
+-- Python:
 --
 --   import sqlite/extension (start)
 --
@@ -7,10 +8,12 @@
 --
 --   foreign export ccall "sqlite3_words_init" init: I64 -> I64 -> I64 -> [IO] I32
 --
--- `cinch build words.cinch --shared -o words.so` makes the library, and `.load ./words` in the
--- shell loads it. SQLite looks for a function whose name fits that of the file.
+-- Use `cinch build words.cinch --shared -o words.so` to build the library, and `.load ./words` to
+-- load it in the shell. The init function is found by its name, which has to match the name of the
+-- file.
 --
--- An extension uses the SQLite of the program that loads it, so don't link another one.
+-- In an extension, SQLite's functions are those of the program in which it's loaded, so don't link
+-- another copy of SQLite.
 
 import data/machine
 
@@ -27,12 +30,12 @@ export start
 
 foreign import ccall "sqlite3_libversion_number" version-number: [IO] I32
 
--- | What the init function of an extension does with the three values that it gets from SQLite.
--- The last argument here gives the functions, or a message that says why the extension can't be
--- loaded. It gets the connection, so it can also run statements.
+-- | Call this in the init function of an extension, with the three values that are passed to it by
+-- SQLite. The last argument returns the functions, or a message if the extension can't be loaded.
+-- The connection is passed to it, so you can also run statements there.
 --
--- The library then stays until the program ends, also when the connection closes, because
--- Cinch's runtime isn't made to be unloaded.
+-- The library then stays loaded until the program ends, even after the connection is closed,
+-- because Cinch's runtime can't be unloaded.
 start: (connection: I64) -> (into: I64) -> (api: I64) -> (forall (r: Region). Ref r (Conn ReadWrite) -> [IO] Result String (List Function)) -> [IO] I32
 start connection into api make = do
   _ <- use-table api
@@ -53,7 +56,7 @@ add make db = do
     Ok () -> Ok ()
     Err why -> Err (message why)
 
--- | SQLite frees the message.
+-- | The message is freed by SQLite.
 failed: (into: I64) -> String -> [IO] I32
 failed into why = if into == 0 then 1 else do
   copy <- ffi/owned-text why

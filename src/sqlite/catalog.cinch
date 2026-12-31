@@ -1,8 +1,8 @@
--- What the compiler knows of a schema and its statements.
+-- The facts about a schema and its statements at compile time.
 --
--- `cinch-sqlite` writes these facts to a JSON file, and `snapshot name = "file.json"` reads
--- them. `sqlite/reflect` makes declarations from them. A program can have rules of its own
--- that read them too.
+-- They are written to a JSON file with `cinch-sqlite`, and read with `snapshot name = "file.json"`.
+-- With the rules in `sqlite/reflect`, declarations are generated from them. You can also use them
+-- in rules of your own.
 
 import data/reflect (ModulePath)
 
@@ -13,8 +13,8 @@ export SqliteStatementFact (..), SqliteParameterFact (..), SqliteResultFact (..)
 export SqliteTypeFact (..), SqliteEnumFact (..), SqliteEnumValueFact (..)
 export SqliteFunctionFact (..), SqliteArgumentFact (..), SqliteFunctionColumnFact (..)
 
--- | One for each snapshot, with the SQL of the whole schema. The format changes when a new
--- version of the library can't read what an older `cinch-sqlite` wrote.
+-- | One for each snapshot, with the SQL of the complete schema. The format is changed when
+-- snapshots of an older `cinch-sqlite` can't be read with a new version of the library.
 #[key(snapshot_module)]
 meta table SqliteSnapshotFact = { snapshot_module: ModulePath, format: Int, sqlite_version: String, schema_sql: String }
 
@@ -24,51 +24,52 @@ meta table SqliteSnapshotFact = { snapshot_module: ModulePath, format: Int, sqli
 meta table SqliteMigrationFact =
   { snapshot_module: ModulePath, number: Int, migration_name: String, checksum: String, fingerprint: String, sql: String }
 
--- | The schema after the last migration, as `sqlite/migration` describes it. A program without
--- migrations has none.
+-- | The schema after the last migration, in the form that's described in `sqlite/migration`. There
+-- is none for a program without migrations.
 #[key(snapshot_module)]
 meta table SqliteShapeFact = { snapshot_module: ModulePath, shape: String }
 
--- | `kind` is `table`, `view` or `virtual`. `types_name` is what the names of its types begin
--- with, and empty if the program didn't ask for them.
+-- | `kind` is `table`, `view` or `virtual`. `types_name` is the start of the names of its types, or
+-- empty if they weren't requested.
 #[key(snapshot_module, table_name)]
 meta table SqliteTableFact =
   { snapshot_module: ModulePath, table_name: String, kind: String, is_strict: Bool, has_rowid: Bool, types_name: String, value_name: String, sql: String }
 
--- | `holds` is the type of the values that aren't NULL, and empty if SQLite doesn't enforce
--- one. `type_name` is the type of the program that they are, and empty if there's none, also in
--- the facts below. `key_position` counts from 1 in the primary key, and is 0 outside it. A column with
--- `numbers_rows` is another name for the rowid.
+-- | `holds` is the storage class of the values that aren't NULL, or empty if none is enforced by
+-- SQLite or declared in the files. `type_name` is the custom type of the values, or `Bool`, or
+-- empty if there's none, also in the facts below. `key_position` is the position in the primary
+-- key, from 1, or 0 for a column outside it. A column with `numbers_rows` is an alias of the rowid.
 #[key(snapshot_module, table_name, ordinal)]
 meta table SqliteColumnFact =
   { snapshot_module: ModulePath, table_name: String, ordinal: Int, column_name: String, field_name: String, declared_type: String, holds: String
   , type_name: String, is_nullable: Bool, key_position: Int, numbers_rows: Bool, has_default: Bool, default_sql: String, is_generated: Bool, is_hidden: Bool }
 
--- | `origin` is `primary key`, `unique` or `index`. Only the last has SQL of its own.
+-- | `origin` is `primary key`, `unique` or `index`. There's only SQL for the last.
 #[key(snapshot_module, index_name)]
 meta table SqliteIndexFact =
   { snapshot_module: ModulePath, index_name: String, table_name: String, is_unique: Bool, is_partial: Bool, origin: String, sql: String }
 
--- | An expression has an empty name.
+-- | The name of an expression is empty.
 #[key(snapshot_module, index_name, ordinal)]
 meta table SqliteIndexColumnFact =
   { snapshot_module: ModulePath, index_name: String, ordinal: Int, column_name: String, is_descending: Bool, collation: String }
 
--- | One for each column of a foreign key. `parent_column` is empty if the key doesn't name it,
--- and then it's the primary key of the other table.
+-- | One for each column of a foreign key. `parent_column` is empty if it isn't named in the key,
+-- which then refers to the primary key of the other table.
 #[key(snapshot_module, table_name, key_number, ordinal)]
 meta table SqliteForeignKeyFact =
   { snapshot_module: ModulePath, table_name: String, key_number: Int, ordinal: Int, column_name: String, parent_table: String, parent_column: String
   , on_update: String, on_delete: String }
 
--- | `rows` is how many it can give: `none`, `one`, `at most one` or `many`. `params_type` and
--- `row_type` are the records of what it takes and gives, and empty if there are none.
--- `makes_row` is false if a table or an earlier statement has the same row.
+-- | `rows` is the number of rows that can be returned: `none`, `one`, `at most one` or `many`.
+-- `params_type` and `row_type` are the records for the parameters and for a row, or empty if there
+-- are none. `makes_row` is false if the record for a row is already generated for a table or an
+-- earlier statement.
 #[key(snapshot_module, statement_name)]
 meta table SqliteStatementFact =
   { snapshot_module: ModulePath, statement_name: String, reads_only: Bool, rows: String, params_type: String, row_type: String, makes_row: Bool, sql: String }
 
--- | `sql_name` has the sign before the name, as in `:id`.
+-- | `sql_name` includes the sign before the name, as in `:id`.
 #[key(snapshot_module, statement_name, ordinal)]
 meta table SqliteParameterFact =
   { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }
@@ -78,12 +79,12 @@ meta table SqliteParameterFact =
 meta table SqliteResultFact =
   { snapshot_module: ModulePath, statement_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }
 
--- | A type that the program has to have. `named_for` is the first column or statement that it
--- was given for.
+-- | A type that has to be defined in the program. `named_for` is the first column, function or
+-- statement for which it's declared.
 #[key(snapshot_module, type_name)]
 meta table SqliteTypeFact = { snapshot_module: ModulePath, type_name: String, named_for: String }
 
--- | A type to make of the texts that the CHECK constraint of a column allows.
+-- | An enum to generate from the strings that are allowed by the CHECK constraint of a column.
 #[key(snapshot_module, type_name)]
 meta table SqliteEnumFact = { snapshot_module: ModulePath, type_name: String, table_name: String, column_name: String }
 
@@ -91,23 +92,24 @@ meta table SqliteEnumFact = { snapshot_module: ModulePath, type_name: String, ta
 meta table SqliteEnumValueFact =
   { snapshot_module: ModulePath, type_name: String, ordinal: Int, constructor_name: String, label: String }
 
--- | A function that the program has for SQL. Its `kind` is `group` for an aggregate, `window`
--- for one that can also take a row back, `collation` for an order of texts, `table` for one that
--- gives rows, and `row` for any other. Older snapshots only have the last, without saying so. If
--- it `repeats`, the last of its arguments can be there any number of times. `row_type` is the
--- record of the rows, and empty if they have one column or there are none. The last three fields
--- are about what it gives otherwise.
+-- | An application-defined function. Its `kind` is `group` for an aggregate, `window` for an
+-- aggregate from which rows can also be removed, `collation` for an order of strings, `table` for a
+-- table-valued function, and `row` for any other. In older snapshots there are only functions of
+-- the last kind, and this field is missing. If the function `repeats`, its last argument can be
+-- passed any number of times. `row_type` is the record for the rows of a table-valued function with
+-- several columns, and otherwise empty. For all other functions, the last three fields describe the
+-- result.
 #[key(snapshot_module, function_name)]
 meta table SqliteFunctionFact =
   { snapshot_module: ModulePath, function_name: String, field_name: String, kind: String, is_pure: Bool, can_fail: Bool, repeats: Bool, row_type: String
   , holds: String, type_name: String, is_nullable: Bool }
 
--- | `argument_name` is empty if the file has none.
+-- | `argument_name` is empty if none is declared.
 #[key(snapshot_module, function_name, ordinal)]
 meta table SqliteArgumentFact =
   { snapshot_module: ModulePath, function_name: String, ordinal: Int, argument_name: String, holds: String, type_name: String, is_nullable: Bool }
 
--- | A column of the rows that a function gives.
+-- | A column of the rows that are returned by a function.
 #[key(snapshot_module, function_name, ordinal)]
 meta table SqliteFunctionColumnFact =
   { snapshot_module: ModulePath, function_name: String, ordinal: Int, sql_name: String, field_name: String, holds: String, type_name: String, is_nullable: Bool }

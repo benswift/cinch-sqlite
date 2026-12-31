@@ -1,7 +1,7 @@
--- Running a text with several statements.
+-- Running a string with several statements.
 --
--- `sqlite3_exec` does this too, but it says where an error is only within the statement that
--- fails, and leaves out whatever follows a zero byte.
+-- This is also possible with `sqlite3_exec`, but then the position of an error is only known within
+-- the statement that fails, and anything after a zero byte is ignored.
 
 import data/bytes as bytes
 import data/machine
@@ -15,8 +15,8 @@ import sqlite/ffi as ffi
 
 export run-script
 
--- | Run each statement in turn, up to the first that fails. The error's offset is a byte of
--- the whole text: the one that SQLite names, or where the statement begins.
+-- | Run each statement in turn, up to the first that fails. The offset of the error is a byte of
+-- the complete string: the one that's reported by SQLite, or the start of the statement.
 run-script: (connection: I64) -> (table: I64) -> String -> [IO] Result Error Unit
 run-script connection table sql =
   if ffi/has-zero sql then Err (Unsuitable (Unfit { sql, reason = "there is a zero byte in the script" })) else do
@@ -24,7 +24,7 @@ run-script connection table sql =
     let size = string/byte-length-i64 sql
     ffi/with-text sql (\address _ -> run-from connection sql address size 0 size)
 
--- | Go on from a byte. Each statement has one at least, so `left` can't run out first.
+-- | Continue from a byte. A statement has at least one, so `left` can't run out first.
 run-from: I64 -> String -> I64 -> I64 -> I64 -> I64 -> [IO] Result Error Unit
 run-from connection sql address size at left = if left > 0 && at < size then do
     let
@@ -44,7 +44,8 @@ run-from connection sql address size at left = if left > 0 && at < size then do
         Err (in-script sql at failed)
   else Ok ()
 
--- | Step through the rows, and give the code that ends them. An empty statement has none.
+-- | Step through the rows, and return the result code at the end of them. An empty statement has
+-- none.
 finish: I64 -> I64 -> [IO] I32
 finish statement left = if left > 0 && statement /= 0 then do
     code <- ffi/step statement

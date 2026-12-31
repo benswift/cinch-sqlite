@@ -1,8 +1,8 @@
--- Bringing a database to the schema that a program was built with.
+-- Migrating a database to the schema with which a program was built.
 --
--- A program's migrations are SQL files. `cinch-sqlite` checks them, and the compiler makes the
--- value `migrations` from them. A database has a record of those that it has run, in the table
--- `_cinch_migrations`.
+-- A program's migrations are SQL files. They are checked with `cinch-sqlite`, and the value
+-- `migrations` is generated from them by the compiler. The migrations that were run on a database
+-- are recorded in its table `_cinch_migrations`.
 
 import data/list as list
 import data/machine
@@ -25,9 +25,9 @@ export Migration (..), Migrations (..), migrate, pending, up-to, shape, fingerpr
 -- | One file of a program's migrations.
 data Migration =
   { name: String
-  -- ^ the file's name without its ending, such as `0002-emails`
+  -- ^ the name of the file without its extension, such as `0002-emails`
   , checksum: String
-  -- ^ of its words, without the comments and spaces between them
+  -- ^ of its tokens, without the comments and spaces between them
   , fingerprint: String
   -- ^ of the schema after it
   , sql: String
@@ -36,20 +36,21 @@ data Migration =
 data Migrations =
   { steps: List Migration
   , shape: Option String
-  -- ^ the schema after the last of them, or none if only its fingerprint is known
+  -- ^ the schema after the last of them, or `None` if only its fingerprint is known
   }
 
--- | Bring a database to the schema of the last migration, and give the names of those that it
--- ran.
+-- | Migrate a database to the schema of the last migration, and return the names of the migrations
+-- that were run.
 --
--- They run in one transaction, so if one fails the database stays as it was. A new database
--- runs all of them. One with tables but without a record is taken to be where a migration
--- left it, if its tables are exactly those. Foreign keys aren't enforced meanwhile, which lets
--- a migration replace a table that others refer to. At the end, it's an error if more
--- references lead nowhere than before.
+-- All of them are run in one transaction, so if one fails, the database is unchanged. On a new
+-- database, every migration is run. If there are tables but no record of migrations, the tables are
+-- compared with the result of each migration. The migrations after the first exact match are then
+-- run, and without a match, it's an error. Foreign keys aren't enforced in the meantime, so a
+-- migration can replace a table to which others refer. At the end, it's an error if there are more
+-- broken references than before.
 --
--- After an `Ok` the database has the tables, columns, keys, references, indexes and triggers
--- that the program was built with. It can have other tables, and more indexes and triggers.
+-- After an `Ok`, the database contains the tables, columns, keys, references, indexes and triggers
+-- with which the program was built. There can also be other tables, and more indexes and triggers.
 migrate: Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error (List String)
 migrate conn wanted = do
   position <-? locate conn wanted
@@ -58,15 +59,15 @@ migrate conn wanted = do
       Ok []
     else catch-up conn wanted
 
--- | The names of the migrations that `migrate` would run. If there are none, the database has
--- been checked as `migrate` does it.
+-- | The names of the migrations that would be run by `migrate`. If there are none, the database has
+-- been checked in the same way as in `migrate`.
 pending: forall access. Ref (Conn access) -> Migrations -> [IO] Result Error (List String)
 pending conn wanted = do
   position <-? locate conn wanted
   _ <-? (if list/is-empty position.ahead then conforms conn wanted else Ok ())
   Ok (names position.ahead)
 
--- | The first few migrations, for a test that needs a database as it once was.
+-- | The first few migrations, for a test with an older version of a database.
 up-to: Nat -> Migrations -> Migrations
 up-to count wanted =
   if count < list/length-nat wanted.steps then Migrations { steps = list/take count wanted.steps, shape = None } else wanted
@@ -74,7 +75,7 @@ up-to count wanted =
 names: List Migration -> List String
 names steps = list/map (\step -> step.name) steps
 
--- Where a database is
+-- The position of a database
 
 data Position =
   { behind: List Migration
@@ -96,7 +97,7 @@ locate conn wanted = do
       if found == "[]" then Ok (Position { behind = [], ahead = wanted.steps, is-recorded = False })
         else recognise (fingerprint found) wanted.steps []
 
--- | Compare what a database has run with what the program knows.
+-- | Compare the recorded migrations of a database with those of the program.
 follow: List (String, String) -> List Migration -> List Migration -> Result Error Position
 follow run steps backwards = case run of
   [] -> Ok (Position { behind = list/reverse backwards, ahead = steps, is-recorded = True })
@@ -104,8 +105,8 @@ follow run steps backwards = case run of
     [] -> Err (Incompatible (Newer (option/maybe name (\(last, _) -> last) (list/last more))))
     step : rest -> if step.checksum == checksum then follow more rest (step : backwards) else Err (Incompatible (Replaced name step.name))
 
--- | The first migration that leaves such a schema. A later one that only changes rows leaves
--- the same, and a database without a record can't have run it.
+-- | The first migration with this schema as its result. The schema is the same after a later one
+-- that only changes rows, which can't have been run on a database without a record.
 recognise: String -> List Migration -> List Migration -> Result Error Position
 recognise found steps backwards = case steps of
   [] -> Err (Incompatible Unknown)
@@ -113,13 +114,13 @@ recognise found steps backwards = case steps of
     if step.fingerprint == found then Ok (Position { behind = list/reverse (step : backwards), ahead = rest, is-recorded = False })
       else recognise found rest (step : backwards)
 
--- Running them
+-- Running migrations
 
 catch-up: Ref (Conn ReadWrite) -> Migrations -> [IO] Result Error (List String)
 catch-up conn wanted = do
   nested <- in-transaction conn
-  -- SQLite would ignore the setting there, and dropping a table would delete the rows that
-  -- refer to it
+  -- Inside a transaction, the setting would be ignored by SQLite, and the rows that refer to a
+  -- dropped table would be deleted
   if nested then Err (Unsuitable (Unfit { sql = "", reason = "migrations can't be run inside a transaction" })) else do
     enforced <-? query-one conn (dynamic "PRAGMA foreign_keys" (\each -> row/integer each 0)) []
     _ <-? settle conn "PRAGMA foreign_keys = OFF"
@@ -131,17 +132,18 @@ catch-up conn wanted = do
 
 run-all: Ref (Conn ReadWrite) -> Migrations -> Bool -> [IO] Result Error (List String)
 run-all conn wanted enforced = do
-  -- Another program can have been here since the last look
+  -- Some migrations could have been run by another program since the last check
   position <-? locate conn wanted
   _ <-? (if position.is-recorded then Ok () else begin conn position.behind)
-  -- SQLite can't tell if a table refers to columns that aren't a key. A migration may mend that.
+  -- The query fails if a table refers to columns that aren't a key, which could be fixed by a
+  -- migration.
   before <- (if enforced then dangling conn else Ok [])
   _ <-? in-turn (\step -> run conn step) position.ahead
   _ <-? (if enforced then refer conn (option/from [] (as-option before)) else Ok ())
   _ <-? conforms conn wanted
   Ok (names position.ahead)
 
--- | Begin a record. Nobody knows when the migrations ran that a database had by then.
+-- | Create the record. For the migrations that were run before it existed, the time is unknown.
 begin: Ref (Conn ReadWrite) -> List Migration -> [IO] Result Error Unit
 begin conn behind = do
   _ <-? exec-script conn "CREATE TABLE main._cinch_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied TEXT) STRICT"
@@ -172,14 +174,14 @@ in-step name failed =
     Unsuitable known -> Unsuitable (Unfit { ..known, reason = said known.reason })
     _ -> failed
 
--- | The tables with references that lead nowhere, and how many rows have them.
+-- | The tables with broken references, and the number of rows for each.
 dangling: Ref (Conn ReadWrite) -> [IO] Result Error (List (String, I64))
 dangling conn = query conn (dynamic "SELECT ' of the rows in ' || \"table\" || ' refer to missing rows of ' || parent, count(*) FROM pragma_foreign_key_check GROUP BY \"table\", parent" (\each -> do
   tables <-? row/text each 0
   count <-? row/integer each 1
   Ok (tables, count))) []
 
--- | Whether no more references lead nowhere than before.
+-- | Check that there are no more broken references than before.
 refer: Ref (Conn ReadWrite) -> List (String, I64) -> [IO] Result Error Unit
 refer conn before = do
   now <-? dangling conn
@@ -193,18 +195,19 @@ as-option outcome = case outcome of
   Ok found -> Some found
   Err _ -> None
 
--- What a schema is
+-- The shape of a schema
 
--- | A schema as a JSON array, with pairs of an object's name and one thing about it. It's the
--- same for two databases if they have the same tables, columns, keys, references, indexes and
--- triggers, however the SQL that made them was written. It has no CHECK constraints or lengths
--- of types, and says of a view, a trigger or a default that's computed only that it's there.
+-- | A schema as a JSON array of pairs: the name of an object, and one fact about it. It's the same
+-- for two databases with the same tables, columns, keys, references, indexes and triggers, even if
+-- they were created with different SQL. CHECK constraints and the lengths of types are left out. Of
+-- a view, a trigger or a computed default, only its existence is included.
 shape: forall access. Ref (Conn access) -> [IO] Result Error String
 shape conn = query-one conn (dynamic (string/concat-all ["WITH ", lines, " SELECT json_group_array(json_array(object, says)) FROM (SELECT object, says FROM line ORDER BY object, says)"]) (\each -> row/text each 0)) []
 
--- | Only pragmas can say this, and all versions of SQLite since 3.38 say it in the same words.
--- They give a type and a default as the SQL has them, with its spaces and comments. So this
--- leaves out what's in the brackets of a type, and an expression.
+-- | The facts about the schema for `shape`. They are only available from pragmas, whose results
+-- have been worded in the same way since SQLite 3.38. In them, a type and a default are written as
+-- in the SQL, with its spaces and comments. So the part of a type in brackets is left out here, and
+-- so is an expression.
 lines: String
 lines = """
   thing (name, kind, sql, is_strict, is_keyed) AS (
@@ -238,12 +241,13 @@ lines = """
     SELECT name, 'trigger on ' || tbl_name FROM main.sqlite_schema WHERE type = 'trigger'
   )"""
 
--- | A number that differs if two texts do, unless someone made them so that it doesn't.
+-- | A number that's different for two different strings, unless they were made on purpose to have
+-- the same one.
 fingerprint: String -> String
 fingerprint text = string/from-hex-u64 (fnv64a (string/to-bytes text))
 
--- | Whether a database has the schema of the last migration. Only what the program knows has to
--- be the same.
+-- | Check that a database has the schema of the last migration. Only the objects that are known to
+-- the program have to be the same.
 conforms: forall access. Ref (Conn access) -> Migrations -> [IO] Result Error Unit
 conforms conn wanted = do
   found <-? shape conn

@@ -1,10 +1,10 @@
--- What can go wrong with a database.
+-- The errors of a database.
 
 import data/machine
 import data/nat as nat
 import data/option as option
 import data/string as string
--- The compiler that's written in Cinch needs this for `deriving (Eq)`
+-- Required for `deriving (Eq)` with the compiler that's written in Cinch
 import meta/derive/eq
 import text/show (Show, show)
 
@@ -17,15 +17,16 @@ export is-busy, is-constraint, is-interrupted, is-read-only, is-unique
 
 data Error
   | Failed Failure
-  -- ^ SQLite reported an error
+  -- ^ an error of SQLite
   | Unsuitable Unfit
-  -- ^ a statement isn't what the program says it is
+  -- ^ a statement that can't be run, for example because its columns differ from those in the
+  -- program
   | Mismatched Mismatch
-  -- ^ a column holds something else than the program says
+  -- ^ a value that can't be read as the type in the program
   | NoRow
   | SeveralRows
   | Incompatible Reason
-  -- ^ the program's migrations don't fit the database
+  -- ^ the program's migrations don't match the database
   deriving (Eq)
 
 -- | An error of SQLite.
@@ -36,10 +37,10 @@ data Failure =
   -- ^ the extended result code, such as 2067 for a UNIQUE constraint
   , message: String
   , sql: String
-  -- ^ empty if the call had no statement
+  -- ^ empty if there was no statement
   , offset: Option Nat
-  -- ^ the byte of `sql` that the error is about, if SQLite says. In a script, it's at least
-  -- where the statement that failed begins.
+  -- ^ the byte of `sql` where the error is, if the position is reported by SQLite. In a script,
+  -- it's at least the start of the statement that failed.
   }
   deriving (Eq)
 
@@ -49,22 +50,24 @@ data Unfit = { sql: String, reason: String }
 data Mismatch = { column: String, wanted: String, found: String }
   deriving (Eq)
 
--- | Why migrations don't fit a database.
+-- | Why a program's migrations don't match a database.
 data Reason
   | Newer String
-  -- ^ it has run this one, which comes after all that the program has
+  -- ^ this migration was run on the database, and comes after all of the program's migrations
   | Replaced String String
-  -- ^ it has run the first of these, where the program has the second or other SQL for it
+  -- ^ the first of these was run on the database, and the second is the program's migration in its
+  -- place. If they have the same name, the SQL differs.
   | Unknown
-  -- ^ it has tables and no record of migrations, and none of them leaves such tables
+  -- ^ there are tables and no record of migrations, and the tables aren't the result of any
+  -- migration
   | Changed (List String)
-  -- ^ something else has changed its schema, in these ways
+  -- ^ the schema was changed by something else, with these differences
   | Dangling (List String)
-  -- ^ they would leave these references to rows that aren't there
+  -- ^ these references would be broken by the migrations
   deriving (Eq)
 
--- | An error type that can hold one of these. A transaction can then fail with the program's
--- own error.
+-- | An error type that can contain an `Error`. In a transaction, you can then return an error of
+-- your own.
 signature FromError e
   from-error: Error -> e
 
@@ -74,7 +77,7 @@ instance FromError Error
 instance Show Error
   show failed = explain failed
 
--- | What went wrong, in one line and without the statement.
+-- | The message of an error, in one line and without the statement.
 message: Error -> String
 message failed = case failed of
   Failed known -> known.message
@@ -91,15 +94,15 @@ message failed = case failed of
     Changed differences -> string/concat "the schema of the database differs from the result of this program's migrations: " (string/join differences "; ")
     Dangling broken -> string/concat "references would be broken by the migrations: " (string/join broken "; ")
 
--- | The same with the result code and the statement, for whoever wrote the program. A
--- statement that a program assembled can have data in it.
+-- | The message with the result code and the statement, for developers. A statement that was
+-- assembled in a program can contain data.
 explain: Error -> String
 explain failed = case failed of
   Failed known -> string/concat-all [known.message, " (SQLite error ", string/from-i64 (i32-to-i64 known.extended), ")", place known.sql known.offset]
   Unsuitable known -> string/concat-all [known.reason, place known.sql None]
   _ -> message failed
 
--- | Which statement it was. Of a long script this only gives the line.
+-- | The statement with the error, or only the line for a long script.
 place: String -> Option Nat -> String
 place sql offset = case offset of
   Some at ->
@@ -108,7 +111,7 @@ place sql offset = case offset of
       else string/concat-all ["\n  in: ", sql, "\n  at byte ", show at]
   None -> if sql == "" then "" else string/concat "\n  in: " sql
 
--- | The line of a text that a byte is in: its number, from 1, and what it says.
+-- | The line with a given byte of a string: its number, from 1, and its text.
 line-at: String -> Nat -> (Nat, String)
 line-at text at =
   let
@@ -129,14 +132,15 @@ line-end: String -> I64 -> I64 -> I64
 line-end text size here =
   if here < size then (if string/get-u8-at text here == 10 then here else line-end text size (wrapping-add-i64 here 1)) else here
 
--- | Another connection had the database locked, for longer than the busy timeout.
+-- | Whether the database was locked by another connection. This error is returned after the busy
+-- timeout, or at once for the first write in a transaction that started with a read.
 is-busy: Error -> Bool
 is-busy failed = has-code 5 failed
 
 is-constraint: Error -> Bool
 is-constraint failed = has-code 19 failed
 
--- | A UNIQUE or PRIMARY KEY constraint, or a rowid that's taken.
+-- | Whether a UNIQUE or PRIMARY KEY constraint failed, or a rowid was already in use.
 is-unique: Error -> Bool
 is-unique failed = case failed of
   Failed known -> known.extended == 2067 || known.extended == 1555 || known.extended == 2579
@@ -153,7 +157,7 @@ has-code code failed = case failed of
   Failed known -> known.code == code
   _ -> False
 
--- | The error of the last call on a connection. Nothing else may use the connection in
+-- | The error of the last call on a connection. Don't use the connection for anything else in
 -- between.
 failure: (connection: I64) -> (sql: String) -> [IO] Error
 failure connection sql = do
@@ -163,8 +167,8 @@ failure connection sql = do
   at <- ffi/error-offset connection
   number <- ffi/system-errno connection
   let code = bit-and-i32 extended 255
-  -- 10 is an error of the file system, and 14 a file that can't be opened. 1550 is a link
-  -- that a connection may not follow, which the system has no error for.
+  -- 10 is an error of the file system, and 14 is a file that can't be opened. 1550 is a symbolic
+  -- link that isn't allowed, for which the system has no error.
   reason <- (if extended == 1550 then Some "there is a symbolic link in the path"
     else if number /= 0 && (code == 10 || code == 14) then do
       why <- ffi/strerror number
@@ -181,7 +185,7 @@ failure connection sql = do
             None -> ""]
     , offset = if sql == "" then None else nat/checked-from-i64 (i32-to-i64 at) })
 
--- | The error of a call that gives only a result code.
+-- | The error of a call that only returns a result code.
 coded: I32 -> [IO] Error
 coded extended = do
   address <- ffi/errstr extended
