@@ -10,6 +10,7 @@
 import data/bytes as bytes
 import data/list as list
 import data/machine
+import data/option as option
 import data/string as string
 import foreign/managed (with-alive)
 
@@ -183,13 +184,8 @@ changed read change row state = do
   given <- read row
   case given of
     Ok one -> Ok (change state one)
-    Err failed -> if is-null failed then Ok state else Err failed
-
--- | Whether an argument is NULL and wasn't read with `nullable`.
-is-null: Error -> Bool
-is-null failed = case failed of
-  Mismatched known -> known.found == "NULL"
-  _ -> False
+    Err (Mismatched known) | option/is-none known.found -> Ok state
+    Err failed -> Err failed
 
 -- | An order of strings, for `COLLATE` in SQL:
 --
@@ -246,9 +242,7 @@ answer context name outcome = case outcome of
 -- wasn't read with `nullable`.
 explained: (name: String) -> Error -> Option (I32, String)
 explained name failed = case failed of
-  Mismatched known ->
-    if is-null failed then None
-      else Some (1, string/concat-all ["argument ", known.column, " of ", name, "() should be ", known.wanted, ", and is ", known.found])
+  Mismatched known -> option/map (\found -> (1, string/concat-all ["argument ", known.column, " of ", name, "() should be ", known.wanted, ", and is ", found])) known.found
   Failed known -> Some (known.extended, known.message)
   _ -> Some (1, message failed)
 

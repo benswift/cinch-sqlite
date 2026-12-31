@@ -5,6 +5,7 @@
 -- by SQLite without an error, and a database can come from elsewhere.
 
 import data/machine
+import data/option as option
 import data/result (map)
 import data/string as string
 
@@ -65,7 +66,7 @@ text row column = do
       raw <- ffi/copy-from address (i32-to-i64 size)
       case string/from-bytes raw of
         Some words -> Ok words
-        None -> mismatched row column "TEXT" "TEXT that isn't valid UTF-8"
+        None -> mismatched row column "TEXT" (Some "TEXT that isn't valid UTF-8")
     _ -> mismatch row column class "TEXT"
 
 blob: Ref Row -> I32 -> [IO] Result Error Bytes
@@ -152,18 +153,19 @@ class-at place = do
     4 -> Raw
     _ -> Absent
 
-class-name: Class -> String
+-- | The name of a storage class, or `None` for a NULL.
+class-name: Class -> Option String
 class-name class = case class of
-  Whole -> "INTEGER"
-  Fraction -> "REAL"
-  Words -> "TEXT"
-  Raw -> "BLOB"
-  Absent -> "NULL"
+  Whole -> Some "INTEGER"
+  Fraction -> Some "REAL"
+  Words -> Some "TEXT"
+  Raw -> Some "BLOB"
+  Absent -> None
 
 mismatch: forall a. Ref Row -> I32 -> Class -> String -> [IO] Result Error a
 mismatch row column class wanted = mismatched row column wanted (class-name class)
 
-mismatched: forall a. Ref Row -> I32 -> String -> String -> [IO] Result Error a
+mismatched: forall a. Ref Row -> I32 -> String -> Option String -> [IO] Result Error a
 mismatched row column wanted found = do
   name <- name-of row column
   Err (Mismatched (Mismatch
@@ -185,7 +187,7 @@ unlike: forall a. Ref Row -> I32 -> String -> [IO] Result Error a
 unlike row column wanted = do
   place <- place-of row column
   class <- class-at place
-  mismatched row column wanted (string/concat (class-name class) " that isn't valid for this type")
+  mismatched row column wanted (option/map (\name -> string/concat name " that isn't valid for this type") (class-name class))
 
 -- Reading in place
 

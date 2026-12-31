@@ -47,7 +47,12 @@ data Failure =
 data Unfit = { sql: String, reason: String }
   deriving (Eq)
 
-data Mismatch = { column: String, wanted: String, found: String }
+data Mismatch =
+  { column: String
+  , wanted: String
+  , found: Option String
+  -- ^ `None` for a NULL
+  }
   deriving (Eq)
 
 -- | Why a program's migrations don't match a database.
@@ -82,7 +87,7 @@ message: Error -> String
 message failed = case failed of
   Failed known -> known.message
   Unsuitable known -> known.reason
-  Mismatched known -> string/concat-all ["column ", known.column, " should be ", known.wanted, ", and is ", known.found]
+  Mismatched known -> string/concat-all ["column ", known.column, " should be ", known.wanted, ", and is ", option/from "NULL" known.found]
   NoRow -> "there is no such row"
   SeveralRows -> "there are several such rows"
   Incompatible reason -> case reason of
