@@ -74,25 +74,23 @@ open-with (MkMode flags) path = if ffi/has-zero path then
   else do
     -- With 64, the name can be a URI
     (code, connection) <- ffi/with-text path (\address _ -> ffi/with-slot (\slot -> ffi/open-v2 address slot (bit-or-i32 flags 64) 0))
-    if code /= 0 then do
+    table <- cache/create 0
+    -- There's a connection to close even if the file can't be opened
+    let conn = MkConn connection table
+    ready <- (if code /= 0 then do
         failed <- failure connection ""
-        _ <- ffi/close-v2 connection
+        Err failed
+      else if table == 0 then do
+        failed <- coded 7
         Err failed
       else do
-        _ <- ffi/busy-timeout connection 5000
-        table <- cache/create 0
-        if table == 0 then do
-            _ <- ffi/close-v2 connection
-            failed <- coded 7
-            Err failed
-          else do
-            prepared <- run-script connection table "PRAGMA foreign_keys = ON"
-            case prepared of
-              Ok _ -> Ok (MkConn connection table)
-              Err failed -> do
-                cache/destroy table
-                _ <- ffi/close-v2 connection
-                Err failed
+        busy-timeout (borrow conn) 5000
+        pragma (borrow conn) "foreign_keys = ON")
+    case ready of
+      Ok _ -> Ok conn
+      Err failed -> do
+        close conn
+        Err failed
 
 -- | Close a connection. It can't be in use, because it's borrowed for as long as a statement runs.
 close: forall access. Conn access %1 -> [IO] Unit

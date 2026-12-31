@@ -64,7 +64,7 @@ clear table words at = if at < words then do
 -- | Finalise every statement. None of them can be in use, because the connection is borrowed for as
 -- long as one is.
 destroy: I64 -> [IO] Unit
-destroy table = do
+destroy table = if table == 0 then () else do
   finalize-from table 0
   ffi/free table
 
