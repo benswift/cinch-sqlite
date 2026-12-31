@@ -1,84 +1,90 @@
-# A program's own types
+# Custom types
 
-SQLite holds the number of an author and the number of a book in the same way.
-If a program has a type for each, the compiler finds the place where one is
-passed for the other.
+In SQLite, the ID of an author and the ID of a book are both integers. With a
+separate type for each, it's a compile-time error to pass one in place of the
+other.
 
-## Where a type is named
+## Declarations
 
-`-- type: author.id AuthorId` is in a file of statements, and holds for that
-column in all of them. The rows of the table, what statements give, and the
-parameters that are stored in the column or compared with it get the type.
+`-- type: author.id AuthorId` is written in a file of statements, and applies to
+this column in all of them. It's the type in the rows of the table, in the
+results of statements, and of the parameters that are stored in the column or
+compared with it.
 
-A comment in the schema would be nearer to the column. But several programs can
-use one schema, and the types belong to one of them.
+A comment in the schema would be closer to the column. But a schema can be used
+by several programs, and the types belong to one of them.
 
-A foreign key passes the type on. `book.author` is an `AuthorId` because it
-references `author`, and `-- type: book.author INTEGER` turns that off.
+The type also applies to foreign keys. `book.author` is an `AuthorId` because it
+refers to `author`. Use `-- type: book.author INTEGER` to turn that off.
 
-## What SQLite holds for it
+## Conversion
 
-An instance of `Stored AuthorId I64` has a function each way. The second type is
-one of the five that a reader gives: `I64`, `F64`, `String`, `Bytes` or `Value`.
-The tool doesn't know the instances. It checks that the column can hold an
-INTEGER, and the compiler looks for an instance with an `I64`.
+An instance of `Stored AuthorId I64` has a function for each direction. The
+second type is one of the five that can be read from a row: `I64`, `F64`,
+`String`, `Bytes` or `Value`. The instances aren't known to the checker. It's
+only checked there that `INTEGER` is possible for the column, and an instance
+for `I64` is then required by the compiler.
 
-A database can have a value that isn't one of the type's, written by another
-program or by another version of this one. So `from-stored` gives an `Option`,
-and for `None` the library makes an error with the name of the column.
+A database can contain a value that isn't valid for the type, written by another
+program or by another version of this one. So `from-stored` returns an `Option`,
+and `None` is reported as an error with the name of the column.
 
-## What follows from a type
+## Influence on type inference
 
-From `-- type:` the tool only takes the name and whether it's an INTEGER, a TEXT
-and so on. Whether a value can be NULL, how large it can be and how many rows
-there are come from what SQLite makes sure of. So a wrong type can't make those
-wrong.
+Only the name of the type and the storage class (`INTEGER`, `TEXT` and so on)
+are taken from `-- type:`. Whether a column can be `NULL`, the range of its
+values and the number of rows only depend on what's guaranteed by SQLite. So
+these can't be wrong because of a wrong type.
 
-A type stays with a value that's only passed on, as in a subquery or `max(id)`.
-A calculation gives a plain value, because `id + 1` isn't the number of an
-author. If two types come together, as in a `UNION` of two tables, the result is
-plain as well. For a parameter that would hide a mistake, so
-`book.id = :id OR author.id = :id` is an error until `-- takes:` says which it
-is.
+The type is preserved if a value is only passed on, as in a subquery or
+`max(id)`. The result of a calculation has a plain type, because `id + 1` isn't
+the ID of an author. If two types are combined, as in a `UNION` of two tables,
+the result has a plain type as well. For a parameter, a mistake would go
+unnoticed that way, so `book.id = :id OR author.id = :id` is an error unless the
+type is declared with `-- takes:`.
 
 ## `Bool`
 
-SQLite's conditions give 0 or 1, so `EXISTS (…)` and `year > 1990` are a `Bool`,
-and so is a parameter that stands for a condition. An INTEGER column is one if
-its `CHECK` allows 0 and 1 and nothing else. The tool does that by itself,
-because it adds no names to the program. `-- type:` and `-- gives:` can ask for
-the INTEGER.
+The result of a condition in SQLite is 0 or 1, so `EXISTS (…)` and `year > 1990`
+are a `Bool`, and so is a parameter that's used as a condition. An `INTEGER`
+column is a `Bool` if 0 and 1 are the only values allowed by its `CHECK`
+constraint. This is done without a declaration, because no names are added to
+the program. Use `-- type:` or `-- gives:` if you want the `INTEGER`.
 
-## Types from a `CHECK`
+## Enums from a `CHECK` constraint
 
-`-- enum: book.state State` makes a type with a constructor for each text in
-`CHECK (state IN ('unread', 'started', 'read'))`. The tool only does that if a
-file asks for it, because the constructors become names in the program's module.
+With `-- enum: book.state State`, a type is generated with a constructor for
+each string in `CHECK (state IN ('unread', 'started', 'read'))`. This is only
+done if it's declared in a file, because the constructors become names in the
+module of the program.
 
-A row can get past the constraint with `PRAGMA ignore_check_constraints`, and a
-database can have an older version of the table. So a text that isn't in the
-list is an error when it's read, like any other value that a type doesn't have.
+With `PRAGMA ignore_check_constraints`, there can be rows that violate the
+constraint, and a database can contain an older version of the table. So a
+string that isn't in the list is an error when it's read, like any other value
+that isn't valid for a type.
 
-A range, as in `CHECK (page BETWEEN 1 AND 1000)`, only
-[tells the tool](types-of-columns.md#what-a-check-says) that `page + 1` is an
-INTEGER. A type of the numbers from 1 to 1000 would need a proof wherever a
-program makes one, and SQLite checks the number when it's stored.
+A range, as in `CHECK (page BETWEEN 1 AND 1000)`, is only used to
+[infer](types-of-columns.md#check-constraints) that `page + 1` is an `INTEGER`.
+For a type with the numbers from 1 to 1000, a proof would be required wherever a
+value is created in a program, and the number is checked by SQLite when it's
+stored.
 
 ## Dates
 
-Only the module that has the signature or the type can have an instance that the
-compiler finds by itself. A program couldn't add one for Cinch's `Date` or
-`DateTime`, so the library has them.
+An instance is only found by the compiler if it's in the module of the signature
+or of the type. So instances for Cinch's `Date` and `DateTime` can't be defined
+in a program, and they're part of the library.
 
-Both are TEXT, in the form of SQLite's `date()` and `datetime()`. No other form
-is read, because SQL compares the texts: `2026-12-27T10:30:00` comes after
-`2026-12-27 23:59:59`. In that form texts compare as the dates do from the year
-0 on. Only the fraction of a second isn't the same everywhere. With `subsec`
-SQLite writes `10:30:00.000`, and without it `10:30:00`, which isn't equal to
-that. Both are read, and the library writes the second.
+Both are stored as `TEXT`, in the format of SQLite's `date()` and `datetime()`.
+No other format can be read, because the strings are compared in SQL:
+`2026-12-27T10:30:00` comes after `2026-12-27 23:59:59`. In this format, the
+order of the strings is the order of the dates, from the year 0 on. Only
+fractions of a second can be written in two ways: with `subsec`, the result in
+SQLite is `10:30:00.000`, and without it `10:30:00`, and these two aren't equal.
+Both can be read, and the second is used for writing.
 
-For something else, such as a number of days, a program wraps the date in a type
-of its own.
+For other formats, such as a number of days, wrap the date in a type of your
+own.
 
-There's no instance for a `Timestamp`, which could be seconds or milliseconds,
-or for a `Uuid`, which could be a TEXT or a BLOB.
+There's no instance for a `Timestamp`, which could be stored in seconds or
+milliseconds, or for a `Uuid`, which could be a `TEXT` or a `BLOB`.

@@ -1,15 +1,17 @@
 # No C code
 
-SQLite's functions are called from Cinch, and the library has no C of its own.
+SQLite's functions are called from Cinch, and there's no C code in the library.
 
-A Cinch package can't carry C sources, so every program that used such a library
-would have to compile and link them itself.
+A Cinch package can't contain C sources, so they would have to be compiled and
+linked separately in every program that uses the library.
 
-What it costs: a few reads and writes of memory are inline LLVM in
-[ffi.cinch](../../src/sqlite/ffi.cinch). SQLite also has to call Cinch, for
-[functions of the program](functions-in-cinch.md). `foreign export` gives a
-Cinch function a C symbol, and a few lines of assembly make a table of their
-addresses, in a form for each processor and system. C would do that with an `&`.
-Extensions need more of it, for SQLite's functions and for a second stack, which
-[tools/api.py](../../tools/api.py) writes. In C, a header of SQLite's does the
-first, and the second takes assembly too.
+The disadvantage is that a few memory accesses are written in inline LLVM, in
+[ffi.cinch](../../src/sqlite/ffi.cinch). For
+[application-defined functions](functions-in-cinch.md), functions in Cinch also
+have to be called by SQLite. With `foreign export`, a Cinch function has a C
+symbol, and the table with the addresses of these functions is written in a few
+lines of assembly, with a version for each processor and system. In C, an `&`
+would be enough. More assembly is required for extensions, for calling SQLite's
+functions and for a second stack, and it's generated with
+[tools/api.py](../../tools/api.py). In C, the first is done by one of SQLite's
+header files, and the second requires assembly too.

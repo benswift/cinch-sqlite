@@ -1,89 +1,95 @@
 # Migrations
 
-Migrations are numbered SQL files. `cinch-sqlite` checks them and writes them to
-the snapshot, and `migrate` runs those that a database lacks.
-[migrations.md](../migrations.md) is the guide, and this page has the reasons.
+Migrations are numbered SQL files. They're checked and written to the snapshot
+by `cinch-sqlite`, and those that are missing in a database are run with
+`migrate`. This page contains the reasons for the design. For how to use them,
+see the [guide](../migrations.md).
 
-## The schema keeps files of its own
+## Separate schema files
 
-The migrations have to make what `schema.sql` describes. They alone would be
-enough to make the tables, but then no file would show the tables as they are,
-and nothing would notice an index that a migration forgot. In exchange, every
-change is written twice.
+The result of the migrations has to be the schema in `schema.sql`. The
+migrations alone would be enough to create the tables, but then the current
+tables wouldn't be visible in any file, and an index that was forgotten in a
+migration wouldn't be noticed. The disadvantage is that every change is written
+twice.
 
-The tool compares the SQL of the two by its words. `ALTER TABLE` edits the SQL
-that SQLite keeps, but it leaves the rest of it as it was written.
+The SQL of the two is compared token by token. The stored SQL of a table is
+edited by `ALTER TABLE`, but the rest of it remains as it was written.
 
-## New databases run the migrations
+## Migrations for new databases
 
-`migrate` could make a new database from `schema.sql`, which is quicker. Then a
-program would have two ways to its tables, and its author would mostly test the
-one for new databases. With a single way, each test that begins with an empty
-database runs the migrations.
+A new database could be created from `schema.sql`, which would be faster. Then
+there would be two ways to create the tables, and mostly the one for new
+databases would be tested. With a single way, the migrations are run in every
+test that starts with an empty database.
 
-## They run in one transaction
+## One transaction
 
-A database is either as it was before or up to date, so there's nothing to
-repair after a failure or a power cut. The statements that can't be in a
-transaction, such as `VACUUM`, can't be in a migration.
+A database is either unchanged or up to date, so there's nothing to repair after
+an error or a power cut. Statements that aren't possible in a transaction, such
+as `VACUUM`, can't be used in a migration.
 
-## The record is a table
+## A table for the record
 
-SQLite keeps a number for the program, `user_version`, but a number can't show
-that a file has changed since the database ran it. The table `_cinch_migrations`
-has the name and checksum of each one, and `user_version` stays free for the
-program.
+Each SQLite database contains a number that can be used by the program,
+`user_version`, but with a number, it wouldn't be noticed if a file has changed
+since it was run. The table `_cinch_migrations` contains the name and the
+checksum of each migration, and `user_version` remains available to the program.
 
-The checksum is over the words of a file, so that a comment can change. It's
-64-bit FNV-1a, which finds mistakes and doesn't stop anyone who wants a file to
-have the same checksum.
+The checksum is computed from the tokens of a file, so that comments can be
+changed. It's a 64-bit FNV-1a hash, which is enough to find mistakes, but not to
+prevent somebody from creating a file with the same checksum.
 
-## The schema is compared each time
+## Comparing the schema
 
-The tool checks a program's statements with a certain schema, and `migrate` is
-where the program finds out whether the database has it. It costs less than a
-millisecond.
+The statements of a program are checked with a certain schema. In each call of
+`migrate`, this schema is compared with that of the database, which takes less
+than a millisecond.
 
-It compares what SQLite's pragmas say of the tables. The SQL that SQLite keeps
-can differ between two databases with the same tables, because `ALTER TABLE`
-puts quotes around names and comments stay in it. On a set of odd tables, the
-answers of the pragmas were the same from SQLite 3.38 to 3.55. They say nothing
-of CHECK constraints, the collation of a column, how a generated column is
-computed, or what a view or a trigger does. They give a type and a default as
-they were written, so the comparison leaves out a default that's an expression,
-and the length in `VARCHAR(80)`. Otherwise, a database could seem to have other
-tables because a file was laid out again after it had run. The tool compares all
-of these by their words, because it has the SQL: the migrations with
-`schema.sql`, and with `--try` those of a database.
+The results of SQLite's pragmas for the tables are compared. The stored SQL can
+differ between two databases with the same tables, because names are quoted by
+`ALTER TABLE`, and comments are stored as well. For a set of unusual tables, the
+results of the pragmas were the same from SQLite 3.38 to 3.55. They don't
+include `CHECK` constraints, the collation of a column, the expression of a
+generated column, or the content of a view or a trigger. Types and defaults are
+returned as they were written, so a default that's an expression, and the length
+in `VARCHAR(80)`, are left out of the comparison. Otherwise, a database could
+appear to have other tables because a file was formatted again after it was run.
+All of these are compared token by token in the checker, where the SQL is
+available: the result of the migrations with `schema.sql`, and with `--try` also
+with the SQL in a database.
 
-Other tables, indexes and triggers are no error. Litestream keeps tables of its
-own in a database, for example, and an index that somebody adds by hand changes
-no result.
+Additional tables, indexes and triggers aren't an error. For example, there are
+extra tables in a database that's used with Litestream, and an index that
+somebody adds by hand has no influence on results.
 
-The same comparison recognises a database that has no record yet.
+A database without a record of migrations is also recognised by these results.
+In this case, they have to match exactly, so an additional table, index or
+trigger is an error.
 
-## New files are tried with rows
+## Testing with rows
 
-An empty table hides many mistakes. `ADD COLUMN … NOT NULL` without a default
-fails as soon as there's one row, and `INSERT INTO new SELECT * FROM old` puts
-values into the wrong columns if their order has changed. The tool makes rows
-that the old schema allows, so what it reports could happen in some database.
-The author may know that it can't in any real one, and says so in the file.
+Many mistakes aren't noticed with an empty table. `ADD COLUMN … NOT NULL`
+without a default fails as soon as there's one row, and with
+`INSERT INTO new SELECT * FROM old`, values end up in the wrong columns if their
+order has changed. The sample rows are allowed by the old schema, so everything
+that's reported could happen in some database. If you know that it can't happen
+in a real one, you can write that in the file.
 
-A file is tried until the snapshot has a newer one. So a later version of the
-tool that finds more doesn't stop a build because of a file that has long run
-everywhere.
+A file is tested until there's a newer one in the snapshot. So if more mistakes
+are found by a later version of the checker, a build doesn't fail because of a
+file that has long been run everywhere.
 
-## What there isn't
+## Not included
 
-- **A way back.** A migration that undoes another can't bring back the data that
-  it deleted. A copy of the database can.
-- **Cinch code between two migrations.** The tool couldn't run it, so it
-  couldn't compare what comes out with the schema.
-- **Joining old migrations into one.** It would save time for new databases if a
-  program had hundreds.
-- **Migrations that older versions of a program can live with,** such as a new
-  table. An older version always stops with `Newer`. A mark in the record could
-  allow it later.
-- **A type for a connection that `migrate` has checked.** Every statement would
-  need it, also in programs without migrations.
+- **Reversing a migration.** Data that was deleted can't be restored by another
+  migration. For that, a copy of the database is required.
+- **Cinch code between two migrations.** It couldn't be run by the checker, so
+  the result couldn't be compared with the schema.
+- **Combining old migrations.** It would save time for new databases if a
+  program had hundreds of them.
+- **Migrations that are compatible with older versions of a program,** such as a
+  new table. In an older version, the error is always `Newer`. This could be
+  allowed later with a mark in the record.
+- **A type for connections that were checked by `migrate`.** It would be
+  required for every statement, even in programs without migrations.

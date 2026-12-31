@@ -1,5 +1,5 @@
--- The most days in a row on which somebody did something. That's an aggregate that's written
--- in Cinch, over the days that SQL groups together.
+-- The longest streak of days for each habit. It's computed with an aggregate in Cinch, from the
+-- days that are grouped in SQL.
 
 import data/list as list
 import data/machine
@@ -21,10 +21,11 @@ main = do
     Ok lines -> say 0 lines
     Err failed -> say 1 [sqlite/explain failed]
 
--- | The days in a row up to the last one, and the most that there have been.
+-- | The last day, the number of days in a row up to it, and the length of the longest streak so
+-- far.
 data Run = { last: Option Date, days: I64, longest: I64 }
 
--- | The most days in a row, if they come in their order.
+-- | The longest streak, if the days are in chronological order.
 streak: Aggregate Date I64
 streak = sqlite/aggregate (Run { last = None, days = 0, longest = 0 }) with-day (\run -> run.longest)
 

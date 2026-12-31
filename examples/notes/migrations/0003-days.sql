@@ -1,6 +1,6 @@
--- A date is a number of days from here on. SQLite can't change the type of a column, so this
--- makes a new table.
--- skip losses: every date in the old column is one that julianday() knows
+-- From here on, dates are stored as numbers of days. The type of a column can't be changed in
+-- SQLite, so a new table is created.
+-- skip losses: every date in the old column is valid for julianday()
 CREATE TABLE new_note (
   id INTEGER PRIMARY KEY,
   text TEXT NOT NULL,

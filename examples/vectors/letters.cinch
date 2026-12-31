@@ -1,7 +1,7 @@
--- The letters of a text as BERT's tokenizer has them: small, and without accents.
+-- The letters of a text as in BERT's tokenizer: in lower case, and without accents.
 --
--- They're the same as in the tokenizer that the model's own library uses, except for about 40
--- rare characters, and for those that Unicode got after version 8.
+-- They are the same as with the tokenizer of the model's own library, except for about 40 rare
+-- characters and those that were added to Unicode after version 8.
 
 import data/char as char
 import data/hash-map (HashMap)
@@ -15,7 +15,7 @@ import text/scan as scan
 
 export Letters, letters, words
 
--- | What becomes of the letters that Unicode takes apart.
+-- | The parts of the letters that can be decomposed in Unicode.
 data Letters = { apart: HashMap Nat (List Char) }
 
 letters: Unit -> Letters
@@ -24,7 +24,7 @@ letters () =
     all = list/append (list/concat-map same (scan/string-words accented)) (list/filter-map in-parts (scan/string-words compound))
   in Letters { apart = list/foldl (\known (code, parts) -> hash-map/insert-nat code parts known) hash-map/empty all }
 
--- | The words of a text. A mark is a word of its own, and so is a Chinese character.
+-- | The words of a text. A punctuation mark is a word of its own, and so is a Chinese character.
 words: Letters -> String -> List (List Char)
 words known text = apart-at-spaces (list/concat-map (\c -> plain known c) (string/unpack text)) [] []
 
@@ -33,14 +33,14 @@ apart-at-spaces text word before = case text of
   c : rest -> if c == ' ' then apart-at-spaces rest [] (with-word word before) else apart-at-spaces rest (c : word) before
   [] -> list/reverse (with-word word before)
 
--- | The letters of the word are in reverse.
+-- | The letters of the word are in reverse order.
 with-word: List Char -> List (List Char) -> List (List Char)
 with-word word before = case word of
   [] -> before
   _ -> list/reverse word : before
 
--- | What a character becomes: nothing, a space, or letters. One that's a word of its own gets a
--- space on each side.
+-- | The replacement for a character: nothing, a space, or letters. For a character that's a word of
+-- its own, there's a space on each side.
 plain: Letters -> Char -> List Char
 plain known c =
   let code = char/code c
@@ -71,7 +71,8 @@ is-chinese code = list/any (\(first, last) -> first <= code && code <= last)
   [(0x4E00, 0x9FFF), (0x3400, 0x4DBF), (0x20000, 0x2A6DF), (0x2A700, 0x2B73F), (0x2B740, 0x2B81F), (0x2B920, 0x2CEAF)
   , (0xF900, 0xFAFF), (0x2F800, 0x2FA1F)]
 
--- | A Korean syllable has two or three letters, and Unicode numbers the syllables in their order.
+-- | A Korean syllable consists of two or three letters, and the syllables are numbered in the order
+-- of these letters in Unicode.
 syllable: Nat -> List Char
 syllable number = list/filter-map char/from-code
   (0x1100 + number / 588 : 0x1161 + number % 588 / 28 : (if number % 28 == 0 then [] else [0x11A7 + number % 28]))
@@ -86,8 +87,8 @@ in-parts word = case string/unpack word of
   letter : parts -> Some (char/code letter, parts)
   [] -> None
 
--- | The first letter of each word is what's left of the others. This leaves out the Chinese
--- characters that Unicode has twice.
+-- | The first letter of each word is the replacement for the others. The Chinese characters that
+-- exist twice in Unicode are left out.
 accented: String
 accented = """
   ;; <≮ =≠ >≯ `` aÀÁÂÃÄÅàáâãäåĀāĂăĄąǍǎǞǟǠǡǺǻȀȁȂȃȦȧḀḁẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặÅ bḂḃḄḅḆḇ
@@ -111,7 +112,7 @@ accented = """
   ヽヾ 𐗒𐗉 𐗚𐗤 𑂙𑂚 𑂛𑂜 𑂥𑂫 𑎄𑎅 𑒹𑒻
   """
 
--- | The first letter of each word becomes the others.
+-- | The first letter of each word is replaced with the others.
 compound: String
 compound = """
   োো ৌৌ ୋୋ ୌୌ ஔஔ ொொ ோோ ௌௌ ೋೂೕ ൊൊ ോോ ൌൌ ොො ෝො ෞෞ ᬆᬆ ᬈᬈ ᬊᬊ ᬌᬌ ᬎᬎ ᬒᬒ ᭀᭀ ᭁᭁ

@@ -1,5 +1,5 @@
--- Some things that SQLite lacks, written in Cinch: an order in which "1.9" comes before "1.10", a
--- median, and a function that gives a row for each part of a text.
+-- Three functions that don't exist in SQLite, written in Cinch: a collation in which "1.9" comes
+-- before "1.10", a median, and a function that returns a row for each part of a string.
 
 import data/string as string
 

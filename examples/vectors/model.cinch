@@ -1,5 +1,5 @@
--- Vectors of texts, from a model that's a table with a row of numbers for each piece of a word.
--- Texts that are about the same things have vectors that point the same way.
+-- Vectors for texts, from a model that's a table with a row of numbers for each piece of a word.
+-- The vectors of texts with a similar meaning have a similar direction.
 
 import data/bytes as bytes
 import data/list as list
@@ -13,12 +13,12 @@ import pieces (Vocabulary, pieces, vocabulary)
 
 export Model, read, from-rows, embed, similarity
 
--- | A row has `width` numbers from -128 to 127, with a byte for each. The sums take four columns
--- at a time, and `columns` has the first of each four.
+-- | A row consists of `width` numbers from -128 to 127, each stored in a byte. The sums are
+-- computed for four columns at a time, and `columns` contains the first of each four.
 data Model = { known: Vocabulary, rows: Bytes, width: I64, columns: List I64 }
 
--- | Read a model from a folder, or say what's wrong. The numbers in its table have to be bytes, as
--- in minishlab/blink-8M-int8.
+-- | Read a model from a folder, or return an error message. The numbers in its table have to be
+-- bytes, as in minishlab/blink-8M-int8.
 read: String -> [IO] Result String Model
 read folder = do
   files <-? read-files folder
@@ -34,14 +34,14 @@ from-rows names rows width =
     fours = wrapping-shr-i64 width 2
   in if width > 0 && wrapping-mul-i64 fours 4 == width && wrapping-mul-i64 count width == bytes/len-i64 rows then
       Ok (Model { known = vocabulary names, rows, width, columns = map (\at -> wrapping-mul-i64 at 4) (from-to 0 fours) })
-    else Err "the model's table doesn't fit its vocabulary"
+    else Err "the size of the model's table doesn't match its vocabulary"
 
 from-to: I64 -> I64 -> List I64
 from-to at end = if at < end then at : from-to (wrapping-add-i64 at 1) end else []
 
--- | The vector of a text, with a byte for each number. It's the sum of the rows of the text's
--- pieces, scaled so that the largest number is 127. Like the model's own library, this only
--- looks at the first 49,152 characters, and at the first 8,192 pieces of those.
+-- | The vector for a text, with a byte for each number. It's the sum of the rows for the pieces of
+-- the text, scaled so that the largest number is 127. As in the model's own library, only the first
+-- 49,152 characters are used, and only the first 8,192 pieces of those.
 embed: Model -> String -> Bytes
 embed model text =
   let
@@ -53,7 +53,7 @@ embed model text =
 to-byte: F64 -> U8
 to-byte number = wrapping-i64-to-u8 (saturating-f64-to-i64 (round-f64 number))
 
--- | The sums of four columns, over the rows that start at some places.
+-- | The sums of four columns, over the rows that start at these offsets.
 sums-of: Bytes -> (starts: List I64) -> (column: I64) -> (total: U128) -> U128
 sums-of rows starts column total = case starts of
   [] -> total
@@ -69,8 +69,8 @@ spread four = simd-i32x4-ashr (simd-u32x4-pack (wrapping-shl-u32 four 24) (wrapp
 four-numbers: U128 -> List F64
 four-numbers four = map (\bits -> i32-to-f64 (wrapping-u32-to-i32 (wrapping-u128-to-u32 (wrapping-shr-u128 four bits)))) [0, 32, 64, 96]
 
--- | The cosine of the angle between two vectors: 1 if they point the same way, and about 0 if
--- they have nothing to do with each other.
+-- | The cosine of the angle between two vectors: 1 if they have the same direction, and about 0 if
+-- the texts are unrelated.
 similarity: Bytes -> Bytes -> Result String F64
 similarity a b =
   if bytes/len-i64 a == bytes/len-i64 b then Ok (cosine a b 0 0 0 0)

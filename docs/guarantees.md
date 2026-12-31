@@ -1,187 +1,196 @@
-# What the types guarantee
+# Guarantees
 
-This page says what is checked when a program is built, what is checked when it
-runs, and what nothing checks. It's about this library. Cinch itself is young,
-and a fault in the compiler can break any of it.
+This page is a list of what's checked when a program is built, what's checked at
+run time, and what isn't checked. It only applies to this library. Cinch itself
+is young, and any of these guarantees can be broken by a bug in the compiler.
 
-## What the compiler checks
+## Checked by the compiler
 
-Each of these mistakes has a program in [tests/refuse](../tests/refuse) that
-must fail to compile, for the reason that its second line gives.
+For each of these mistakes, there's a program in [tests/refuse](../tests/refuse)
+that must fail to compile, for the reason in its second line.
 
 - A connection is closed exactly once on every path, including those on which
   something fails.
-- Nothing uses a connection after it's closed. It can't be closed while a cursor
-  is open on it, or while there's a function or a statement that uses it.
+- A connection can't be used after it's closed. It can't be closed while it's
+  borrowed by an open cursor, a function or a statement.
 - A cursor is read to its end or closed.
-- A row, and a view of a text or a blob in it, can't leave the function that
-  reads the row. SQLite frees that memory at the next step.
-- A connection for reading takes no statement that writes, no script and no
-  transaction for writing.
-- Two tasks can't use one connection, whether it's given away or lent. A cursor
-  stays in its task.
-- A statement takes the type of input that it says, and gives the type of output
-  that it says.
-- `exec` only takes a statement without rows.
-- A `Result` can't be dropped by accident. `ignore` drops it on purpose.
+- A row, and a view of a string or a blob in it, can't be used outside the
+  function that reads the row, because the memory is freed at the next step.
+- Statements that write, scripts and transactions for writing can't be run on a
+  read-only connection.
+- A connection can't be used by two tasks, whether it's moved or borrowed. A
+  cursor can't be moved to another task.
+- The input and the output of a statement have the types that are declared in
+  its type.
+- `exec` is only for statements without rows.
+- A `Result` can't be dropped by accident. Use `ignore` to drop it on purpose.
 
-And for the statements and tables of a snapshot:
+For the statements and tables of a snapshot:
 
-- A call gives every parameter of a statement, with its type. A program can only
-  use the columns that the statement gives, and has to deal with those that can
-  be NULL.
-- The number of an author doesn't go where that of a book is needed, if the
-  files give the columns
-  [types of the program](sql-support.md#types-of-the-program). There has to be
-  an instance of `Stored` that fits what SQLite holds. A `case` on a type from a
-  `CHECK` has to cover all its texts.
-- `query-one` only takes a statement that always gives one row, and `query-opt`
-  and `query-each` one that never gives more.
-- A program has a function for each `-- function:`, `-- aggregate:`,
-  `-- window:` and `-- collation:` of its files, with the types and effects that
-  the line says. The rows of a function have the columns that its line says. A
-  window function has a way to take a row back.
-- A new row of a table has every column for which SQLite has no value of its
-  own, and can't have one that SQLite computes. Only a table with a primary key
-  has `find`, `update` and `delete`.
-- A module that imports `sqlite/reflect` has a snapshot, in the format that this
-  version reads.
+- All parameters of a statement have to be passed, with the right types. Only
+  the columns that the statement returns can be used, and `NULL` has to be
+  handled if a column can be `NULL`.
+- The ID of an author can't be used in place of the ID of a book, if
+  [custom types](sql-support.md#custom-types) are declared for the columns. An
+  instance of `Stored` for the right storage class is required. A `case` on a
+  type from a `CHECK` constraint has to cover all its strings.
+- `query-one` is only for statements that always return one row, and `query-opt`
+  and `query-each` for those that never return more than one.
+- A function is required for each `-- function:`, `-- aggregate:`, `-- window:`
+  and `-- collation:` in the files, with the declared types and effects. The
+  rows of a table-valued function have the declared columns. A window function
+  requires a function that removes a row.
+- In a new row of a table, a value is required for every column, including those
+  that can be `NULL`, unless the column has a default or is the rowid. Generated
+  columns can't be set. `find`, `update` and `delete` can only be used with a
+  table that has a primary key.
+- A module that imports `sqlite/reflect` has to declare a snapshot, in the
+  format of this version of the library.
 
-## What the tool checks
+## Checked by `cinch-sqlite`
 
-`cinch-sqlite` lets SQLite compile each statement with the schema from your
-files. So a wrong table, column or function is an error there, and so is a row
-with too few values. SQLite only looks at what's in a view or a trigger when
-something uses it. So the tool also compiles a query of each view, and an
-`INSERT`, an `UPDATE` and a `DELETE` for each table. That finds foreign keys
-that don't fit too.
+Each statement is compiled by SQLite with the schema from your files. So a wrong
+table, column or function is an error, and so is a row with too few values. In
+SQLite, the content of a view or a trigger is only checked when it's used. So a
+query of each view, and an `INSERT`, an `UPDATE` and a `DELETE` for each table,
+are compiled as well. Foreign keys that don't match are also found this way.
 
-It gives a column a type only if SQLite can give no other there. That rests on
-four things: SQLite stores nothing else in a STRICT table, it keeps out what a
-`CHECK` constraint forbids, its functions give what the tool's table says, and
-the tool reads statements and constraints as SQLite does. The last two are
-tested with every function, with random statements and with 3,300 constraints,
-and not proved. You have to write down the type of the other columns, and the
-tool checks that it's possible there.
+A type is only inferred for a column if no other type is possible there. This
+depends on four things: no other type can be stored in a `STRICT` table, rows
+that violate a `CHECK` constraint are rejected, the results of SQLite's
+functions are as listed in the checker, and statements and constraints are
+interpreted in the same way as in SQLite. The last two are tested with every
+function, with random statements and with 3,300 constraints, but not proved. You
+have to declare the type of all other columns, and it's checked that this type
+is possible.
 
-How many rows a statement gives rests on the same, and on the keys of the
-tables. If those don't show that there's never a second row, the type says that
-there can be any number.
+The number of rows is inferred on the same basis, and from the keys of the
+tables. If a second row can't be ruled out, the type of the statement is the one
+for any number of rows.
 
-A type from `-- type:` has to agree with what SQLite makes sure of, and doesn't
-change what the tool says of NULL or of the number of rows. If SQLite makes sure
-of nothing there, you have to write down what it holds.
+A type from `-- type:` has to match what's guaranteed by SQLite, and it has no
+influence on `NULL` or on the number of rows. If nothing is guaranteed for the
+column, you have to declare the storage class as well.
 
-The arguments of a [function in Cinch](sql-support.md#functions-of-the-program)
-have to be of the types that its line says. The tool can't call it. Where SQLite
-runs the schema or a migration, it calls a stand-in that makes up a value of the
-right type, or two rows of them. An aggregate that can't take a row back can't
-be in a window whose start moves, also if that's in a view or a trigger that a
-statement uses.
+The arguments of an
+[application-defined function](sql-support.md#application-defined-functions)
+have to match the declared types. These functions aren't available in the
+checker. If one is called in the schema or in a migration, it's replaced by a
+stand-in, which returns a made-up value of the right type, or two rows of
+made-up values for a table-valued function. An aggregate without a function that
+removes a row can't be used with a window whose start moves, even if that's in a
+view or a trigger used by a statement.
 
-The type of a parameter is a guess at what you mean, because SQLite takes any
-value almost everywhere. If you write down another one, it has to suit the
-columns that the parameter is stored in or compared with.
+The type of a parameter is a guess at what you mean, because any value is
+accepted by SQLite almost everywhere. If you declare another type, it has to
+match the columns in which the parameter is stored or with which it's compared.
 
-It runs the migrations on an empty database, and what they make has to have the
-same SQL as the schema files, apart from comments, spaces, and the case and
-quotes of names. It rejects a change to a migration that an earlier snapshot
-has, unless it's the last one there. It runs each new migration on tables with
-rows as well, but those are only samples. A migration can still fail, or lose
-something, in a database that has others.
+The migrations are run on an empty database, and the SQL of the result has to be
+the same as in the schema files, apart from comments, white space, and the case
+and quotes of names. A change to a migration that's in an earlier snapshot is an
+error, unless it's the last one there. Each new migration is also run on tables
+with rows, but these are only samples. With other rows, a migration can still
+fail or lose data.
 
-## What is checked when a program runs
+## Checked at run time
 
-- **Every value that's read,** also those of checked statements. An INTEGER
-  isn't read as text or the other way round, a NULL needs `nullable`, and a text
-  has to be valid UTF-8. `real` takes an INTEGER if it's a number that an `F64`
-  holds exactly. SQLite would convert each of these without a word.
-- **That a value is one of its type's.** A text that isn't in the list of the
-  `CHECK`, or something that `from-stored` gives `None` for, is an error with
-  the name of the column.
-- **The number of values and the names of parameters.** SQLite takes a missing
-  one to be NULL.
-- **NaN.** SQLite takes that to be NULL too, so a call that passes one fails,
-  and so does a function in Cinch that gives one.
-- **The arguments of a function in Cinch.** SQLite passes it any value, for
-  example from a `dynamic` statement. One of another type is an error, with the
-  name of the function and the number of the argument.
-- **The version of SQLite that loads an extension.** With one before 3.38, the
-  extension isn't loaded.
-- **The number of rows,** by the functions that give one. `query-one`,
-  `query-opt`, `query-each` and `query-unique` look for a second row, and fail
-  if there is one. It can be there if the database lacks a key of the snapshot,
-  or if the statement is a `dynamic` one.
-- **The columns of a statement that names them,** as checked statements do,
-  once, when it's compiled. So a `SELECT *` fails if the table has changed, and
-  doesn't put values in the wrong fields.
-- **The text of a statement.** It has to be exactly one statement, and can't
-  have a zero byte in it.
-- **Writing with a connection for reading.** The compiler doesn't know what the
-  text of a `dynamic` statement does. SQLite opens the database for reading
-  only, so one that writes fails.
-- **Symbolic links,** if the program opens a file with `no-links`. One anywhere
-  in the path is an error then.
-- **Transactions.** If the body fails, its changes are undone. After some
-  errors, such as a full disk, SQLite undoes a whole transaction by itself. From
-  then on every statement in the body fails, so none of its changes can stay
-  behind.
-- **The schema of a database,** when the program calls `migrate`, or `pending`
-  gives no names. The tables, columns, keys, references and indexes have to be
-  those of the snapshot, and its views and triggers have to be there. Other
-  tables, views, indexes and triggers are no error.
-- **Migrations.** All that a database lacks run, or none. A database that has
-  run other ones than this program's, or more of them, is an error.
-- **That what a statement wrote is committed.** SQLite only says so when the
-  statement ends, so each function goes on to that. `close-cursor` ends one that
-  still has rows.
+- **Every value that's read,** including those of checked statements. An
+  `INTEGER` can't be read as a string or the other way round, `nullable` is
+  required for `NULL`, and a string has to be valid UTF-8. An `INTEGER` can only
+  be read with `real` if it's from -2^53 to 2^53, because all of these can be
+  represented exactly as an `F64`. In SQLite itself, each of these would be
+  converted without an error.
+- **Values of custom types.** A string that isn't in the list of the `CHECK`
+  constraint, or a value for which `from-stored` returns `None`, is an error
+  with the name of the column.
+- **The number of values and the names of parameters.** In SQLite, a missing
+  value is `NULL`.
+- **NaN.** It would be `NULL` in SQLite as well, so a call with NaN as a
+  parameter fails, and so does a call of an application-defined function that
+  returns it.
+- **The arguments of application-defined functions.** Any value can be passed to
+  them, for example in a `dynamic` statement. A value of another type is an
+  error, with the name of the function and the position of the argument.
+- **The version of SQLite that loads an extension.** The extension isn't loaded
+  with a version before 3.38.
+- **The number of rows,** in the functions for one row. With `query-one`,
+  `query-opt`, `query-each` and `query-unique`, it's an error if there's a
+  second row. That's possible if a key of the snapshot is missing in the
+  database, or if the statement is a `dynamic` one.
+- **The columns of a statement,** if they're named, as in checked statements.
+  They're checked once, when the statement is compiled. So a `SELECT *` fails if
+  the table has changed, and values can't end up in the wrong fields.
+- **The SQL of a statement.** It has to be exactly one statement, without a zero
+  byte.
+- **Writing on a read-only connection.** What a `dynamic` statement does isn't
+  known at compile time. The database is opened read-only, so a statement that
+  writes fails.
+- **Symbolic links,** if a file is opened with `no-links`. A symbolic link
+  anywhere in the path is then an error.
+- **Transactions.** If the body fails, its changes are rolled back. After some
+  errors, such as a full disk, the complete transaction is rolled back by
+  SQLite. From then on, every statement in the body fails, so none of its
+  changes can remain.
+- **The schema of a database,** if `migrate` is called, or if `pending` returns
+  no names. The tables, columns, keys, references and indexes have to be those
+  of the snapshot, and its views and triggers have to exist. Additional tables,
+  views, indexes and triggers aren't an error.
+- **Migrations.** Either all missing migrations are run, or none. It's an error
+  if the migrations that were run on a database differ from those of this
+  program, or if there are more of them than in this program.
+- **Committing the changes of a statement.** In SQLite, errors in committing are
+  only reported when a statement ends, so it's run to the end in every function.
+  Use `close-cursor` to end a statement that still has rows.
 
-## What nothing checks
+## Not checked
 
-- That a snapshot is up to date. The compiler reads the JSON file and doesn't
-  look at the SQL files. Run `cinch-sqlite` with `--check` in CI.
-- That the database has the schema of the snapshot, if the program doesn't call
-  `migrate` or `pending`. If a table or a column is missing, the statements that
-  use it fail when they run. Rows of another type fail when they're read.
-- Which CHECK constraints the database has, how it sorts the text of a column,
-  how it computes a generated column or a default, and what its views and
-  triggers do. `migrate` doesn't compare them. `cinch-sqlite --try` compares the
-  words of their SQL. A row can also get past a constraint with
-  `PRAGMA ignore_check_constraints`. Reading one fails if a value has another
-  type than the constraint allows, or if it's a second row.
-- That a connection has the program's functions and collations. SQLite reports
-  one that's missing when it compiles a statement. That can also be a statement
-  that writes to a table with an index on the function.
-- That an index or a stored column has what a function gives now. If you change
-  a function or a collation that the schema uses, run `REINDEX`, and update the
-  rows of a table that stores the function's results.
-- That a collation is an order. If it says that `a` comes before `b`, `b` before
-  `c`, and `c` before `a`, SQLite can miss rows in an index.
-- That a window function takes back what it has added. If its two functions
-  don't fit together, a window that moves gives wrong results.
-- That an extension leaves the program that loads it running. If its functions
-  run out of memory or of stack, or a fault in Cinch's runtime stops them, that
-  program ends too.
-- What `-- takes:` says of a parameter that isn't stored in a column or compared
-  with one. SQLite reports a value of the wrong type only when it's stored in a
-  STRICT table.
-- What `-- gives:` says of a column, until a row is read that has something
-  else.
-- That the functions of an instance of `Stored` fit together. If `to-stored`
-  gives something else for a value than what it was read from, SQL doesn't find
-  the row by it. The times that SQLite writes with `subsec` are such a case,
-  because `10:30:00.000` and `10:30:00` are the same `DateTime`.
-- What the SQL of a `dynamic` statement does. A wrong column or table fails when
-  it runs.
+- Whether a snapshot is up to date. Only the JSON file is read by the compiler,
+  and not the SQL files. Run `cinch-sqlite` with `--check` in CI.
+- Whether the schema of the database is that of the snapshot, if neither
+  `migrate` nor `pending` is called. If a table or a column is missing, the
+  statements that use it fail at run time. Rows with other types fail when
+  they're read.
+- Which `CHECK` constraints there are in the database, the collations of its
+  columns, the expressions of generated columns and defaults, and the content of
+  its views and triggers. They aren't compared in `migrate`. With
+  `cinch-sqlite --try`, the tokens of their SQL are compared. With
+  `PRAGMA ignore_check_constraints`, there can also be rows that violate a
+  constraint. Reading such a row fails if a value has another type than the
+  constraint allows, or if it's a second row.
+- Whether the application-defined functions and collations were added to a
+  connection. A missing one is an error when a statement is compiled, including
+  a statement that writes to a table with an index on the function.
+- Whether an index or a stored column contains the current results of a
+  function. After changing a function or a collation that's used in the schema,
+  run `REINDEX`, and update the rows of a table in which the results of the
+  function are stored.
+- Whether a collation is a valid order. If `a` comes before `b`, `b` before `c`,
+  and `c` before `a`, rows can be missed in an index.
+- Whether the two functions of a window function match, so that exactly what was
+  added is removed. If they don't, the results are wrong for a window whose
+  start moves.
+- Whether an extension can crash. If one of its functions runs out of memory or
+  stack, or is stopped by an error in Cinch's runtime, the program that has
+  loaded it ends too.
+- The type in `-- takes:` for a parameter that isn't stored in a column or
+  compared with one. In SQLite, a value of the wrong type is only an error if
+  it's stored in a `STRICT` table.
+- The type in `-- gives:` for a column, until a row with another type is read.
+- Whether the functions of a `Stored` instance match. If `to-stored` returns
+  another value than the one that was read, the row isn't found by it in SQL. An
+  example is a time that was written with `subsec` in SQLite, because
+  `10:30:00.000` and `10:30:00` are the same `DateTime`.
+- The SQL of a `dynamic` statement. A wrong column or table is an error at run
+  time.
 - Whether the bytes of a `Utf8`, or of a parameter with the type `UTF8`, are
-  text. Reading them back as text fails if they aren't.
-- What a program does with the address that `raw` gives. It's for calls that the
-  library lacks.
-- That a statement changed nothing if its call fails while reading a row, or
-  with `SeveralRows`. With `RETURNING`, SQLite makes all the changes before it
-  gives the first row. In a `transaction` they're undone.
+  valid UTF-8. If they aren't, reading them as a string fails.
+- How the address from `raw` is used. It's for calls that are missing in the
+  library.
+- Whether a statement has changed anything if its call fails while a row is
+  read, or with `SeveralRows`. With `RETURNING`, all changes are made before the
+  first row is returned. In a `transaction`, they're rolled back.
 - `BEGIN`, `COMMIT` and `ROLLBACK` in a script or a dynamic statement. Use
   `transaction`, `read-transaction` and `savepoint`.
-- The name in a `pragma`. SQLite ignores one that it doesn't know.
-- Which functions use a database. Cinch's effects don't tell that from other
-  input and output, and all of it is `[IO]`.
+- The name in a `pragma`. Unknown names are ignored by SQLite.
+- Which functions use a database. In Cinch's effects, there's no difference
+  between a database and other input and output: all of it is `[IO]`.

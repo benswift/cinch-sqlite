@@ -1,4 +1,4 @@
--- Notes in a file that lasts longer than this version of the program.
+-- Notes in a database file that's also used with later versions of the program.
 
 import data/option as option
 import data/string as string
@@ -11,7 +11,7 @@ import sqlite/reflect
 
 snapshot notes = "notes.json"
 
--- | A date that SQLite has as the number of days since 1970.
+-- | A date that's stored as the number of days since 1970.
 data Day
   | Day Date
 
@@ -31,7 +31,7 @@ upgrade-and-use path = do
   _ <-? as-the-first-version path
   use path
 
--- | Open the notes, and bring the file to the tables that this program was built with.
+-- | Open the database, and migrate it to the schema that this program was built with.
 open-notes: String -> [IO] Result Error (Conn ReadWrite)
 open-notes path = do
   db <-? sqlite/open path
@@ -58,7 +58,7 @@ add-and-list db = sqlite/transaction db (\_ -> do
     , TagNoteParams { note = prune.id, name = "garden" }]
   sqlite/query db tagged "garden")
 
--- | A file from the first version, which had dates as text. A test of an upgrade starts like
+-- | A file from the first version, in which dates were strings. A test of an upgrade starts like
 -- this.
 as-the-first-version: String -> [IO] Result Error Unit
 as-the-first-version path = do

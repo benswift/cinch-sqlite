@@ -3,7 +3,7 @@ CREATE TABLE note (
   text TEXT NOT NULL
 ) STRICT;
 
--- What each note is about: its own words, and others that go with them
+-- The words for each note: those in the text, and related ones
 CREATE TABLE about (
   word TEXT NOT NULL,
   note INTEGER NOT NULL REFERENCES note,
@@ -11,8 +11,8 @@ CREATE TABLE about (
   PRIMARY KEY (word, note)
 ) STRICT, WITHOUT ROWID;
 
--- A long text has hundreds of words that hardly count. The table is a quarter of the size without
--- them, and a search finds almost the same.
+-- For a long text, there are hundreds of words with a low weight. Without them, the table is a
+-- quarter of the size, and the results of a search are almost the same.
 CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
   INSERT INTO about (word, note, weight)
   SELECT word, new.id, weight FROM related(new.text) WHERE weight > 0.4;

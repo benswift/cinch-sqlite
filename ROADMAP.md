@@ -1,61 +1,65 @@
 # Roadmap
 
-The milestones are those of [the plan](docs/plan.md). Each step says when it's
-done.
+The numbers of the milestones are those of [the plan](docs/plan.md).
 
 ## Done
 
 - **M1, the runtime.** Connections, statements, values, cursors, transactions
-  and backup, with handles that the type checker makes a program close.
-- **M2, the schema.** The tool writes what SQLite says of a schema to a
-  snapshot, and the compiler makes types for the rows of a table from it.
+  and backup, with handles that have to be closed for a program to compile.
+- **M2, the schema.** The schema is read from SQLite and written to a snapshot,
+  and the types for the rows of a table are generated from it at compile time.
 - **M4, checked statements in files.** A wrong table, column or type in a `.sql`
-  file or in a call stops the build, without a database at hand.
-- **M3, migrations.** The tool checks numbered SQL files against the schema and
-  tries them with rows, and `migrate` runs what a database lacks.
-- **M5, types.** The tool works out what a column or a parameter holds from the
-  calculations, functions, joins, conditions and `WITH` of a statement. Few
-  types have to be written down.
-- **M5, how many rows.** The tool works out from keys, aggregates and limits
-  which statements give one row at most, and `query-one` and `query-opt` only
-  take those.
-- **M7, a program's own types.** Columns and parameters can have types such as
-  `AuthorId`, `Bool` and `Date`, and the tool makes a type from the texts that a
-  CHECK constraint lists.
-- **postie on the library.** Its fixed statements are checked. It passes its
-  tests on Linux and macOS, and makes a full index and searches as fast as
-  before.
+  file or in a call is an error at build time. No database is required for a
+  build.
+- **M3, migrations.** Numbered SQL files are checked against the schema and
+  tested on tables with rows. Those that are missing in a database are run with
+  `migrate`.
+- **M5, types.** The types of columns and parameters are inferred from the
+  calculations, functions, joins, conditions and `WITH` clauses of a statement.
+  Few types have to be declared.
+- **M5, number of rows.** Statements that return at most one row are recognised
+  by the keys of the tables, and by aggregates and limits, and only these
+  statements can be passed to `query-one` and `query-opt`.
+- **M7, custom types.** Columns and parameters can have types such as
+  `AuthorId`, `Bool` and `Date`, and enums are generated from the strings in a
+  `CHECK` constraint.
+- **postie on the library.** The fixed statements of postie are checked. Its
+  tests pass on Linux and macOS, and creating a complete index and searching are
+  as fast as before.
 - **podunk on the library.** The data of
-  [podunk](https://github.com/benswift/podunk) can't be made again. Its
-  migrations bring a database from each of its versions up to date.
-- **M9, functions and extensions.** SQL can call functions that are written in
-  Cinch. They can give a value or rows, work on the rows of a group, or be the
-  order of a column. The compiler checks each against its declaration in a
-  `.sql` file. A program adds them to its connections, and other programs, such
-  as the `sqlite3` shell or Python, can load them from a shared library.
+  [podunk](https://github.com/benswift/podunk) can't be created again, so
+  databases from every version are updated with migrations.
+- **M9, functions and extensions.** Functions written in Cinch can be called
+  from SQL: scalar and table-valued functions, aggregates, window functions and
+  collations. Each one is checked by the compiler against its declaration in a
+  `.sql` file. They can be added to the connections of a program, or loaded from
+  a shared library in other programs, such as the `sqlite3` shell or Python.
 
 ## Later
 
-- **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. It needs a
-  compiler that gives a rule the text of an island.
-- **Rules as Datalog queries.** The rules that make types and functions from a
-  snapshot are in forms that Cinch's reference calls legacy. Their replacement,
-  `meta insert`, can't make a type or a function yet with either compiler.
-- **The compiler that's written in Cinch, on CI.** The library, the tool and the
-  examples pass their tests with it too, at the same revision, with
-  `mise run test:stage3`. CI only has the other compiler, because upstream's
-  nightly builds of this one come without the compiled library.
-- **Functions with that compiler.** It can't keep a Cinch value in C's memory
-  yet, so programs with functions for SQL, and extensions, need the one that's
-  written in Rust.
+- **M4, `sql!{}`.** The same checks for SQL inside a Cinch file. A compiler is
+  required in which the text of an island is available to a rule.
+- **Rules as Datalog queries.** The rules for generating types and functions
+  from a snapshot are written in forms that are called legacy in Cinch's
+  reference. With their replacement, `meta insert`, types and functions can't be
+  generated yet in either compiler.
+- **The compiler that's written in Cinch, on CI.** The tests of the library, the
+  checker and the examples also pass with this compiler, at the same revision,
+  with `mise run test:stage3`. Only the other compiler is used on CI, because
+  Cinch's compiled standard library is missing in upstream's nightly builds of
+  this one.
+- **Functions with that compiler.** References to Cinch values can't be stored
+  in C memory with it yet, so programs with application-defined functions, and
+  extensions, have to be built with the compiler that's written in Rust.
 - **M6, a typed query builder** for SQL that depends on the input.
-- **M7, effects and protocols.** Whether Cinch's effects can say which functions
-  use a database, and its protocols the order of the calls in a transaction.
-- **Comparisons that are never true.** The tool knows the texts of a CHECK, so
-  it could report `state = 'raed'`.
-- **A ranking inside FTS5.** That takes FTS5's own C interface, and would let a
-  Cinch function see where in a text the words of a search are. SQL can already
-  combine `bm25()` with other things, such as an age.
-- **M8, hardening.** Benchmarks against C and rusqlite, a blob that's read in
-  parts, backup in steps, interrupting from another task, and the package
+- **M7, effects and protocols.** An open question is whether the use of a
+  database can be expressed as an effect in Cinch, and the order of the calls in
+  a transaction as a protocol.
+- **Comparisons that are never true.** The strings allowed by a `CHECK`
+  constraint are known, so `state = 'raed'` could be reported.
+- **A ranking inside FTS5.** With the C interface of FTS5, the positions of the
+  search terms in a text would be available to a Cinch function. In SQL,
+  `bm25()` can already be combined with other values, such as an age.
+- **M8, hardening.** Benchmarks against C and rusqlite, reading a blob in parts,
+  backup in steps, interrupting a statement from another task, and the package
   itself.

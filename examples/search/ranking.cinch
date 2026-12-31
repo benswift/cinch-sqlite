@@ -1,4 +1,4 @@
--- Ranking documents by BM25, for functions that SQL calls.
+-- Ranking documents by BM25, for functions that are called in SQL.
 
 import data/char as char
 import data/float as float
@@ -9,7 +9,7 @@ import text/scan as scan
 
 export words, word-count, score
 
--- | The words of a text, in small letters and without punctuation.
+-- | The words of a text in lower case, without punctuation.
 words: String -> List String
 words text = scan/string-words (string/pack (map plain (string/unpack (scan/string-downcase-ascii text))))
 
@@ -19,10 +19,10 @@ plain c = if char/is-ascii-alpha-numeric c || char/code c >= 128 then c else ' '
 word-count: String -> I64
 word-count text = list/foldl (\total _ -> wrapping-add-i64 total 1) 0 (words text)
 
--- | How much it says about a document that a word is in it. That's more if the word is there
--- often and is in few of the other documents, and less if the document is long. The first two
--- arguments are the constants of BM25, which SQLite's FTS5 sets to 1.2 and 0.75. With a higher
--- `k1` each further use of a word counts for more, and with a higher `b` so does the length.
+-- | The score of a document for a word. It's higher if the word occurs often in the document and in
+-- few of the others, and lower if the document is long. The first two arguments are the constants
+-- of BM25, which are 1.2 and 0.75 in SQLite's FTS5. With a higher `k1`, the weight of each further
+-- occurrence of a word is higher, and with a higher `b`, that of the length.
 score: F64 -> F64 -> (count: I64) -> (length: I64) -> (average: F64) -> (documents: I64) -> (with-word: I64) -> F64
 score k1 b count length average documents with-word =
   let
@@ -30,7 +30,7 @@ score k1 b count length average documents with-word =
     long = div-f64 (i64-to-f64 length) average
     without = i64-to-f64 (wrapping-sub-i64 documents with-word)
     rare = float/log-f64 (div-f64 (add-f64 without 0.5) (add-f64 (i64-to-f64 with-word) 0.5))
-    -- A word that most documents have would count against them
+    -- For a word that's in most documents, the weight would be negative
     weight = if fgt-f64 rare 0.0 then rare else 0.000001
     enough = mul-f64 k1 (add-f64 (sub-f64 1.0 b) (mul-f64 b long))
   in mul-f64 weight (div-f64 (mul-f64 often (add-f64 k1 1.0)) (add-f64 often enough))

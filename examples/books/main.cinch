@@ -1,4 +1,4 @@
--- Some books in a database, with the types and statements of schema.sql and statements.sql.
+-- A database of books, with the types and statements from schema.sql and statements.sql.
 
 import data/option as option
 import data/string as string
@@ -30,7 +30,7 @@ main = do
         (Err failed, _) -> say 1 [sqlite/explain failed]
         (_, Err failed) -> say 1 [sqlite/explain failed]
 
--- | Make the tables, add some books and read what's there.
+-- | Create the tables, add some books and run a query.
 fill: Ref (Conn ReadWrite) -> [IO] Result Error (List ShelfRow)
 fill db = sqlite/transaction db (\_ -> do
   _ <-? sqlite/exec-script db schema
@@ -45,7 +45,7 @@ fill db = sqlite/transaction db (\_ -> do
   _ <-? sqlite/exec-each db set-state (map (\book -> SetStateParams { id = book.id, state = Read }) later)
   sqlite/query db shelf ())
 
--- | The titles that have all of these words in them.
+-- | The titles that contain all of these words.
 titles-with: forall access. Ref (Conn access) -> List String -> [IO] Result Error (List String)
 titles-with db words =
   let

@@ -1,6 +1,6 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT;\n\n-- How often each word is in each document\nCREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID;\n"}
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE document (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  length INTEGER NOT NULL AS (word_count(body)) STORED\n) STRICT;\n\n-- The number of times that each word occurs in each document\nCREATE TABLE posting (\n  word TEXT NOT NULL,\n  document INTEGER NOT NULL REFERENCES document ON DELETE CASCADE,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (word, document)\n) STRICT, WITHOUT ROWID;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],

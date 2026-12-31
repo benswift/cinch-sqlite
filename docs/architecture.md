@@ -1,236 +1,251 @@
 # Architecture
 
-There's a library of Cinch modules in `src`, and a tool, `cinch-sqlite`, in
-`checker`. The tool is a Cinch program that uses the library. It tells the
-compiler about a schema and its statements by way of a JSON file, the snapshot:
+The project consists of a library of Cinch modules in `src`, and a tool,
+`cinch-sqlite`, in `checker`. The tool is also written in Cinch, with the
+library. Information about a schema and its statements is passed to the compiler
+in a JSON file, the snapshot:
 
-1. The tool runs the schema files on an empty database in memory. It asks SQLite
-   about the tables, and lets it compile each statement.
-2. It works out what each parameter and column holds and what everything is
-   called in Cinch, and writes that to the snapshot.
-3. A module names the snapshot, as in `snapshot people = "people.json"`. The
-   compiler reads the file, and the rules in `sqlite/reflect` make types and
-   values from it.
+1. The schema files are run on an empty in-memory database, the tables are read
+   from SQLite, and each statement is compiled there.
+2. The types of parameters and columns are inferred, names for Cinch are chosen,
+   and both are written to the snapshot.
+3. The snapshot is declared in a module, as in
+   `snapshot people = "people.json"`. The file is read by the compiler, and
+   types and values are generated from it with the rules in `sqlite/reflect`.
 
-So the compiler needs no database, and a change to the schema shows in the diff
-of the snapshot.
+So no database is required to compile a program, and a change to the schema is
+visible in the diff of the snapshot.
 
 ## The library
 
-`src/sqlite.cinch` exports the parts that programs use. Each module depends only
-on those above it:
+The parts for use in programs are exported from `src/sqlite.cinch`. Each module
+only depends on those above it:
 
-| module        | what it has                                                          |
-| ------------- | -------------------------------------------------------------------- |
-| `ffi`         | SQLite's C functions, and the few memory accesses that they need     |
-| `error`       | `Error`, and how to make one from what SQLite says                   |
-| `value`       | `Value`, one of SQLite's five storage classes                        |
-| `row`         | `Row`, the functions that read a column, and views of text and blobs |
-| `time`        | dates and times in the form of SQLite's own functions                |
-| `stored`      | `Stored`, which says what SQLite holds for a type, and deriving it   |
-| `function`    | `Function`, which reads the arguments of a call from SQL and answers |
-| `cache`       | the compiled statements of a connection                              |
-| `script`      | running a text of several statements                                 |
-| `conn`        | `Conn`, opening, closing and settings                                |
-| `keep`        | a Cinch value that C holds for a while                               |
-| `virtual`     | what SQLite calls to read the rows that a function gives             |
-| `extend`      | `add-functions`, which gives functions to a connection               |
-| `statement`   | `Statement`, the functions that run one, and `Cursor`                |
-| `table`       | `Table`, and a row's `insert`, `find`, `update` and `delete`         |
-| `transaction` | `transaction`, `read-transaction` and `savepoint`                    |
-| `backup`      | `backup`                                                             |
-| `migration`   | `Migration`, `migrate`, and what the schema of a database is         |
-| `catalog`     | the facts in a snapshot, as tables that the compiler can query       |
-| `reflect`     | the rules that make declarations from those facts                    |
+| module        | contents                                                                       |
+| ------------- | ------------------------------------------------------------------------------ |
+| `ffi`         | SQLite's C functions, and the few memory accesses required for them            |
+| `error`       | `Error`, and creating one from the error information in SQLite                 |
+| `value`       | `Value`, with a constructor for each of SQLite's five storage classes          |
+| `row`         | `Row`, the functions for reading a column, and views of strings and blobs      |
+| `time`        | dates and times in the format of SQLite's own functions                        |
+| `stored`      | `Stored`, the conversion between a type and its storage class, and deriving it |
+| `function`    | `Function`: reading the arguments of a call from SQL and returning a result    |
+| `cache`       | the compiled statements of a connection                                        |
+| `script`      | running several statements from one string                                     |
+| `conn`        | `Conn`: opening, closing and settings                                          |
+| `keep`        | storing references to Cinch values in C memory                                 |
+| `virtual`     | the callbacks for reading the rows of a table-valued function                  |
+| `extend`      | `add-functions`, for adding functions to a connection                          |
+| `statement`   | `Statement`, the functions for running one, and `Cursor`                       |
+| `table`       | `Table`, and `insert`, `find`, `update` and `delete` for a single row          |
+| `transaction` | `transaction`, `read-transaction` and `savepoint`                              |
+| `backup`      | `backup`                                                                       |
+| `migration`   | `Migration`, `migrate`, and reading the schema of a database                   |
+| `catalog`     | the facts in a snapshot, as tables that can be queried at compile time         |
+| `reflect`     | the rules for generating declarations from those facts                         |
 
 ### Statements
 
-Everything that runs is a `Statement access rows p a`: SQL text, a function that
-turns a `p` into the values of the parameters, and one that reads an `a` from a
-row. `reflect` makes one from each checked statement, and `dynamic` makes one
-from any text. A statement holds no memory of SQLite's, so a program can keep it
-as a constant. `query`, `exec` and the others compile the text on first use and
-find it in the connection's cache after that.
+Apart from scripts and pragmas, everything that's run is a
+`Statement access rows p a`: the SQL as a string, a function that converts a `p`
+to the values of the parameters, and one that reads an `a` from a row. For
+checked statements, it's generated with the rules in `reflect`, and `dynamic`
+returns one for any string. A statement doesn't contain any memory that belongs
+to SQLite, so it can be a constant. The SQL is compiled on first use, in
+functions such as `query` and `exec`. After that, the compiled statement is
+found in the cache of the connection.
 
-`access` says which connections it runs on. A statement that only reads is made
-for any `access`, and one that writes for `ReadWrite`. `rows` says
-[how many rows it can give](decisions/how-many-rows.md), and so which functions
-can run it. Neither has a value when the program runs.
+`access` is the kind of connection on which a statement can be run: any
+connection for one that only reads, and a `ReadWrite` connection for one that
+writes. `rows` is [the number of rows](decisions/how-many-rows.md) that can be
+returned. The functions that can be used to run the statement depend on it.
+There are no values of these types at run time.
 
 ### The cache
 
-SQLite's compiled statements are kept with the connection: 32 sets of four,
-chosen by a hash of the text. The text is then compared in full, so that a clash
-of hashes can't run the wrong statement. A new statement takes the place of the
-one in its set that was used longest ago.
+Compiled statements are stored with the connection, in 32 sets of four that are
+selected by a hash of the SQL. The complete SQL is then compared, so a hash
+collision can't lead to the wrong statement. The least recently used statement
+in a set is replaced by a new one.
 
-A slot is marked while its statement runs, and isn't given out again until
-that's over. So a statement can run inside the function that reads its own rows,
-and gets a second compiled copy.
+A slot is marked as in use while its statement is running, and isn't used for
+another call in the meantime. So a statement can also be run in the function for
+reading its own rows, with a second compiled copy.
 
-A Cinch record can't hold the table, because a linear value such as a connection
-only lends out machine words. It's a block of SQLite's memory, reached by
-address. [ffi.cinch](../src/sqlite/ffi.cinch) has the two functions that read
-and write it.
+The table of these slots can't be a part of a Cinch record, because only machine
+words can be borrowed from a linear value such as a connection. It's a block of
+memory allocated by SQLite that's accessed by its address. The two functions for
+reading and writing it are in [ffi.cinch](../src/sqlite/ffi.cinch).
 
-### Functions that SQLite calls
+### Functions called by SQLite
 
-SQLite calls a function by its address, with a machine word that was given along
-with it. All functions of a program have one address, that of a `foreign export`
-in `extend`, and the word says which one is meant. It's the address of a cell
-from Cinch's runtime that holds the `Function`. The cell counts as a use of the
-function until SQLite lets go of it, at the latest when the connection closes.
-Another task can take over the connection, so `keep` has the runtime count uses
-in a way that threads can share.
+In SQLite, a function is registered as an address together with a machine word,
+which is passed to every call. The address is the same for all functions of a
+program, that of a `foreign export` in `extend`, and they're distinguished by
+the word. It's the address of a cell from Cinch's runtime that contains the
+`Function`. The cell is a reference to the function until it's released by
+SQLite, at the latest when the connection is closed. A connection can be moved
+to another task, so the references to the cell and the function are counted
+atomically (`keep`).
 
-`run` reads the arguments with the functions that read a row, because both are
-an array of SQLite's values. The rules in `reflect` make it from what the
-snapshot says of a function, and `flags` tells SQLite whether the function has
-effects.
+The arguments are read in `run` with the same functions as the columns of a row,
+because both are arrays of SQLite values. `run` is generated with the rules in
+`reflect` from the declaration in the snapshot. Whether the function has effects
+is passed to SQLite with `flags`.
 
-An aggregate has a state for each group. SQLite sets aside eight bytes for it,
-and they hold the address of a cell with the state. For each row, `extend` takes
-the state out of its cell and puts the next one in another. Nothing else uses
-the state in between, so Cinch can change a list or a map in place. SQLite
-always asks for the result in the end, even if a statement stops halfway, and
-then the last cell goes.
+An aggregate has a state for each group. Eight bytes are allocated for it by
+SQLite, for the address of a cell with the state. For each row, the state is
+taken out of its cell, and the next one is stored in a new cell. There's no
+other reference to the state in between, so a list or a map can be changed in
+place. The function for the result is always called at the end, even if a
+statement is stopped halfway, and the last cell is released there.
 
-For a collation, SQLite passes on the word and the two texts. An error can't be
-reported there, so `ordered` has a place for every text: one that isn't UTF-8
-comes after all others, by its bytes.
+A collation is called with the word and the two strings. Errors can't be
+reported there, so every string has a place in the order: strings that aren't
+valid UTF-8 come after all others, ordered by their bytes (`ordered`).
 
-A function that gives rows is a virtual table: a set of C functions that SQLite
-calls to begin a call, to go on to the next row and to read a column of it. Most
-of them only need numbers and addresses, which `virtual` keeps in C's memory.
-The rows themselves are in a cell, so `extend` has the three functions that need
-them. They begin a call, give a value, and let go of the rows at the end.
+A table-valued function is a virtual table: a set of C functions for starting a
+call, moving to the next row and reading a column. For most of them, only
+numbers and addresses are required, which are stored in C memory (`virtual`).
+The rows themselves are in a cell, so the three functions in which they're used
+are in `extend`: for starting a call, for returning a value, and for releasing
+the rows at the end.
 
-The compiler that's written in Cinch has no such cells yet. So
-`src/sqlite.cinch` leaves out `extend`, and a program that imports it needs the
-other compiler.
+There are no such cells yet in the compiler that's written in Cinch. So `extend`
+isn't exported from `src/sqlite.cinch`, and a program that imports it has to be
+built with the other compiler.
 
 ### Extensions
 
-An extension has no SQLite of its own. The program that loads it passes a table
-with the addresses of SQLite's functions, whose order never changes. So `api`
-defines each `sqlite3_…` function as a jump to its place in that table, and the
-rest of the library calls them as usual. `extension` gets the connection as an
-address, lends it to the author's function as a `Conn`, and adds the functions.
+SQLite isn't a part of an extension. When an extension is loaded, it's passed a
+table with the addresses of the SQLite functions in the program, whose order
+never changes. So in `api`, each `sqlite3_…` function is defined as a jump to
+the address in that table, and can be called as usual in the rest of the
+library. In `extension`, the address of the connection is wrapped in a `Conn`,
+which is passed to the author's function as a borrow, and the functions are
+added.
 
-Many functions in Cinch call themselves for each element of a list, so a program
-runs on a stack of 1 GiB. The stack of the program that loads an extension often
-has 8 MB. So `stack` makes a second one for each thread that calls the
-extension. SQLite gets the addresses of functions in `api`, which change to that
-stack, call the one that's meant, and change back. If that stack is in use
-already, because a function has run a statement that calls another, they stay on
-it.
+Many functions in Cinch are recursive over the elements of a list, so a program
+runs on a stack of 1 GiB. In a program that loads an extension, the stack often
+has 8 MB. So a second one is allocated for each thread in which the extension is
+called (`stack`). The functions that are registered with SQLite are in `api`.
+There, the stack is switched before and after the call of the actual function.
+It isn't switched if the second stack is already in use, because a function has
+run a statement in which another one is called.
 
-Such changes, and the jumps, can only be written in assembly. There's a form for
-each processor and system, and `tools/api.py` makes them all from SQLite's
-header. The names in it are hidden from other libraries, so that two extensions
-in one program don't call each other's functions.
+The jumps, and the code that switches the stack, can only be written in
+assembly. There's a version for each processor and system, and all of them are
+generated from SQLite's header with `tools/api.py`. Their symbols are hidden
+from other libraries, so that the functions of two extensions in the same
+program can't be mixed up.
 
 ### Loops
 
-A Cinch function has to be proved to end, or say that it isn't, and a task can't
-call one that says so. Reading rows has no bound that the compiler could know.
-The loops count down from the largest `I64`, which no statement reaches, and
-that makes the proof.
+A function in Cinch has to be proved to terminate or be marked as one that may
+not, and a function with that mark can't be called in a task. For reading rows,
+no limit is known at compile time. The loops have a counter that starts at the
+largest `I64` and is decremented for each row, which is enough for the proof. No
+statement returns that many rows.
 
 ### Migrations
 
-`migrate` first finds out where a database is. Its table `_cinch_migrations`
-says what it has run. Without that table, its schema decides: each migration in
-the snapshot has a fingerprint of the schema that it leaves. The others run in
-one transaction. At the end, and at every later start, the whole schema is
+In `migrate`, the version of a database is determined first. The migrations that
+were run are recorded in the table `_cinch_migrations`. If this table doesn't
+exist, the version is found by the schema: for each migration in the snapshot,
+there's a fingerprint of the schema after it. The remaining migrations are run
+in one transaction. After that, and in every later call, the complete schema is
 compared with the one in the snapshot.
 
-For that, a schema is a sorted JSON list with a line for each table, column,
-key, reference, index and trigger, which one query makes from SQLite's pragmas.
-The fingerprint is a hash of this list. If two lists differ, a second query
-names the differences.
+For this comparison, a schema is a sorted JSON list with a line for each table,
+column, key, reference, index and trigger, which is created from SQLite's
+pragmas with a single query. The fingerprint is a hash of this list. If two
+lists differ, the differences are found with a second query.
 
 ### Memory
 
-SQLite copies a text or a blob when it's bound, with one exception. With `exec`,
-and when `query-one` or `query-opt` runs a statement that writes, it reads a
-`Blob` or a `Utf8` of 4 KiB or more where it is. The library keeps such a value
-alive until SQLite has let go of it. A program can change its `Bytes` in place,
-so this is only done where none of the program's code runs before SQLite has
-read the value for the last time. A statement that writes has done that before
-it gives its first row, and one that reads may not have.
+Strings and blobs are copied by SQLite when they're bound, with one exception.
+In `exec`, and in `query-one` and `query-opt` for statements that write, a
+`Blob` or a `Utf8` of 4 KiB or more isn't copied. The value is kept alive until
+it's no longer used by SQLite. `Bytes` can be changed in place, so this is only
+done where none of the program's code can run before the value has been read for
+the last time. For a statement that writes, that's before its first row is
+returned. For one that reads, it can be later.
 
-Going the other way, `text` and `blob` copy, and a view doesn't. The type of a
-view keeps it inside the function that reads the row.
+In the other direction, `text` and `blob` return copies, and a view is the
+memory itself. Because of its type, a view can't be used outside the function
+that reads the row.
 
-## The tool
+## The checker
 
-| module       | what it does                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------- |
-| `source`     | reads the files of statements and the comments in them                                                        |
-| `schema`     | asks SQLite about the tables, their columns, keys and indexes                                                 |
-| `describe`   | asks SQLite about a statement: whether it writes, its parameters, and the table and column behind each result |
-| `tokens`     | tells the words of a statement from its texts and comments, and one statement from the next                   |
-| `grammar`    | SQLite's grammar, as tables for a parser                                                                      |
-| `parse`      | makes a tree of a statement with that grammar                                                                 |
-| `syntax`     | turns that into a tree of expressions, joins and clauses                                                      |
-| `possible`   | knows what a value can be, and what a calculation makes of it                                                 |
-| `functions`  | knows what SQLite's functions take and give, and those of the program                                         |
-| `declared`   | reads the types of the program's functions, and finds what's wrong with the declarations and calls            |
-| `stand-ins`  | gives SQLite functions to call in place of the program's                                                      |
-| `uses`       | finds views, triggers and foreign keys that fail when something uses them                                     |
-| `checks`     | finds what the `CHECK` constraints of a table say of its columns                                              |
-| `types`      | gives the columns the program's types, and passes them on by foreign keys                                     |
-| `scope`      | finds what a name stands for, and what a condition says of it                                                 |
-| `rows`       | knows when conditions leave one row at most                                                                   |
-| `infer`      | works out what each expression and query gives, and how many rows                                             |
-| `parameters` | works out what each parameter holds                                                                           |
-| `results`    | compares what `infer` found with what the file says of a column                                               |
-| `names`      | makes the names in Cinch                                                                                      |
-| `bindings`   | puts these together, and finds what would have the same name                                                  |
-| `migrations` | runs the migrations, and compares them with the schema and with earlier snapshots                             |
-| `trial`      | runs a migration on tables with rows, and looks for what's lost                                               |
-| `snapshot`   | writes the JSON                                                                                               |
-| `main`       | reads the command line and the files                                                                          |
+| module       | purpose                                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `source`     | reading the files with statements, and the comments in them                                                                   |
+| `schema`     | reading the tables, their columns, keys and indexes from SQLite                                                               |
+| `describe`   | reading the properties of a statement from SQLite: whether it writes, its parameters, and the table and column of each result |
+| `tokens`     | splitting SQL into tokens, and a file into statements                                                                         |
+| `grammar`    | SQLite's grammar, as tables for a parser                                                                                      |
+| `parse`      | parsing a statement with that grammar                                                                                         |
+| `syntax`     | converting the result to a tree of expressions, joins and clauses                                                             |
+| `possible`   | the possible values of an expression, and the results of operators                                                            |
+| `functions`  | the arguments and results of SQLite's functions, and of the program's                                                         |
+| `declared`   | reading the types of application-defined functions, and finding mistakes in the declarations and calls                        |
+| `stand-ins`  | stand-ins for the application-defined functions, for use in SQLite                                                            |
+| `uses`       | finding views, triggers and foreign keys that fail when they're used                                                          |
+| `checks`     | deriving facts about the columns of a table from its `CHECK` constraints                                                      |
+| `types`      | custom types of columns, also for foreign keys                                                                                |
+| `scope`      | resolving names, and the facts that follow from a condition                                                                   |
+| `rows`       | recognising conditions with which at most one row is left                                                                     |
+| `infer`      | inferring the types of expressions and queries, and the number of rows                                                        |
+| `parameters` | inferring the types of parameters                                                                                             |
+| `results`    | comparing the results of `infer` with the declared types of columns                                                           |
+| `names`      | choosing names for Cinch                                                                                                      |
+| `bindings`   | combining the results of the modules above, and finding names that would be the same                                          |
+| `migrations` | running the migrations, and comparing them with the schema and with earlier snapshots                                         |
+| `trial`      | running a migration on tables with rows, and searching for lost data                                                          |
+| `snapshot`   | writing the JSON                                                                                                              |
+| `main`       | reading the command line and the files                                                                                        |
 
-SQLite decides what a statement means, but it doesn't say which types its
-results have. For that, `parse` reads the statement with
-[SQLite's own grammar](decisions/sqlites-grammar.md), and `syntax` makes a tree
-of it that has a type for each kind of part. `infer` goes through the tree with
-a `Scope`: the tables that can be named in each place, and what's known of their
-columns there, which `checks` has narrowed by the constraints of the tables. It
-ends with a `Possible` for each result, which has all the types that the value
-can have. If that's one, the column has a type. A `Possible` also carries the
-name of [the program's type](decisions/own-types.md), if it has one.
-[What a column can hold](decisions/types-of-columns.md) has more about it. On
-the way it collects the columns that conditions make equal to something, and
-`rows` decides with them and the keys of the tables
-[how many rows there can be](decisions/how-many-rows.md).
+The meaning of a statement is determined by SQLite, but the types of its results
+aren't available there. To infer them, the statement is parsed with
+[SQLite's own grammar](decisions/sqlites-grammar.md) in `parse`, and the result
+is converted in `syntax` to a tree with a type for each kind of node. The tree
+is then traversed in `infer` with a `Scope`: the tables that can be named in
+each place, and what's known about their columns there, including the facts from
+`CHECK` constraints. The result for each column is a `Possible`, the set of all
+types that its values can have. If there's only one, it's the type of the
+column. A `Possible` can also contain the name of a
+[custom type](decisions/own-types.md). It's described in more detail in
+[Types of columns](decisions/types-of-columns.md). The columns that have to be
+equal to something because of a condition are collected at the same time, and
+[the number of rows](decisions/how-many-rows.md) is determined in `rows` from
+these and from the keys of the tables.
 
-SQLite still has the last word. It says how many columns there are, and for many
-of them which table's column it is. If `infer` has found something else, the
-tool takes nothing from it.
+The result is then checked with SQLite, where the number of columns is known,
+and for many of them also the table and column of origin. If the number of
+columns is different, nothing from `infer` is used. If the origin of a column is
+different, the type of this column is unknown.
 
-`parameters` goes down the same tree, with what each expression is for: the
-column that it's stored in, what it's compared with, or what a function takes.
-Where that leads to a parameter, it says
-[what the parameter holds](decisions/types-of-parameters.md). `infer` then uses
-the types of the parameters for the results.
+In `parameters`, the same tree is traversed together with the purpose of each
+expression: the column in which it's stored, the value that it's compared with,
+or the type of a function's argument.
+[The type of a parameter](decisions/types-of-parameters.md) follows from its
+purpose, and is then used in `infer` for the types of the results.
 
-If these rules give no type, the tool reports it and says what to write.
-[sql-support.md](sql-support.md) lists the rules.
+If no type can be inferred, it's an error, with the declaration to add in the
+message. The rules are listed in [SQL support](sql-support.md).
 
-For migrations it also uses the words of a statement: to find where each one in
-a file ends, to compare two of them, and to find the values that a CHECK
-constraint allows.
+For migrations, the tokens of the SQL are used as well: to find the end of each
+statement in a file, to compare two statements, and to find the values that are
+allowed by a `CHECK` constraint.
 
-`mise run test:random` tests what the tool says of results. It makes a hundred
-thousand random statements, runs each on four small databases, and compares
-every value with what the tool found for its column: the type, whether it's
-NULL, and the least and the greatest INTEGER. Three columns have a type of the
-program, and a column that's said to have one can only give its values. The
-number of rows is compared too. One of the databases has extreme values.
-Parameters get three sets of values, of the types that the tool finds for them.
-A statement that SQLite can read and `parse` can't is a failure there too, and
-so is a parameter that `parameters` doesn't see. The statements call functions
-of the program as well, which give values made up from their arguments.
+The inferred types of results are tested with `mise run test:random`. A hundred
+thousand random statements are generated, each of them is run on four small
+databases, and every value is compared with what was inferred for its column:
+the type, whether it can be `NULL`, and the smallest and largest `INTEGER`. The
+number of rows is compared too. One of the databases contains extreme values.
+Three columns have a custom type, and only values of this type are allowed in a
+result column that has it. The statements are run with three sets of parameters,
+with values of the inferred types. The test also fails if a statement is valid
+in SQLite and can't be parsed in `parse`, or if a parameter isn't found in
+`parameters`. Application-defined functions are also called in the statements,
+with results that are made up from the arguments.

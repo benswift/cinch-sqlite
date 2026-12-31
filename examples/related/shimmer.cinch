@@ -1,5 +1,5 @@
--- What a text is about, as words with weights: its own, and others that go with them. A model
--- such as minishlab/shimmer has up to 15 of those for each piece of a word, and no vectors.
+-- The words for a text, with weights: those in the text, and related ones. In a model such as
+-- minishlab/shimmer, there are up to 15 of those for each piece of a word, and no vectors.
 
 import data/bytes as bytes
 import data/float (max-of-f64, pow-f64)
@@ -16,12 +16,12 @@ import pieces (Vocabulary, pieces, vocabulary)
 
 export Shimmer, read, from-files, related, asked
 
--- | A row for each piece, with the pieces that go with it and how much each of them does. Most
--- rows begin with the piece itself. The row of the piece 7 begins at the 7th of `starts`,
--- counted from 0, and ends before the next.
+-- | A row for each piece, with the related pieces and their weights. Most rows start with the piece
+-- itself. The row for the piece 7 starts at the 7th number in `starts`, counted from 0, and ends
+-- before the next one.
 data Shimmer = { known: Vocabulary, names: HashMap Nat String, starts: Bytes, others: Bytes, weights: Bytes }
 
--- | Read a model from a folder, or say what's wrong.
+-- | Read a model from a folder, or return an error message.
 read: String -> [IO] Result String Shimmer
 read folder = do
   files <-? read-files folder
@@ -36,12 +36,12 @@ from-files files = case (numbers files "embeddings.indptr", numbers files "embed
 with-name: HashMap Nat String -> (String, I64) -> HashMap Nat String
 with-name names (name, piece) = option/maybe names (\number -> hash-map/insert-nat number name names) (nat/checked-from-i64 piece)
 
--- | The numbers of a text's pieces. Like the model's own library, this only looks at the first
--- 12,288 characters, and at the first 2,048 pieces of those.
+-- | The numbers of the pieces in a text. As in the model's own library, only the first 12,288
+-- characters are used, and only the first 2,048 pieces of those.
 in-text: Shimmer -> String -> List Nat
 in-text model text = list/filter-map nat/checked-from-i64 (list/take 2048 (pieces model.known (string/slice text 0 12288)))
 
--- | The words that a text is about. The weights are above 0 and below 1.2.
+-- | The words for a text. The weights are above 0 and below 1.2.
 related: Shimmer -> String -> List (String, F64)
 related model text =
   let
@@ -51,11 +51,11 @@ related model text =
     shorter = pow-f64 (max-of-f64 1.0 length) (-0.4)
   in list/filter-map (\(piece, sum) -> named model piece (levelled (mul-f64 (pow-f64 sum 0.7) shorter))) (hash-map/to-list sums)
 
--- | However often a word is there, it counts for less than 1.2, as in BM25.
+-- | However often a word occurs, its weight is below 1.2, as in BM25.
 levelled: F64 -> F64
 levelled weight = div-f64 (mul-f64 1.2 weight) (add-f64 weight 0.2)
 
--- | The words of a question, by how much each of them says.
+-- | The words of a question with their weights.
 asked: Shimmer -> String -> List (String, F64)
 asked model question =
   let counts = list/foldl (\counts piece -> plus counts (piece, 1.0)) hash-map/empty (in-text model question)
@@ -70,7 +70,7 @@ named: Shimmer -> Nat -> F64 -> Option (String, F64)
 named model piece weight =
   if flt-f64 0.0 weight then option/map (\name -> (name, weight)) (hash-map/lookup-nat piece model.names) else None
 
--- | How much a piece says by itself. It's little for one that's in most texts, such as `the`.
+-- | The weight of a piece by itself. It's low for a piece that occurs in most texts, such as `the`.
 weight-of: Shimmer -> Nat -> F64
 weight-of model piece = option/from 0.0 (list/lookup piece (row model piece))
 

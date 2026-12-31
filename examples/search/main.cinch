@@ -1,5 +1,5 @@
--- A search in ordinary tables, which ranks what it finds by BM25. The SQL calls two functions
--- that are written in Cinch, and one of them is also in the schema.
+-- A search in ordinary tables, with the results ranked by BM25. Two functions that are written in
+-- Cinch are called in the SQL, and one of them is also used in the schema.
 
 import data/json (JArr, JArrEnd, JStr)
 import data/list as list
@@ -36,7 +36,7 @@ answers db = do
   frost <-? asked db "Frost, tomatoes!"
   Ok (list/append pruning frost)
 
--- | Give the connection the functions first, because the schema needs one of them.
+-- | Add the functions first, because one of them is used in the schema.
 prepare: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 prepare db = do
   _ <-? add-functions db (functions (Functions { word-count, score = score 1.2 0.75 }))

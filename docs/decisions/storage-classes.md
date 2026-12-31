@@ -1,10 +1,13 @@
-# SQLite's storage classes
+# Storage classes
 
-`Value` has SQLite's five storage classes and no others, and a reader takes one
-of them. SQLite has no dates, truth values or JSON values. A date is text, or a
-number of days, or of seconds, and only the program knows which. So the library
-doesn't guess, and the program can [say what a column holds](own-types.md).
+`Value` has a constructor for each of SQLite's five storage classes, and each
+function for reading a column is for one of them. There are no dates, booleans
+or JSON values in SQLite. A date is stored as `TEXT`, or as a number of days or
+seconds, and which of these it is depends on the program. So nothing is
+converted automatically, and the type of a column can be
+[declared](own-types.md).
 
-Cinch's `effect/sql/backend` has a wider set, made for Postgres, and gives each
-value to a decoder as bytes. For SQLite that would turn an integer into bytes
-and back, and lose the difference between the classes.
+There are more classes in Cinch's `effect/sql/backend`, which was designed for
+PostgreSQL, and each value is passed to a decoder as bytes. For SQLite, an
+integer would be converted to bytes and back, and the difference between the
+storage classes would be lost.

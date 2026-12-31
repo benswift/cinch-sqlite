@@ -4,7 +4,7 @@
 -- name: add-note
 INSERT INTO note (text) VALUES (:text);
 
--- Words such as "the" say little and are in most notes, so the search is faster without them
+-- Words such as "the" have a low weight and are in most notes, so the search is faster without them
 -- name: closest
 SELECT note.text, group_concat(about.word, ', ' ORDER BY about.word) AS words
 FROM asked(:question) AS asked

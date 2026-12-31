@@ -1,5 +1,5 @@
--- The pieces of words that a text is made of, as in BERT's WordPiece: each word is split into
--- the longest pieces that a vocabulary has.
+-- The pieces of the words in a text, as in BERT's WordPiece: each word is split into the longest
+-- pieces that are in a vocabulary.
 
 import data/char as char
 import data/hash-map (HashMap)
@@ -12,16 +12,16 @@ import letters (Letters, letters, words)
 
 export Vocabulary, vocabulary, pieces
 
--- | The names of the pieces as a tree of letters. Its places have numbers, and `places` has the
--- place that a letter leads to from another one. Words begin at the place 0, and the pieces
--- after a word's first begin at 1. No place has the number `next` yet.
+-- | The names of the pieces as a tree of letters. The places in the tree are numbered, and `places`
+-- contains the next place for a place and a letter. The first piece of a word starts at the place
+-- 0, and the pieces after it start at 1. `next` is the first number that isn't used yet.
 data Vocabulary = { places: HashMap Nat Place, next: Nat, letters: Letters }
 
 -- | If the letters up to this place are a piece, `piece` is its number.
 data Place = { number: Nat, piece: Option I64 }
 
--- | The names of the pieces with their numbers. The name of one that doesn't begin a word starts
--- with `##`.
+-- | A vocabulary from the names of the pieces and their numbers. If a piece can't be at the start
+-- of a word, its name starts with `##`.
 vocabulary: List (String, I64) -> Vocabulary
 vocabulary names = list/foldl with-name (Vocabulary { places = hash-map/empty, next = 2, letters = letters () }) names
 
@@ -42,12 +42,12 @@ with-piece piece from name known = case name of
         _ -> place
     in with-piece piece place.number rest (Vocabulary { ..known, places = hash-map/insert-nat key changed known.places, next = known.next + 1 })
 
--- | The key of what a letter leads to from a place. A letter's code has 21 bits.
+-- | The key of the place after this one for a letter. The code of a letter has 21 bits.
 after: (from: Nat) -> Char -> Nat
 after from letter = from * 0x200000 + char/code letter
 
--- | The numbers of a text's pieces. This leaves out a word that can't be split into pieces, and
--- one with more than a hundred letters.
+-- | The numbers of the pieces in a text. A word is left out if it can't be split into pieces, or if
+-- it has more than a hundred letters.
 pieces: Vocabulary -> String -> List I64
 pieces known text = list/concat-map (\word -> if list/length-nat word > 100 then [] else option/from [] (split known 0 word word)) (words known.letters text)
 
@@ -61,7 +61,7 @@ split known from letters word = case (word, letters) of
     others <-? split known 1 fewer rest
     Some (piece : others)
 
--- | The longest piece that a word begins with, and the letters after it.
+-- | The longest piece at the start of a word, and the letters after it.
 longest: HashMap Nat Place -> (from: Nat) -> List Char -> Option (I64, List Char) -> Option (I64, List Char)
 longest places from word so-far = case word of
   [] -> so-far

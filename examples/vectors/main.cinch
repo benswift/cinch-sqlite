@@ -1,9 +1,9 @@
--- A search by what a text is about. It also finds notes that have none of the words in the
--- question. SQL calls functions in Cinch to make the vectors and to compare them.
+-- A search by meaning, which also finds notes that contain none of the words in the question. The
+-- vectors are computed and compared by functions in Cinch, which are called in SQL.
 --
--- The folder `model` only knows the words in this file. For others, download model.safetensors
--- and tokenizer.json from https://huggingface.co/minishlab/blink-8M-int8 into a folder, and
--- give its name as an argument.
+-- The folder `model` only contains the words in this file. For others, download model.safetensors
+-- and tokenizer.json from https://huggingface.co/minishlab/blink-8M-int8 into a folder, and pass
+-- its name as an argument.
 
 import data/list as list
 import data/string as string

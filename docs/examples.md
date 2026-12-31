@@ -1,23 +1,24 @@
 # Examples
 
-These excerpts come from the runnable programs in [examples](../examples), built
-and checked by the test suite. They cover calling Cinch code from SQL and
-running dynamic SQL; the [README](../README.md) introduces schemas and typed
-queries, and [sql-support.md](sql-support.md) is the reference for the
-directives used below.
+These excerpts are from the programs in [examples](../examples), which are built
+and run in the test suite. They're about calling Cinch code from SQL, and
+running dynamic SQL. For schemas and typed queries, see the
+[README](../README.md), and for the comment directives used below,
+[SQL support](sql-support.md).
 
 ## Scalar functions
 
-SQL can call scalar functions written in Cinch.
-[examples/search](../examples/search) ranks search results by BM25 with two
-functions declared in `statements.sql`:
+Scalar functions that are written in Cinch can be called from SQL. In
+[examples/search](../examples/search), search results are ranked by BM25 with
+two functions, which are declared in `statements.sql`:
 
 ```sql
 -- function: word_count(body TEXT) INTEGER
 -- function: score(count INTEGER, length INTEGER, average REAL, documents INTEGER, with_word INTEGER) REAL
 ```
 
-Pure functions also work in the schema, such as in a stored generated column:
+Pure functions can also be used in the schema, for example in a stored generated
+column:
 
 ```sql
 CREATE TABLE document (
@@ -28,11 +29,11 @@ CREATE TABLE document (
 ) STRICT;
 ```
 
-`sqlite/reflect` generates a `Functions` record type from those declarations,
-and `add-functions` registers the implementations on a connection:
+A record type `Functions` is generated from the declarations. Use
+`add-functions` to add the implementations to a connection:
 
 ```cinch
--- | Give the connection the functions first, because the schema needs one of them.
+-- | Add the functions first, because one of them is used in the schema.
 prepare: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 prepare db = do
   _ <-? add-functions db (functions (Functions { word-count, score = score 1.2 0.75 }))
@@ -40,16 +41,17 @@ prepare db = do
   Ok ()
 ```
 
-Missing functions or mismatched signatures fail to compile. Effectful functions
-need `[IO]` and can't be called from a schema, since indexes and generated
-columns require deterministic results (see
-[variadic arguments, error returns, and `NULL` handling](sql-support.md#functions-of-the-program)).
+A missing function or a wrong type is a compile-time error. Functions with
+effects are declared with `[IO]` and can't be used in a schema, because
+deterministic results are required for indexes and generated columns. For
+variadic arguments, errors and `NULL`, see
+[Application-defined functions](sql-support.md#application-defined-functions).
 
 ## Aggregates
 
-Aggregates fold each group's rows into one value.
-[examples/habits](../examples/habits) computes each habit's longest daily
-streak:
+With an aggregate, the rows of a group are combined into one value. In
+[examples/habits](../examples/habits), it's the longest streak of days for each
+habit:
 
 ```sql
 -- aggregate: streak(day Date) INTEGER
@@ -61,11 +63,11 @@ GROUP BY name
 ORDER BY longest DESC;
 ```
 
-In Cinch, `sqlite/aggregate` takes an initial state, a step function, and a
-function that turns the final state into the result:
+The arguments of `sqlite/aggregate` are the initial state, a function that adds
+a row to the state, and a function that returns the result for the final state:
 
 ```cinch
--- | The most days in a row, if they come in their order.
+-- | The longest streak, if the days are in chronological order.
 streak: Aggregate Date I64
 streak = sqlite/aggregate (Run { last = None, days = 0, longest = 0 }) with-day (\run -> run.longest)
 
@@ -77,9 +79,8 @@ with-day run day =
 
 ## Collations
 
-A collation defines the sort order for strings.
-[examples/helpers](../examples/helpers) compares runs of digits numerically so
-`1.9` sorts before `1.10`:
+A collation is an order for strings. In [examples/helpers](../examples/helpers),
+sequences of digits are compared as numbers, so that `1.9` comes before `1.10`:
 
 ```sql
 -- collation: by_number
@@ -88,12 +89,14 @@ A collation defines the sort order for strings.
 SELECT version FROM release WHERE version >= :version ORDER BY version;
 ```
 
-Because `version` has `COLLATE by_number` in the schema, its index uses that
-order too. In Cinch, a collation has type `String -> String -> Ordering`.
+`version` is declared with `COLLATE by_number` in the schema, so its index is in
+the same order. In Cinch, the type of a collation is
+`String -> String -> Ordering`.
 
 ## Table-valued functions
 
-A table-valued function returns rows that a query can read in `FROM`:
+A table-valued function returns rows, and is used in the `FROM` clause of a
+query:
 
 ```sql
 -- function: split(text TEXT, separator TEXT) TABLE (part TEXT)
@@ -105,13 +108,15 @@ GROUP BY part
 ORDER BY releases DESC, part;
 ```
 
-Here `split` has Cinch type `String -> String -> List String`; multi-column
-functions return a list of generated row records.
+Here, the type of `split` in Cinch is `String -> String -> List String`. A
+function with several columns returns a list of records, and the type of these
+records is generated.
 
 ## Vector search
 
-[examples/vectors](../examples/vectors) adds semantic search over notes, which
-SQLite lacks, using `embed` and cosine `similarity` in Cinch:
+There's no semantic search in SQLite. In
+[examples/vectors](../examples/vectors), notes are searched by meaning with two
+functions in Cinch, `embed` and `similarity` (the cosine similarity):
 
 ```sql
 SELECT text, similarity(vector, embed(:question)) AS score
@@ -121,19 +126,19 @@ ORDER BY score DESC
 LIMIT :most;
 ```
 
-Querying "a trip to the vet" matches "The cat is due for her vaccinations on
-Monday." `embed` computes a vector with
-[blink-8M](https://huggingface.co/minishlab/blink-8M-int8), an 8 MB static
-embedding table with one row per subword token, so it runs without a GPU. In an
-optimised build, embedding a 1,700-character string takes 0.4 ms, and scanning
-100,000 vectors takes 0.15 s.
+For example, the result for "a trip to the vet" is "The cat is due for her
+vaccinations on Monday." The vectors are computed in `embed` with
+[blink-8M](https://huggingface.co/minishlab/blink-8M-int8), a static embedding
+table of 8 MB with one row per subword token, so no GPU is required. In an
+optimised build, embedding a string of 1,700 characters takes 0.4 ms, and
+comparing 100,000 vectors takes 0.15 s.
 
 ## Related words
 
-[examples/related](../examples/related) does semantic search with weighted terms
-instead of vectors. Its `related` table-valued function returns a string's own
-and related terms with weights, and an `AFTER INSERT` trigger stores them in an
-ordinary table:
+In [examples/related](../examples/related), weighted terms are used for semantic
+search instead of vectors. The table-valued function `related` returns the terms
+of a string and related ones, with their weights. In an `AFTER INSERT` trigger,
+they're stored in an ordinary table:
 
 ```sql
 CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
@@ -142,24 +147,24 @@ CREATE TRIGGER note_about AFTER INSERT ON note BEGIN
 END;
 ```
 
-Querying "My teeth hurt" matches "The dentist moved to the building next to the
-bank." The terms and weights come from
-[shimmer](https://huggingface.co/minishlab/shimmer), a 1 MB model. Lookups use
-the primary key on `about`, so searching 100,000 strings takes a few
+For example, the result for "My teeth hurt" is "The dentist moved to the
+building next to the bank." The terms and weights come from
+[shimmer](https://huggingface.co/minishlab/shimmer), a model of 1 MB. Rows are
+found by the primary key of `about`, so a search in 100,000 strings takes a few
 milliseconds.
 
-The folders of these two examples only hold the parts of the models that their
-own texts need.
+The folders of these two examples only contain the parts of the models that are
+required for the texts in them.
 
 ## Loadable extensions
 
-Cinch functions can be compiled into a shared library for other SQLite hosts
-such as the `sqlite3` shell or Python. The extension in
-[examples/helpers](../examples/helpers) exports the `by_number` collation, a
-`median` aggregate, and `split`:
+Functions in Cinch can be compiled to a shared library for use in other programs
+with SQLite, such as the `sqlite3` shell or Python. The extension in
+[examples/helpers](../examples/helpers) contains the collation `by_number`, the
+aggregate `median` and the function `split`:
 
 ```cinch
--- | SQLite calls this when a connection loads the extension.
+-- | The entry point, which is called when the extension is loaded.
 init: (connection: I64) -> (message: I64) -> (api: I64) -> [IO] I32
 init connection message api = start connection message api (\_ -> Ok (functions (Functions { by-number, median, split })))
 
@@ -173,18 +178,19 @@ cinch build extension.cinch --shared --no-specialise-arguments -o helpers.so
 sqlite3 :memory: ".load ./helpers" "SELECT part FROM split('a, b', ', ')"
 ```
 
-[examples/vectors/extension.cinch](../examples/vectors/extension.cinch) loads
-its model at init time so Python or `sqlite3` can call `embed`
-([entry-point naming and macOS notes](sql-support.md#extensions)).
+In [examples/vectors/extension.cinch](../examples/vectors/extension.cinch), the
+model is read when the extension is loaded, so that `embed` can be called from
+Python or `sqlite3`. For the name of the entry point, and for macOS, see
+[Extensions](sql-support.md#extensions).
 
 ## Dynamic SQL
 
-For SQL built at run time, `sqlite/dynamic` takes a SQL string and a row decoder
-function. The compiler can't check dynamic SQL, but every value is still checked
-when read:
+For SQL that's assembled at run time, use `sqlite/dynamic`, with the SQL as a
+string and a function that reads a row. Dynamic SQL can't be checked at compile
+time, but every value is still checked when it's read:
 
 ```cinch
--- | The titles that have all of these words in them.
+-- | The titles that contain all of these words.
 titles-with: forall access. Ref (Conn access) -> List String -> [IO] Result Error (List String)
 titles-with db words =
   let

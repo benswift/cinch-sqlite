@@ -1,18 +1,19 @@
 # Migrations
 
-A database can outlive the program that made it. When a new version of the
-program needs other tables, a migration changes those that are there. This page
-says how to write, check and run them, and
-[decisions/migrations.md](decisions/migrations.md) why they work like this. The
-code is from [examples/notes](../examples/notes).
+A database is often used longer than the version of the program with which it
+was created. If other tables are required in a new version, the existing ones
+are changed with a migration. This page is about writing, checking and running
+migrations. The reasons for the design are in
+[decisions/migrations.md](decisions/migrations.md), and the code is from
+[examples/notes](../examples/notes).
 
 ## Files
 
-Put each change in a file of its own, called by a number and a name:
-`0001-first.sql`, `0002-tags.sql`. The numbers begin at 1 and have no gaps. The
-first file makes the tables in an empty database, and each of the others changes
-what the ones before it left. The example has three, and this is the second,
-`0002-tags.sql`:
+Put each change in a separate file with a number and a name: `0001-first.sql`,
+`0002-tags.sql`. The numbers start at 1 and have no gaps. The first file
+contains the tables for an empty database, and each of the others is a change to
+the result of the ones before it. There are three in the example, and this is
+the second, `0002-tags.sql`:
 
 ```sql
 CREATE TABLE tag (
@@ -22,28 +23,28 @@ CREATE TABLE tag (
 ) STRICT, WITHOUT ROWID;
 ```
 
-`schema.sql` still has the tables as they are now. So a change to the tables is
-a change to `schema.sql` and a new file that makes the same change:
+`schema.sql` always contains the current tables. So to change a table, edit
+`schema.sql` and add a new file with the same change. Then run:
 
 ```sh
 cinch-sqlite notes.json --schema schema.sql --migrations migrations/*.sql --statements statements.sql
 ```
 
-The tool runs the files on an empty database and compares what they make with
-`schema.sql`, word by word. Comments, spaces, and the case and quotes of a name
-don't count. So it finds a constraint that's missing, a column in another place,
-and an index that went away with its table.
+The files are run on an empty database, and the result is compared with
+`schema.sql`, token by token. Comments, white space, and the case and quotes of
+a name are ignored. Differences such as a missing constraint, a column in
+another position, or an index that was deleted with its table are errors.
 
-After a database has run a file, the file has to stay as it is. The tool knows
-the files from the last snapshot, and rejects a change to any of them except the
-newest, which you're probably still writing. Comments can always change. If you
-have to change an older one and no database has run it yet, delete the snapshot
-and run the tool again.
+Once a file has been run on a database, it mustn't be changed any more. The
+files are recorded in the snapshot, and a change to any of them is an error,
+except for the newest one, which you're probably still writing. Comments can
+always be changed. If you have to change an older file, and it hasn't been run
+on any database yet, delete the snapshot and run the command again.
 
-## Running them
+## Running migrations
 
 ```cinch
--- | Open the notes, and bring the file to the tables that this program was built with.
+-- | Open the database, and migrate it to the schema that this program was built with.
 open-notes: String -> [IO] Result Error (Conn ReadWrite)
 open-notes path = do
   db <-? sqlite/open path
@@ -55,73 +56,75 @@ open-notes path = do
       Err failed
 ```
 
-The compiler makes `migrations` from the snapshot. `migrate` runs the files that
-a database lacks, in order and in one transaction, and gives their names. A new
-database runs all of them. Then it checks that the database has the tables,
-columns, keys, references, indexes and triggers that the program was built with.
-If there's nothing to run, it takes 0.2 ms for seven tables and 0.9 ms for
-forty.
+`migrations` is generated from the snapshot by the compiler. Use `migrate` to
+run the files that haven't been run on a database yet, in order and in one
+transaction. It returns their names. For a new database, all of them are run.
+Then the tables, columns, keys, references, indexes and triggers of the database
+are compared with those that the program was built with. If there's nothing to
+run, this takes 0.2 ms for seven tables and 0.9 ms for forty.
 
-Call it right after `open`, outside a transaction. If the tables or the files
-use [functions of the program](sql-support.md#functions-of-the-program), add
-those first. If two programs start at the same time, the second one waits for
-the first and then has nothing to do. It waits for five seconds, unless
-`busy-timeout` says otherwise. A program that only reads can call `pending`
-instead. It gives the names of the files that the database lacks, and makes the
-same check if there are none.
+Call it directly after `open`, outside a transaction. If
+[application-defined functions](sql-support.md#application-defined-functions)
+are used in the tables or in the files, add them first. If two programs start at
+the same time, the second one waits for the first, and then there's nothing left
+to do. The limit for waiting is five seconds, unless it's changed with
+`busy-timeout`. In a program that only reads, call `pending` instead. It returns
+the names of the files that are missing in the database, and if there are none,
+the tables are compared in the same way.
 
-## When it fails
+## Errors
 
-The database stays as it was. An error from SQLite has the name of the file
-before it, as in
+After an error, the database is unchanged. An error from SQLite starts with the
+name of the file, as in
 `migration 0003-days: NOT NULL constraint failed: new_note.text`. The others are
 `Incompatible`, with one of these reasons:
 
-- `Newer`: a later version of the program has used this database. Use that
+- `Newer`: the database was used with a later version of the program. Use that
   version, or a copy of the database from before.
-- `Replaced`: the database has run another file with this number. Get that file
-  back from version control, and put the change in a new one.
-- `Unknown`: the database has tables but no record of migrations, and no file
-  leaves these tables. [Databases without a record](#databases-without-a-record)
-  says what to do.
-- `Changed`: something else has changed the tables. The error lists the
-  differences.
-- `Dangling`: rows would refer to rows that the migrations have deleted.
+- `Replaced`: another file with this number was run on the database. Restore
+  that file from version control, and put the change in a new one.
+- `Unknown`: the database contains tables but no record of migrations, and these
+  tables aren't the result of any of the files. For what to do, see
+  [Databases without a record](#databases-without-a-record).
+- `Changed`: the tables were changed without a migration, for example by hand.
+  The differences are listed in the error.
+- `Dangling`: there would be references to rows that were deleted by the
+  migrations.
 
-## Trying them with rows
+## Testing with rows
 
-Many mistakes don't show in an empty table. So the tool also runs each new file
-on copies of the database that have a few rows, all of them rows that the tables
-allow at that point. It reports a file that
+Many mistakes aren't noticed with empty tables. So each new file is also run on
+copies of the database with a few rows, all of them valid in the tables at that
+point. It's an error if
 
-- fails,
-- loses or changes a value in a column that's still there afterwards,
-- leaves a row that refers to a missing one, or
-- lets a table with `AUTOINCREMENT` give the number of a deleted row again.
+- the migration fails,
+- a value is lost or changed in a column that still exists afterwards,
+- a row with a reference to a missing one is left, or
+- the ID of a deleted row could be used again in a table with `AUTOINCREMENT`.
 
-You may know more about your rows than the schema says. If so, write it in the
-file, and the tool leaves that part out:
+You may know more about your rows than what's in the schema. In that case, write
+the reason in the file, and that part of the test is skipped:
 
 ```sql
--- skip losses: every date in the old column is one that julianday() knows
+-- skip losses: every date in the old column is valid for julianday()
 ```
 
-| comment                 | what the tool leaves out                        |
-| ----------------------- | ----------------------------------------------- |
-| `-- skip nulls: …`      | rows with NULL in the columns that allow it     |
-| `-- skip duplicates: …` | rows that differ only in their keys             |
-| `-- skip types: …`      | values of another type than their column's      |
-| `-- skip losses: …`     | the search for values and numbers that are gone |
-| `-- skip references: …` | the search for rows that refer to missing ones  |
-| `-- skip rows: …`       | all of it, so the file only runs without rows   |
+| comment                 | what's skipped                                                   |
+| ----------------------- | ---------------------------------------------------------------- |
+| `-- skip nulls: …`      | rows with `NULL` in the columns in which it's allowed            |
+| `-- skip duplicates: …` | rows that only differ in their keys                              |
+| `-- skip types: …`      | values of another type than their column's                       |
+| `-- skip losses: …`     | the search for lost values, and for IDs that could be used again |
+| `-- skip references: …` | the search for references to missing rows                        |
+| `-- skip rows: …`       | everything, so the file is only run without rows                 |
 
-Values of another type are only tried in tables that aren't STRICT. A table
-stays empty if none of the tool's rows satisfies its CHECK constraints.
+Values of another type are only used in tables that aren't `STRICT`. A table
+remains empty if none of the sample rows satisfies its `CHECK` constraints.
 
-The rows are made up, and so is what a function of the program gives, because
-the tool can't call it. So the tool can't tell whether a conversion gives the
-right result. Test that with rows of your own in a database as it once was,
-which `up-to` makes:
+The rows are made up, and so are the results of application-defined functions,
+which can't be called by the command. So it can't be checked whether a
+conversion is correct. Test it with your own rows in a database from an earlier
+version, which you can create with `up-to`:
 
 ```cinch
 with-first-tables: Ref (Conn ReadWrite) -> [IO] Result Error Unit
@@ -132,15 +135,15 @@ with-first-tables db = do
 
 ## Changing a table
 
-`ALTER TABLE` can add, rename and drop a column, and rename a table.
+Use `ALTER TABLE` to add, rename or drop a column, or to rename a table.
 
 - A new column comes after the others, so put it there in `schema.sql` too. With
-  `NOT NULL` it needs a default, and a default has to be a constant.
+  `NOT NULL`, a default is required. A default has to be a constant here, and
   `CURRENT_TIMESTAMP` isn't one.
-- Before you drop a column, drop the indexes, views and triggers that use it.
-  One that's a key or `UNIQUE` can't be dropped like this.
+- Before you drop a column, drop the indexes, views and triggers in which it's
+  used. A column that's a key or `UNIQUE` can't be dropped this way.
 
-For any other change, make the table again:
+For any other change, create the table again:
 
 ```sql
 CREATE TABLE new_note (
@@ -157,58 +160,62 @@ ALTER TABLE new_note RENAME TO note;
 ```
 
 - Keep to this order. If you rename the old table first, the references in other
-  tables follow it.
-- Its indexes and triggers go away with the old table. Make them again at the
-  end.
-- If a view or another table's trigger uses the table, the last statement fails.
-  Drop it at the start and make it again at the end.
-- Name the columns in the `INSERT`. With `SELECT *`, a change of their order
-  puts values into the wrong ones. Leave out generated columns.
-- A value of the wrong type fails if the new table is STRICT and the old one
-  isn't, unless a `CAST` changes it.
-- With `AUTOINCREMENT`, carry the last number over before the `DROP TABLE`, or
-  new rows could get the numbers of deleted ones:
+  tables are renamed as well.
+- The indexes and triggers of the old table are deleted with it. Create them
+  again at the end.
+- The last statement fails if the table is used in a view or in a trigger of
+  another table. Drop the view or the trigger at the start, and create it again
+  at the end.
+- Name the columns in the `INSERT`. With `SELECT *`, values end up in the wrong
+  columns if the order has changed. Leave out generated columns.
+- A value of the wrong type is an error if the new table is `STRICT` and the old
+  one isn't, unless it's converted with a `CAST`.
+- With `AUTOINCREMENT`, the IDs of deleted rows could be used again for new
+  ones. To prevent this, copy the last ID before the `DROP TABLE`:
   `UPDATE sqlite_sequence SET seq = (SELECT seq FROM sqlite_sequence WHERE name = 'event') WHERE name = 'new_event';`
 
-Foreign keys aren't enforced while migrations run. Otherwise `DROP TABLE` would
-delete the rows in other tables that refer to it with `ON DELETE CASCADE`. This
-also means that a `DELETE` in a migration leaves those rows, so delete them
-there too. At the end `migrate` fails if more references lead nowhere than
-before, unless the program has turned foreign keys off.
+Foreign keys aren't enforced while migrations are run. Otherwise, the rows of
+other tables that refer to a table with `ON DELETE CASCADE` would be deleted by
+a `DROP TABLE`. This also means that these rows aren't deleted by a `DELETE` in
+a migration, so delete them there too. At the end, `migrate` fails if there are
+more broken references than before, unless foreign keys are turned off in the
+program.
 
-A file can't have `BEGIN`, `COMMIT`, `VACUUM` or `ATTACH`, and of the pragmas
-only `user_version` and `application_id`. If a migration frees much space, the
-program can run `VACUUM` when `migrate` gives that migration's name.
+`BEGIN`, `COMMIT`, `VACUUM` and `ATTACH` can't be used in a file, and the only
+pragmas that can are `user_version` and `application_id`. If much space is freed
+by a migration, run `VACUUM` in the program when the name of that migration is
+returned by `migrate`.
 
-If a change needs Cinch code, add a column that can be NULL in a migration, and
-let the program fill it wherever it's NULL. If the program stops halfway, it can
-go on from there the next time.
+If Cinch code is required for a change, add a column that can be `NULL` in a
+migration, and set its value in the program wherever it's `NULL`. If the program
+is stopped halfway, it can go on from there the next time.
 
 ## Going back
 
-There's no way back from a migration. An older version of the program stops with
-`Newer`, and `DROP TABLE` and `DROP COLUMN` delete their data for good. So keep
-a copy from before. If `pending` gives any names, a program can save the
-database with `backup` first.
+A migration can't be reversed. In an older version of the program, the error is
+`Newer`, and data that was deleted by `DROP TABLE` or `DROP COLUMN` is lost for
+good. So keep a copy from before. In a program, you can save the database with
+`backup` first, if `pending` returns any names.
 
-Given a copy of the real database, this says what would happen to it, and
-doesn't change it:
+Use `--try` with a copy of the real database to see what would happen to it. The
+copy isn't changed:
 
 ```sh
 cinch-sqlite notes.json --try copy.db
 ```
 
-It prints each migration with `has run` or `would run`, or the error with which
-`migrate` would stop. If the SQL of a table, an index, a view or a trigger would
-then differ from what the files make, it prints the first difference. `migrate`
-doesn't notice another CHECK constraint, for example, or another trigger of the
-same name.
+Each migration is printed with `has run` or `would run`, or the error that would
+be returned by `migrate`. If the SQL of a table, an index, a view or a trigger
+would then differ from the result of the files, the first difference is printed.
+For example, another `CHECK` constraint, or another trigger with the same name,
+isn't noticed by `migrate`.
 
 ## In CI
 
-`--check` fails if the snapshot is out of date. It still accepts a change to the
-newest migration, because the tool doesn't know whether that's released. The
-snapshot of the last release tells it:
+With `--check`, the command fails if the snapshot is out of date. A change to
+the newest migration is still accepted, because it isn't known whether that has
+been released. To include this in the check, add the snapshot of the last
+release:
 
 ```sh
 git show "$(git describe --tags --abbrev=0):notes.json" >released.json
@@ -216,18 +223,20 @@ cinch-sqlite notes.json --schema schema.sql --migrations migrations/*.sql \
   --statements statements.sql --released released.json --check
 ```
 
-On GitHub, `actions/checkout` fetches the tags if `fetch-depth` is 0.
+On GitHub, set `fetch-depth` to 0 for `actions/checkout`, so that the tags are
+fetched.
 
 ## Databases without a record
 
-`migrate` keeps a record in a table of its own, `_cinch_migrations`. A program
-that had no migrations until now has databases without one. Write the first file
-so that it makes the tables of those databases. `cinch-sqlite --dump DATABASE`
-prints their SQL.
+The migrations that were run are recorded in the table `_cinch_migrations`. If a
+program had no migrations until now, there's no such table in its databases.
+Write the first file so that its result is the tables of those databases. Use
+`cinch-sqlite --dump DATABASE` to print their SQL.
 
-`migrate` then recognises such a database by its tables and begins the record.
-Try the files on one of each kind [with `--try`](#going-back), because the
-tables can look the same to `migrate` and still have other constraints. If there
-are databases from several versions, the tables of each version have to be what
-one of the files leaves. In the record, `applied` is NULL for the migrations
-that such a database already had, because nobody knows when they ran.
+Such a database is then recognised by its tables in `migrate`, and the record is
+created. Test the files on one database of each kind
+[with `--try`](#going-back), because the tables can be the same for `migrate`
+and still have other constraints. If there are databases from several versions,
+the tables of each version have to be the result of one of the files. In the
+record, `applied` is `NULL` for the migrations that such a database already
+contained, because the time isn't known.

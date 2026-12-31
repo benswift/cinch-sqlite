@@ -1,6 +1,6 @@
 {
   "SqliteSnapshotFact": [
-    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL\n) STRICT;\n\n-- What each note is about: its own words, and others that go with them\nCREATE TABLE about (\n  word TEXT NOT NULL,\n  note INTEGER NOT NULL REFERENCES note,\n  weight REAL NOT NULL,\n  PRIMARY KEY (word, note)\n) STRICT, WITHOUT ROWID;\n\n-- A long text has hundreds of words that hardly count. The table is a quarter of the size without\n-- them, and a search finds almost the same.\nCREATE TRIGGER note_about AFTER INSERT ON note BEGIN\n  INSERT INTO about (word, note, weight)\n  SELECT word, new.id, weight FROM related(new.text) WHERE weight > 0.4;\nEND;\n"}
+    {"format":3,"sqlite_version":"3.55.0","schema_sql":"CREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  text TEXT NOT NULL\n) STRICT;\n\n-- The words for each note: those in the text, and related ones\nCREATE TABLE about (\n  word TEXT NOT NULL,\n  note INTEGER NOT NULL REFERENCES note,\n  weight REAL NOT NULL,\n  PRIMARY KEY (word, note)\n) STRICT, WITHOUT ROWID;\n\n-- For a long text, there are hundreds of words with a low weight. Without them, the table is a\n-- quarter of the size, and the results of a search are almost the same.\nCREATE TRIGGER note_about AFTER INSERT ON note BEGIN\n  INSERT INTO about (word, note, weight)\n  SELECT word, new.id, weight FROM related(new.text) WHERE weight > 0.4;\nEND;\n"}
   ],
   "SqliteMigrationFact": [],
   "SqliteShapeFact": [],

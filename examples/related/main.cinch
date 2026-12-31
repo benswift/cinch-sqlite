@@ -1,11 +1,10 @@
--- A search that also finds texts with related words. A function in Cinch gives the words that a
--- text is about, and SQL does the rest: a trigger keeps them in a table with an index, and a
--- search looks up those of the question there.
+-- A search that also finds texts with related words. The words for a text are returned by a
+-- function in Cinch, and everything else is SQL: the words of each note are stored in a table with
+-- an index by a trigger, and those of the question are looked up there.
 --
--- The folder `model` only knows the words in this file. For others, download model.safetensors
--- and tokenizer.json from https://huggingface.co/minishlab/shimmer into a folder, and give its
--- name as an argument. The modules `files`, `letters` and `pieces` are those of
--- examples/vectors.
+-- The folder `model` only contains the words in this file. For others, download model.safetensors
+-- and tokenizer.json from https://huggingface.co/minishlab/shimmer into a folder, and pass its name
+-- as an argument. The modules `files`, `letters` and `pieces` are those of examples/vectors.
 
 import algebra/semigroup
 import data/string as string

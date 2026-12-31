@@ -1,5 +1,5 @@
--- The files of a small language model, as its authors publish them on Hugging Face: which pieces
--- of words it knows, and tables of numbers.
+-- The files of a small language model, as they are published on Hugging Face: the vocabulary, which
+-- consists of pieces of words, and tables of numbers.
 
 import data/bytes as bytes
 import data/int as int
@@ -13,14 +13,14 @@ import text/parse (Failed, Parsed)
 
 export Files (..), Numbers (..), read-files, numbers
 
--- | The names of the pieces with their numbers, what `header` says of the tables, and the file
--- that they're in, from the place `start`.
+-- | The names of the pieces with their numbers, the description of the tables in `header`, and the
+-- file that contains the tables, which start at the offset `start`.
 data Files = { names: List (String, I64), header: Json, file: Bytes, start: Nat }
 
--- | A table of numbers. They're of the type `holds`, such as "I8" or "F32".
+-- | A table of numbers. Their type is `holds`, such as "I8" or "F32".
 data Numbers = { holds: String, shape: List I64, raw: Bytes }
 
--- | Read tokenizer.json and model.safetensors in a folder, or say what's wrong.
+-- | Read tokenizer.json and model.safetensors from a folder, or return an error message.
 read-files: String -> [IO] Result String Files
 read-files folder = do
   tokenizer <- fs/read (path/from-string (string/concat folder "/tokenizer.json"))
@@ -31,8 +31,8 @@ read-files folder = do
       None -> Err (string/concat "these aren't the files of a model with a WordPiece vocabulary: " folder)
     _ -> Err (string/concat "there's no model to read in the folder " folder)
 
--- | A file of tables has the length of its header in eight bytes, the header, and the numbers.
--- This reads three of the eight, which is enough for a header of 16 MB.
+-- | A file of tables consists of the length of its header in eight bytes, the header, and the
+-- numbers. Only three of the eight bytes are read, which is enough for a header of 16 MB.
 taken-apart: Bytes -> Bytes -> Option Files
 taken-apart tokenizer file = do
   whole <-? parsed tokenizer
@@ -42,7 +42,7 @@ taken-apart tokenizer file = do
   header <-? parsed text
   Some (Files { names = numbered words [], header, file, start })
 
--- | A table by its name.
+-- | The table with this name.
 numbers: Files -> String -> Option Numbers
 numbers files name = do
   kind <-? member files.header [name, "dtype"]
@@ -68,7 +68,7 @@ parsed text = case json/parse-json "the model" text of
   Parsed found _ -> Some found
   Failed _ -> None
 
--- | What an object has at the end of a path of names.
+-- | The value in an object at the end of a path of names.
 member: Json -> List String -> Option Json
 member found names = case names of
   [] -> Some found
