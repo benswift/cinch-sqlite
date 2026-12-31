@@ -192,7 +192,12 @@ fail or lose data.
 - Whether the bytes of a `Utf8`, or of a parameter with the type `UTF8`, are
   valid UTF-8. If they aren't, reading them as a string fails.
 - How the address from `raw` is used. It's for calls that are missing in the
-  library.
+  library. It isn't valid any more after the connection is closed, and in
+  another task, only `sqlite3_interrupt` can be called with it.
+- Whether an application-defined function uses another connection that was only
+  borrowed. The function can be called until its own connection is closed, also
+  in a task to which that one was moved. By then, the borrowed one could be
+  closed or in use.
 - Whether a statement has changed anything if its call fails while a row is
   read, or with `SeveralRows`. With `RETURNING`, all changes are made before the
   first row is returned. In a `transaction`, they're rolled back.

@@ -123,7 +123,10 @@ forget-statements: Conn ReadWrite %1 -> [IO] Unit
 forget-statements (MkConn _ table) = cache/destroy table
 
 -- | The address of a connection, for functions of SQLite that are missing in this library. Don't
--- use it to close the connection, and don't store it.
+-- use it to close the connection, and don't store it, because it's only valid while the connection
+-- is borrowed. Don't use it in another task either, because SQLite is often built without locks for
+-- a connection. The only exception is `sqlite3_interrupt`, if the connection isn't closed before it
+-- returns.
 raw: forall access. Ref (Conn access) -> I64
 raw conn = case conn of
   MkConn connection _ -> copyOut connection

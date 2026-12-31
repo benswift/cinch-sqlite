@@ -90,6 +90,10 @@ function name arguments read give = Function
 -- | The same for a function with effects, or with different results for the same arguments. It can
 -- only be called in a statement. In a schema it's an error, because the schema of a database could
 -- have been written with another program.
+--
+-- Don't use a borrowed value in it, such as another connection. The function can be called until
+-- its own connection is closed, so the other one could be closed by then, or be in use in another
+-- task.
 action: forall a. String -> I32 -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> (a -> [IO] Result String Value) -> Function
 action name arguments read act = Function
   { name, arguments, is-pure = False
