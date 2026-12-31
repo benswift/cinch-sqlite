@@ -210,6 +210,7 @@ that reads the row.
 | `migrations` | running the migrations, and comparing them with the schema and with earlier snapshots                                         |
 | `trial`      | running a migration on tables with rows, and searching for lost data                                                          |
 | `snapshot`   | writing the JSON                                                                                                              |
+| `loops`      | running something with effects for each element of a list                                                                     |
 | `main`       | reading the command line and the files                                                                                        |
 
 The meaning of a statement is determined by SQLite, but the types of its results

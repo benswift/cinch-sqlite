@@ -7,6 +7,7 @@ import data/machine
 import data/string as string
 import effect/test (Case, Check, assert, assert-eq)
 
+import checker/loops (each-ok)
 import sqlite (
   Aggregate, Conn, Error, Function, Integer, Null, ReadWrite, Real, Row, Text, Value, Window
 )
@@ -175,7 +176,7 @@ windows: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 windows db = do
   _ <-? add-functions db every
   _ <-? sqlite/exec-script db numbers
-  found <-? each-frame db
+  each-ok (same-in-window db)
     ["ORDER BY id"
     , "PARTITION BY kind ORDER BY id"
     , "PARTITION BY kind"
@@ -186,16 +187,12 @@ windows db = do
     , "PARTITION BY kind % 50 ORDER BY id RANGE BETWEEN 100 PRECEDING AND CURRENT ROW"
     , "ORDER BY kind GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING"
     , "ORDER BY id ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING EXCLUDE CURRENT ROW"]
-  Ok found
 
 -- | The number of rows that differ from the results of SQLite's own functions for the same window.
-each-frame: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Check)
-each-frame db all = case all of
-  [] -> Ok []
-  one : rest -> do
-    different <-? ask db (string/concat-all ["SELECT count(*) FROM (SELECT total_of(size) OVER w AS mine, total(size) OVER w AS theirs, mean(size) OVER w AS middle, avg(size) OVER w AS average FROM number WHERE id <= 3000 WINDOW w AS (", one, ")) WHERE mine IS NOT theirs OR abs(middle - average) > 1e-9 OR (middle IS NULL) <> (average IS NULL)"])
-    others <-? each-frame db rest
-    Ok (assert-eq one (Integer 0) different : others)
+same-in-window: Ref (Conn ReadWrite) -> String -> [IO] Result Error Check
+same-in-window db one = do
+  different <-? ask db (string/concat-all ["SELECT count(*) FROM (SELECT total_of(size) OVER w AS mine, total(size) OVER w AS theirs, mean(size) OVER w AS middle, avg(size) OVER w AS average FROM number WHERE id <= 3000 WINDOW w AS (", one, ")) WHERE mine IS NOT theirs OR abs(middle - average) > 1e-9 OR (middle IS NULL) <> (average IS NULL)"])
+  Ok (assert-eq one (Integer 0) different)
 
 errors: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 errors db = do

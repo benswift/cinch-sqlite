@@ -4,6 +4,7 @@ import data/machine
 import data/string as string
 import effect/test (Case, Check, assert)
 
+import checker/loops (each-ok)
 import ranking (score, word-count, words)
 import sqlite (Conn, Error, Integer, ReadWrite, Text, Unset)
 import sqlite as sqlite
@@ -24,16 +25,9 @@ compared db = do
   _ <-? sqlite/exec-script db schema
   _ <-? sqlite/exec-script db "CREATE VIRTUAL TABLE indexed USING fts5 (body)"
   _ <-? sqlite/transaction db (\_ -> add-each db 400 1)
-  each db ["w0", "w3 w7", "w30", "w1 w1", "w5 w20 w39", "nothing"]
-
-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Check)
-each db questions = case questions of
-  [] -> Ok []
-  question : rest -> do
-    let asked = words question
-    here <-? is-same db asked
-    others <-? each db rest
-    Ok (assert question here : others)
+  each-ok (\question -> do
+    here <-? is-same db (words question)
+    Ok (assert question here)) ["w0", "w3 w7", "w30", "w1 w1", "w5 w20 w39", "nothing"]
 
 -- | Whether the same texts are found by both, with the same scores.
 is-same: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Bool

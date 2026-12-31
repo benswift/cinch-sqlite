@@ -9,12 +9,12 @@ import effect/test (Case, Check, assert, assert-eq)
 import text/scan as scan
 
 import checker/describe (describe)
+import checker/loops (each)
 import checker/parse (Grammar, Made, Node, Written, grammar, parsed)
 import checker/tokens (tokens)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)
-import support/claims (each)
 
 main: [IO] Int
 main = do

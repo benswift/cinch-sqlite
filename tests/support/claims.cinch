@@ -15,6 +15,7 @@ import checker/checks (checked)
 import checker/describe (Description, describe)
 import checker/functions (Argument, Declared, OfGroup, OfPair, OfRow, OfTable, OfWindow)
 import checker/infer (outermost)
+import checker/loops (each)
 import checker/parameters (Misuse, Use, types-of, uses, with-types)
 import checker/parse (Grammar, grammar)
 import checker/possible (claimed)
@@ -32,15 +33,7 @@ import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Utf
 import sqlite as sqlite
 import support/edges (exact, fits, shown)
 
-export each, Tried (..), tried, held-name
-
-each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
-each act all = case all of
-  [] -> []
-  one : rest -> do
-    here <- act one
-    others <- each act rest
-    here : others
+export Tried (..), tried, held-name
 
 data Tried =
   { claims: List String

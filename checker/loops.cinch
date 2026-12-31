@@ -1,0 +1,19 @@
+-- Effects for each element of a list. To leave out elements, use `filter-map` from
+-- `category/filterable`, which takes a function with effects too. Those in `data/list` don't.
+
+import category/filterable (filter-map)
+
+export each, each-ok
+
+-- | The results of a function for each element, in order.
+each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
+each act all = filter-map (\one -> Some (act one)) all
+
+-- | The same up to the first error.
+each-ok: forall e a b. (a -> [IO] Result e b) -> List a -> [IO] Result e (List b)
+each-ok act all = case all of
+  [] -> Ok []
+  one : rest -> do
+    here <-? act one
+    others <-? each-ok act rest
+    Ok (here : others)

@@ -11,6 +11,7 @@ import checker/declared (unmoving, with-hint)
 import checker/describe (Description, Origin, describe)
 import checker/functions (Argument, Declared)
 import checker/infer (outermost)
+import checker/loops (each)
 import checker/names (apart, constructors, field-name, is-plain, is-value-name, type-name)
 import checker/parameters (bare, misuses, types-of, with-types)
 import checker/parse (Grammar, grammar)
@@ -135,14 +136,6 @@ row-place: List Promised -> Function-binding -> Option (String, Place)
 row-place all one = case (one.row, list/find (\its -> its.name == one.function.name) all) of
   (Some name, Some its) -> Some (name, its.place)
   _ -> None
-
-each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
-each act all = case all of
-  [] -> []
-  one : rest -> do
-    here <- act one
-    others <- each act rest
-    here : others
 
 -- | The types that are named in the files, except those that are generated and those of the
 -- library.

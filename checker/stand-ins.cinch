@@ -22,6 +22,7 @@ import text/show (show)
 import checker/functions (
   Argument, Declared, Kind, OfGroup, OfPair, OfRow, OfTable, OfWindow, expected-by, is-strict
 )
+import checker/loops (each-ok)
 import checker/tokens (named, tokens)
 import checker/values (Anything, Fraction, Held, Raw, Whole, class-name, class-named)
 import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Row, Text, Value)
@@ -45,26 +46,28 @@ varied-for: forall access. Ref (Conn access) -> List Declared -> [IO] Result Err
 varied-for db all = add-each db True all
 
 add-each: forall access. Ref (Conn access) -> (varied: Bool) -> List Declared -> [IO] Result Error Unit
-add-each db varied all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    let
-      count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
-    all <- addresses 0
-    calls <- ffi/load all
-    steps <- ffi/load (wrapping-add-i64 all 8)
-    values <- ffi/load (wrapping-add-i64 all 16)
-    orders <- ffi/load (wrapping-add-i64 all 24)
-    drops <- ffi/load (wrapping-add-i64 all 32)
-    code <- ffi/with-text one.name (\name _ -> case one.kind of
-      OfRow -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) calls 0 0 0
-      OfPair -> create-collation (sqlite/raw db) name 1 0 orders 0
-      OfTable -> do
-        words <- words-for varied one
-        block <- virtual/described one.name (map column-text one.columns) count one.is-pure words
-        if words == 0 || block == 0 then 7 else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
-      _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) steps values values steps 0)
-    if code == 0 then add-each db varied rest else failure (sqlite/raw db) ""
+add-each db varied all = do
+  _ <-? each-ok (add db varied) all
+  Ok ()
+
+add: forall access. Ref (Conn access) -> (varied: Bool) -> Declared -> [IO] Result Error Unit
+add db varied one = do
+  let count = if one.repeats then -1 else list/foldl (\total _ -> wrapping-add-i32 total 1) 0 one.arguments
+  all <- addresses 0
+  calls <- ffi/load all
+  steps <- ffi/load (wrapping-add-i64 all 8)
+  values <- ffi/load (wrapping-add-i64 all 16)
+  orders <- ffi/load (wrapping-add-i64 all 24)
+  drops <- ffi/load (wrapping-add-i64 all 32)
+  code <- ffi/with-text one.name (\name _ -> case one.kind of
+    OfRow -> create-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) calls 0 0 0
+    OfPair -> create-collation (sqlite/raw db) name 1 0 orders 0
+    OfTable -> do
+      words <- words-for varied one
+      block <- virtual/described one.name (map column-text one.columns) count one.is-pure words
+      if words == 0 || block == 0 then 7 else create-module (sqlite/raw db) name (wrapping-add-i64 all 64) block drops
+    _ -> create-window-function (sqlite/raw db) name count (flags one.is-pure) (as-word varied one) steps values values steps 0)
+  if code == 0 then Ok () else failure (sqlite/raw db) ""
 
 foreign import ccall "sqlite3_create_function_v2" create-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
 foreign import ccall "sqlite3_create_window_function" create-window-function: I64 -> I64 -> I32 -> I32 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I32
@@ -314,11 +317,9 @@ is-order one = one.kind == OfPair
 -- | Rebuild the indexes of an existing database that are sorted by the program's collations, now
 -- with the stand-ins, because a search in an index only works with the order in which it was built.
 sort-again: Ref (Conn ReadWrite) -> List Declared -> [IO] Result Error Unit
-sort-again db all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    _ <-? (if is-order one then sqlite/exec-script db ("REINDEX " <> one.name) else Ok ())
-    sort-again db rest
+sort-again db all = do
+  _ <-? each-ok (\name -> sqlite/exec-script db ("REINDEX " <> name)) (map name-of (list/filter is-order all))
+  Ok ()
 
 -- | The address of a table. It contains the addresses of the first four functions above and of
 -- `rows-drop`, and SQLite's structure for a virtual table from byte 64 on. More on this is in

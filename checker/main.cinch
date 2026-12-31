@@ -6,6 +6,7 @@ import data/bytes as bytes
 import data/list as list
 import data/option as option
 import data/path (Path)
+import data/result as result
 import data/string as string
 import effect/fs as fs
 import effect/process as process
@@ -15,6 +16,7 @@ import text/scan (string-contains)
 import checker/bindings (bindings)
 import checker/declared (declared, own-names, unknown-in, unsafe, unusable, with-hint)
 import checker/functions (Declared)
+import checker/loops (each, each-ok)
 import checker/migrations (Known, history, rehearse)
 import checker/schema as schema
 import checker/snapshot (made-with, render)
@@ -135,16 +137,15 @@ check work = do
 
 -- | Each file with its content, and a message for each one that can't be read.
 read-all: List String -> [IO] (List (String, String), List String)
-read-all files = case files of
-  [] -> ([], [])
-  file : rest -> do
+read-all files = do
+  found <- each (\file -> do
     raw <- read-file file
-    (others, unread) <- read-all rest
     case raw of
-      Err failed -> (others, string/concat-all [file, ": ", file-error failed] : unread)
-      Ok found -> case string/from-bytes found of
-        Some text -> ((file, text) : others, unread)
-        None -> (others, (file <> ": it isn't valid UTF-8") : unread)
+      Err failed -> Err (string/concat-all [file, ": ", file-error failed])
+      Ok known -> case string/from-bytes known of
+        Some text -> Ok (file, text)
+        None -> Err (file <> ": it isn't valid UTF-8")) files
+  (result/results found, result/errors found)
 
 -- | For a folder, `fs/read` would run out of memory.
 read-file: String -> [IO] Result fs/Error Bytes
@@ -187,7 +188,7 @@ with-functions db source misread schemas act = do
         unfit <- unusable db source.functions
         made <- (case (added, unfit) of
           (Ok _, []) -> do
-            outcome <- make db functions schemas
+            outcome <- each-ok (make db functions) schemas
             case outcome of
               Ok _ -> working db functions schemas
               Err problem -> Err [problem]
@@ -214,17 +215,13 @@ working db functions schemas = do
     Ok problems -> Err (in-order schemas problems)
     Err failed -> Err [sqlite/explain failed]
 
-make: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> [IO] Result String Unit
-make db functions schemas = case schemas of
-  [] -> Ok ()
-  (file, text) : rest -> do
-    made <- sqlite/exec-script db text
-    case made of
-      Ok _ -> make db functions rest
-      -- The position of an unknown collation isn't reported by SQLite
-      Err failed -> Err (shown (case unknown-in functions [(file, text)] failed of
-        first : _ -> first
-        [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint functions failed }))
+make: Ref (Conn ReadWrite) -> List Declared -> (String, String) -> [IO] Result String Unit
+make db functions (file, text) = do
+  made <- sqlite/exec-script db text
+  -- The position of an unknown collation isn't reported by SQLite
+  result/map-err (\failed -> shown (case unknown-in functions [(file, text)] failed of
+    first : _ -> first
+    [] -> Problem { place = Place { file, line = error-line text failed }, why = with-hint functions failed })) made
 
 checked-history: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List (String, String) -> Known -> [IO] Result (List Problem) (Option Migrations)
 checked-history db functions schemas files known = do

@@ -9,6 +9,7 @@ import data/string as string
 import effect/test (Check, assert, assert-eq)
 
 import checker/checks (checked)
+import checker/loops (each, each-ok)
 import checker/parse (grammar)
 import checker/possible (Possible)
 import checker/schema (Column, Schema, Table)
@@ -16,7 +17,7 @@ import checker/schema as schema
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)
-import support/edges (each, exact, fits, numbers, others, shown, words)
+import support/edges (exact, fits, numbers, others, shown, words)
 
 main: [IO] Int
 main = do
@@ -82,12 +83,8 @@ is-narrowed: Table -> Schema -> Bool
 is-narrowed table before = option/map (\one -> shown one.value) (schema/column-named table "x")
   /= option/map (\one -> shown one.value) (option/from None (option/map (\one -> schema/column-named one "x") (schema/table-named before table.name)))
 
-run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Unit
-run-each db all = case all of
-  [] -> Ok ()
-  sql : rest -> do
-    _ <-? sqlite/exec-script db sql
-    run-each db rest
+run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Unit)
+run-each db all = each-ok (sqlite/exec-script db) all
 
 -- | The values that were stored in a column although they aren't possible according to the checker.
 misfits: Ref (Conn ReadWrite) -> Schema -> String -> String -> [IO] List String

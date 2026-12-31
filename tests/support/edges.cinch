@@ -7,19 +7,12 @@ import data/machine
 import data/option as option
 import data/string as string
 
+import checker/loops (each-ok)
 import checker/possible (Possible, blob, fraction, null, text, whole-from)
 import sqlite (Blob, Conn, Error, Integer, Null, ReadWrite, Real, Text, Value)
 import sqlite as sqlite
 
-export numbers, words, others, each, read-all, exact, fits, shown
-
-each: forall a b. (a -> [IO] b) -> List a -> [IO] List b
-each act all = case all of
-  [] -> []
-  one : rest -> do
-    here <- act one
-    others <- each act rest
-    here : others
+export numbers, words, others, read-all, exact, fits, shown
 
 -- | These include the least and the greatest INTEGER, and REALs that are as large as those or
 -- infinite.
@@ -36,12 +29,9 @@ others = ["x''", "x'30'", "x'0041'", "NULL"]
 
 -- | The values of some literals, each with its description in the checker.
 read-all: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List (Value, Possible))
-read-all db literals = case literals of
-  [] -> Ok []
-  one : rest -> do
-    found <-? sqlite/query-one db (sqlite/dynamic (string/concat "SELECT " one) (\row -> sqlite/value row 0)) []
-    more <-? read-all db rest
-    Ok ((found, exact found) : more)
+read-all db literals = each-ok (\one -> do
+  found <-? sqlite/query-one db (sqlite/dynamic (string/concat "SELECT " one) (\row -> sqlite/value row 0)) []
+  Ok (found, exact found)) literals
 
 exact: Value -> Possible
 exact found = case found of

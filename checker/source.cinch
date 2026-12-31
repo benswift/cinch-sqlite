@@ -36,7 +36,9 @@
 import data/bytes as bytes
 import data/char as char
 import data/list as list
+import data/nat as nat
 import data/option as option
+import data/result as result
 import data/string as string
 import text/scan as scan
 
@@ -253,7 +255,7 @@ promised place kind text =
 -- | The columns of a function's rows, as in `TABLE (word TEXT, place INTEGER)`.
 columns-in: String -> Option (List String)
 columns-in text = case cut "(" text of
-  Some (table, rest) | is-same (scan/string-strip table) "TABLE" && string/has-suffix ")" rest -> Some (listed (string/slice rest 0 (nat-less (string/length rest) 1)))
+  Some (table, rest) | is-same (scan/string-strip table) "TABLE" && string/has-suffix ")" rest -> Some (listed (string/slice rest 0 (nat/saturating-sub (string/length rest) 1)))
   _ -> None
 
 column: String -> String -> Result String Given
@@ -288,7 +290,7 @@ is-name name = case string/unpack name of
 -- | The arguments of a function without the three dots after the last one.
 without-dots: List String -> List String
 without-dots all = case all of
-  [last] -> [string/slice last 0 (nat-less (string/length last) 3)]
+  [last] -> [string/slice last 0 (nat/saturating-sub (string/length last) 3)]
   one : rest -> one : without-dots rest
   [] -> []
 
@@ -333,11 +335,7 @@ given-in word text = each-given (given word) (listed text)
 each-given: (String -> Result String Given) -> List String -> (List Given, List String)
 each-given act all =
   let read-all = map act all
-  in (list/filter-map (\one -> case one of
-    Ok found -> Some found
-    Err _ -> None) read-all, list/filter-map (\one -> case one of
-    Ok _ -> None
-    Err why -> Some why) read-all)
+  in (result/results read-all, result/errors read-all)
 
 given: String -> String -> Result String Given
 given word text = case type-in (string/concat-all ["\"", text, "\" should be a name and a type: INTEGER, REAL, TEXT, BLOB or ANY, or a custom type, with ? if it can be NULL"]) text of
@@ -355,7 +353,7 @@ type-in complaint text =
     words = scan/string-words text
     last = option/from "" (list/last words)
     nullable = string/has-suffix "?" last
-    name = if nullable then string/slice last 0 (nat-less (string/length last) 1) else last
+    name = if nullable then string/slice last 0 (nat/saturating-sub (string/length last) 1) else last
     before = option/from [] (list/init words)
     class-of = \word -> class-named (scan/string-upcase-ascii word)
     is-as = \word -> scan/string-upcase-ascii word == "AS"
@@ -382,9 +380,6 @@ plain-class name = case name of
   "Bytes" -> Some Raw
   "Value" -> Some Anything
   _ -> None
-
-nat-less: Nat -> Nat -> Nat
-nat-less size count = if size >= count then size - count else 0
 
 -- | Complete the current statement, if there is one.
 finished: Reading -> Reading

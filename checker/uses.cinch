@@ -6,6 +6,7 @@
 -- table.
 
 import algebra/semigroup
+import category/filterable (filter-map)
 import data/list as list
 import data/option as option
 import data/string as string
@@ -13,6 +14,7 @@ import text/scan as scan
 
 import checker/declared (unknown-in, with-hint)
 import checker/functions (Declared)
+import checker/loops (each-ok)
 import checker/source (Place, Problem, shown)
 import checker/tokens (Token, any-word, is-word, line-in, named, tokens)
 import sqlite (Conn, Error, ReadWrite)
@@ -47,8 +49,8 @@ broken-in db functions schemas = do
       table <-? sqlite/text row 1
       sql <-? sqlite/text row 2
       Ok (Trigger { name, table, event = event-of (tokens sql) }))) []
-    found <-? changed db functions schemas triggers tables
-    Ok (once found)
+    found <-? each-ok (changed db functions schemas triggers) tables
+    Ok (once (list/concat found))
 
 -- | Two uses can fail for the same reason.
 once: List Problem -> List Problem
@@ -63,14 +65,11 @@ reading one = if one.is-view then Some (Use
 event-of: List Token -> String
 event-of words = option/maybe "" (\one -> scan/string-upcase-ascii (option/from "" (named one))) (list/find (any-word ["INSERT", "UPDATE", "DELETE"]) words)
 
-changed: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List Trigger -> List Named -> [IO] Result Error (List Problem)
-changed db functions schemas triggers tables = case tables of
-  [] -> Ok []
-  one : rest -> do
-    sets <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(format('\"%w\" = \"%w\"', name, name), ', ') FROM pragma_table_xinfo(?) WHERE hidden = 0" (\row -> sqlite/text row 0)) [sqlite/Text one.name]
-    failing <- tried db (changes triggers one sets)
-    others <-? changed db functions schemas triggers rest
-    Ok (list/append (list/concat-map (problems-of functions schemas) (first-of-each failing)) others)
+changed: Ref (Conn ReadWrite) -> List Declared -> List (String, String) -> List Trigger -> Named -> [IO] Result Error (List Problem)
+changed db functions schemas triggers one = do
+  sets <-? sqlite/query-one db (sqlite/dynamic "SELECT group_concat(format('\"%w\" = \"%w\"', name, name), ', ') FROM pragma_table_xinfo(?) WHERE hidden = 0" (\row -> sqlite/text row 0)) [sqlite/Text one.name]
+  failing <- tried db (changes triggers one sets)
+  Ok (list/concat-map (problems-of functions schemas) (first-of-each failing))
 
 -- | The first failure for each reason. With an error in a foreign key, all three changes fail.
 first-of-each: List (Use, Error) -> List (Use, Error)
@@ -93,14 +92,11 @@ changes triggers one sets =
 
 -- | Compile some statements without running them, and return those that fail.
 tried: Ref (Conn ReadWrite) -> List Use -> [IO] List (Use, Error)
-tried db uses = case uses of
-  [] -> []
-  one : rest -> do
-    compiled <- sqlite/query db (sqlite/dynamic ("EXPLAIN " <> one.sql) (\_ -> Ok ())) []
-    others <- tried db rest
-    case compiled of
-      Ok _ -> others
-      Err failed -> (one, failed) : others
+tried db uses = filter-map (\one -> do
+  outcome <- sqlite/query db (sqlite/dynamic ("EXPLAIN " <> one.sql) (\_ -> Ok ())) []
+  case outcome of
+    Ok _ -> None
+    Err failed -> Some (one, failed)) uses
 
 problems-of: List Declared -> List (String, String) -> (Use, Error) -> List Problem
 problems-of functions schemas (one, failed) = case unknown-in functions schemas failed of

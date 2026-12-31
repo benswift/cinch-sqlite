@@ -9,6 +9,7 @@ import data/time/date as date
 import effect/test (Case, Check, assert-eq)
 import text/scan as scan
 
+import checker/loops (each-ok)
 import sqlite (Conn, Error, Integer, ReadWrite, Stored, Text, Value)
 import sqlite as sqlite
 import sqlite/extend (add-functions)
@@ -68,15 +69,9 @@ ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 ready db = do
   _ <-? add-functions db (functions mine)
   _ <-? sqlite/exec-script db schema
-  each (sqlite/insert db note-table) (map (\(body, tags) -> NoteNew { id = sqlite/Unset, body, tags })
+  _ <-? each-ok (sqlite/insert db note-table) (map (\(body, tags) -> NoteNew { id = sqlite/Unset, body, tags })
     [("The cat sat", Some "pet cat pet"), ("On the mat", None), ("A dog", Some "pet")])
-
-each: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error Unit
-each act all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    _ <-? act one
-    each act rest
+  Ok ()
 
 used: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 used db = do

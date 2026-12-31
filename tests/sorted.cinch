@@ -7,6 +7,7 @@ import data/string as string
 import effect/test (Case, Check, assert-eq)
 import text/scan as scan
 
+import checker/loops (each-ok)
 import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import sqlite/extend (add-functions)
@@ -48,15 +49,9 @@ ready: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 ready db = do
   _ <-? add-functions db (functions mine)
   _ <-? sqlite/exec-script db schema
-  each (sqlite/insert db release-table) (map (\(version, name) -> ReleaseNew { version, name })
+  _ <-? each-ok (sqlite/insert db release-table) (map (\(version, name) -> ReleaseNew { version, name })
     [("1.10", "Heron"), ("1.9", "Egret"), ("1.2.1", "heron"), ("1.2", "Emu"), ("2", "egret"), ("1.100", "Ibis")])
-
-each: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error Unit
-each act all = case all of
-  [] -> Ok ()
-  one : rest -> do
-    _ <-? act one
-    each act rest
+  Ok ()
 
 used: Ref (Conn ReadWrite) -> [IO] Result Error (List Check)
 used db = do

@@ -11,8 +11,9 @@ import effect/fs as fs
 import effect/process as process
 import text/scan as scan
 
+import checker/loops (each)
 import checker/rows (AnyNumber)
-import support/claims (Tried, each, tried)
+import support/claims (Tried, tried)
 
 data Counts = { right: Int, wrong: Int, failed: Int, columns: Int, typed: Int, single: Int }
 

@@ -3,6 +3,7 @@
 -- place of these functions are in `checker/stand-ins`.
 
 import algebra/semigroup
+import category/filterable (filter-map)
 import data/list as list
 import data/option as option
 import data/result as result
@@ -31,14 +32,11 @@ own-names db all = do
   Ok (tables <> names)
 
 own-tables: Ref (Conn ReadWrite) -> List String -> [IO] List String
-own-tables db names = case names of
-  [] -> []
-  name : rest -> do
-    found <- sqlite/query db (sqlite/dynamic (string/concat-all ["EXPLAIN SELECT * FROM \"", name, "\""]) (\_ -> Ok ())) []
-    others <- own-tables db rest
-    case found of
-      Err failed | string/has-prefix "no such table: " (sqlite/message failed) -> others
-      _ -> ("function " <> name) : others
+own-tables db names = filter-map (\name -> do
+  outcome <- sqlite/query db (sqlite/dynamic (string/concat-all ["EXPLAIN SELECT * FROM \"", name, "\""]) (\_ -> Ok ())) []
+  case outcome of
+    Err failed | string/has-prefix "no such table: " (sqlite/message failed) -> None
+    _ -> Some ("function " <> name)) names
 
 listed-names: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 listed-names db = sqlite/query db (sqlite/dynamic """
@@ -118,19 +116,16 @@ sort-of kind = if kind == OfPair then "collation" else "function"
 
 -- | Functions whose names have another meaning in SQL, such as `natural`.
 unusable: Ref (Conn ReadWrite) -> List Promised -> [IO] List Problem
-unusable db all = case all of
-  [] -> []
-  one : rest -> do
-    let use = "EXPLAIN SELECT " <> (case one.kind of
-          OfPair -> "'' COLLATE " <> one.name
-          OfTable -> string/concat-all ["* FROM ", one.name, "()"]
-          _ -> one.name <> "()")
-    compiled <- sqlite/query db (sqlite/dynamic use (\_ -> Ok ())) []
-    others <- unusable db rest
-    case compiled of
-      Err failed | string/has-suffix ": syntax error" (sqlite/message failed) ->
-        Problem { place = one.place, why = string/concat-all ["the word ", one.name, " has another meaning in SQL. Use another name for this ", sort-of one.kind] } : others
-      _ -> others
+unusable db all = filter-map (\one -> do
+  let use = "EXPLAIN SELECT " <> (case one.kind of
+        OfPair -> "'' COLLATE " <> one.name
+        OfTable -> string/concat-all ["* FROM ", one.name, "()"]
+        _ -> one.name <> "()")
+  compiled <- sqlite/query db (sqlite/dynamic use (\_ -> Ok ())) []
+  case compiled of
+    Err failed | string/has-suffix ": syntax error" (sqlite/message failed) ->
+      Some (Problem { place = one.place, why = string/concat-all ["the word ", one.name, " has another meaning in SQL. Use another name for this ", sort-of one.kind] })
+    _ -> None) all
 
 -- | The places in a schema file with a call of a function that can only be called in a statement.
 -- In a view or a trigger, this isn't an error in SQLite until the view or the trigger is used.

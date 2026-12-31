@@ -6,6 +6,7 @@ import data/list as list
 import data/string as string
 import effect/test (Check, assert-eq)
 
+import checker/loops (each)
 import checker/possible (
   Possible, bits, cast, compared, divided, either, joined-text, literal, minus, negative, plus,
   rest, same, times, whole-from
@@ -14,7 +15,7 @@ import checker/tokens (Number, tokens)
 import sqlite (Conn, Error, ReadWrite, Value)
 import sqlite as sqlite
 import support/check (in-memory, run-cases)
-import support/edges (each, exact, fits, numbers, others, read-all, shown, words)
+import support/edges (exact, fits, numbers, others, read-all, shown, words)
 
 main: [IO] Int
 main = do

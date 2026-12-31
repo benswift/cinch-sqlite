@@ -10,6 +10,7 @@ import meta/derive/show
 import text/scan as scan
 
 import checker/functions (Declared)
+import checker/loops (each-ok)
 import checker/possible (Possible, claimed, of-class, unknown)
 import checker/tokens (Token, is-sign, is-word, tokens)
 import checker/values (Anything, Class, Fraction, Raw, Whole, Words, affinity, is-numeric)
@@ -100,14 +101,6 @@ flag: Ref Row -> I32 -> [IO] Result Error Bool
 flag row column = do
   number <-? sqlite/integer row column
   Ok (number /= 0)
-
-each-ok: forall a b. (a -> [IO] Result Error b) -> List a -> [IO] Result Error (List b)
-each-ok act all = case all of
-  [] -> Ok []
-  one : rest -> do
-    here <-? act one
-    others <-? each-ok act rest
-    Ok (here : others)
 
 complete: forall access. Ref (Conn access) -> Table -> [IO] Result Error Table
 complete db table = do

@@ -10,12 +10,14 @@
 import algebra/semigroup
 import data/list as list
 import data/option as option
+import data/result as result
 import data/string as string
 -- Required for `deriving (Eq)` with the compiler that's written in Cinch
 import meta/derive/eq
 import text/scan as scan
 
 import checker/functions (Declared)
+import checker/loops (each-ok)
 import checker/schema (Column, Index, Ordinary, Part, Reference, Table)
 import checker/schema as schema
 import checker/source (error-line)
@@ -63,7 +65,9 @@ trial db functions sql =
     if list/is-empty tables then Ok [] else do
       plain <-? on-copy db functions tables sql skips Plain
       -- The same problems would occur with the other kinds
-      if list/is-empty plain then with-each db functions tables sql skips [Nulls, Alike, Others] else Ok plain
+      if not (list/is-empty plain) then Ok plain else do
+        others <-? each-ok (\rows -> on-copy db functions tables sql skips rows) (list/filter (\rows -> not (list/elem (skip-word rows) skips)) [Nulls, Alike, Others])
+        Ok (list/concat others)
 
 takes-rows: Table -> Bool
 takes-rows table = table.shape == Ordinary && not (string/has-prefix "sqlite_" table.name)
@@ -78,19 +82,7 @@ skipped sql =
         word : reason | list/elem word ["rows", "nulls", "duplicates", "types", "references", "losses"] && scan/string-strip (string/join reason ":") /= "" -> Some (Ok word)
         _ -> Some (Err (before + 1, "this should be \"-- skip WORD: REASON\", where WORD is rows, nulls, duplicates, types, references or losses")))
       (list/indexed (scan/string-split-on "\n" sql))
-  in (list/filter-map (\one -> case one of
-    Ok word -> Some word
-    Err _ -> None) said, list/filter-map (\one -> case one of
-    Err problem -> Some problem
-    Ok _ -> None) said)
-
-with-each: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> List Rows -> [IO] Result Error (List (Nat, String))
-with-each db functions tables sql skips kinds = case kinds of
-  [] -> Ok []
-  rows : rest -> do
-    here <-? (if list/elem (skip-word rows) skips then Ok [] else on-copy db functions tables sql skips rows)
-    others <-? with-each db functions tables sql skips rest
-    Ok (list/append here others)
+  in (result/results said, result/errors said)
 
 on-copy: Ref (Conn ReadWrite) -> List Declared -> List Table -> String -> List String -> Rows -> [IO] Result Error (List (Nat, String))
 on-copy db functions tables sql skips rows = do
@@ -129,12 +121,8 @@ unless so word = string/concat-all [". If ", so, ", write the reason in a commen
 texts: Ref (Conn ReadWrite) -> String -> [IO] Result Error (List String)
 texts db sql = sqlite/query db (sqlite/dynamic sql (\row -> sqlite/text row 0)) []
 
-run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error Unit
-run-each db all = case all of
-  [] -> Ok ()
-  sql : rest -> do
-    _ <-? sqlite/exec-script db sql
-    run-each db rest
+run-each: Ref (Conn ReadWrite) -> List String -> [IO] Result Error (List Unit)
+run-each db all = each-ok (sqlite/exec-script db) all
 
 broken: Ref (Conn ReadWrite) -> [IO] Result Error (List String)
 broken db = texts db "SELECT DISTINCT \"table\" || ' that refer to missing rows of ' || parent FROM pragma_foreign_key_check"
@@ -161,14 +149,11 @@ places table =
 
 -- | The columns that still exist, but in which one of the earlier values is missing.
 losses: Ref (Conn ReadWrite) -> (after: List Table) -> (before: List Table) -> [IO] Result Error (List String)
-losses db after before = case before of
-  [] -> Ok []
-  table : rest -> do
-    here <-? (case list/find (\one -> schema/is-same one.name table.name) after of
-      Some now -> losses-of db now table
-      None -> Ok [])
-    others <-? losses db after rest
-    Ok (list/append here others)
+losses db after before = do
+  all <-? each-ok (\table -> case list/find (\one -> schema/is-same one.name table.name) after of
+    Some now -> losses-of db now table
+    None -> Ok []) before
+  Ok (list/concat all)
 
 losses-of: Ref (Conn ReadWrite) -> (after: Table) -> (before: Table) -> [IO] Result Error (List String)
 losses-of db after before = do
@@ -185,13 +170,10 @@ place-in table (column, place) =
 -- | Those in which a value is missing. Because of the plus sign, a number is equal to the same
 -- number in a string.
 without-values: Ref (Conn ReadWrite) -> List (String, String, String) -> [IO] Result Error (List String)
-without-values db all = case all of
-  [] -> Ok []
-  (place, table, column) : rest -> do
-    here <-? texts db (string/concat-all
-      ["SELECT ", place, " WHERE EXISTS (SELECT 1 FROM temp._cinch_values WHERE place = ", place, " AND +value NOT IN (SELECT ", column, " FROM main.", table, " WHERE ", column, " IS NOT NULL))"])
-    others <-? without-values db rest
-    Ok (list/append here others)
+without-values db all = do
+  found <-? each-ok (\(place, table, column) -> texts db (string/concat-all
+    ["SELECT ", place, " WHERE EXISTS (SELECT 1 FROM temp._cinch_values WHERE place = ", place, " AND +value NOT IN (SELECT ", column, " FROM main.", table, " WHERE ", column, " IS NOT NULL))"])) all
+  Ok (list/concat found)
 
 -- | The tables with AUTOINCREMENT in which a rowid could be used again.
 repeated: Ref (Conn ReadWrite) -> [IO] Result Error (List String)

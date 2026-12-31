@@ -6,7 +6,9 @@
 import algebra/semigroup
 import data/char as char
 import data/list as list
+import data/nat as nat
 import data/option as option
+import data/result as result
 import data/string as string
 import text/scan as scan
 
@@ -79,14 +81,9 @@ in-order: List (String, String) -> Result (List Problem) (List File)
 in-order files =
   let
     read-all = map (\(path, sql) -> named-file path sql) files
-    wrong = list/filter-map (\one -> case one of
-      Err problem -> Some problem
-      Ok _ -> None) read-all
-    sorted = list/sort-by by-number (list/filter-map (\one -> case one of
-      Ok file -> Some file
-      Err _ -> None) read-all)
-  in case wrong of
-    _ : _ -> Err wrong
+    sorted = list/sort-by by-number (result/results read-all)
+  in case result/errors read-all of
+    first : others -> Err (first : others)
     [] -> case gaps 1 sorted of
       [] -> Ok sorted
       problems -> Err problems
@@ -97,16 +94,13 @@ named-file path sql =
     whole = case list/last (scan/string-split-on "/" path) of
       Some last -> last
       None -> path
-    name = if string/has-suffix ".sql" whole then string/slice whole 0 (before-end (string/length whole) 4) else ""
+    name = if string/has-suffix ".sql" whole then string/slice whole 0 (nat/saturating-sub (string/length whole) 4) else ""
     digits = scan/string-take-while (\c -> char/is-ascii-digit c) name
     rest = string/slice name (string/length digits) (string/length name)
     number = scan/string-drop-while (\c -> c == '0') digits
   in if number /= "" && (string/has-prefix "-" rest || string/has-prefix "_" rest) && string/length rest > 1 then
       Ok (File { path, name, number, sql, pieces = pieces-of sql })
     else Err (Problem { place = Place { file = path, line = 1 }, why = "the name of a migration has to be a number and one or more words, as in 0001-first.sql" })
-
-before-end: Nat -> Nat -> Nat
-before-end size count = if size >= count then size - count else 0
 
 by-number: File -> File -> Ordering
 by-number one other =
@@ -153,7 +147,7 @@ checksum file =
 -- differs from a number.
 spelt: Token -> String
 spelt one =
-  let quotes = string/from-nat (before-end one.end (one.start + string/length one.text))
+  let quotes = string/from-nat (nat/saturating-sub one.end (one.start + string/length one.text))
   in case one.kind of
     Word -> scan/string-downcase-ascii one.text
     Quoted -> string/concat "\"" one.text
