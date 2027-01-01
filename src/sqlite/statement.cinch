@@ -18,7 +18,7 @@ import sqlite/conn (Conn, ReadWrite)
 import sqlite/conn as conn
 import sqlite/error (Error, NoRow, SeveralRows, unfit)
 import sqlite/ffi as ffi
-import sqlite/row (MkRow, Reader)
+import sqlite/row (MkRow, Reader, Row)
 import sqlite/value (Blob, Integer, Null, Real, Text, Utf8, Value)
 
 export Statement (..), Columns, Values (..), ZeroRows, AtMostOne, ExactlyOne, ManyRows
@@ -57,14 +57,18 @@ data Statement access rows p a =
   , decode: Reader a
   }
 
+-- `Reader a` is written out in the types of the next two functions. With the alias, the compiler
+-- can't check a program against a compiled package that contains this module.
+-- workaround: alias-in-a-package
+
 -- | SQL that isn't checked at compile time, with a function that reads a row. Run the statement
 -- with a list that contains a value for each parameter, in order. The number of rows is only known
 -- when it's run.
-dynamic: forall access rows a. String -> Reader a -> Statement access rows (List Value) a
+dynamic: forall access rows a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access rows (List Value) a
 dynamic sql decode = Statement { sql, columns = None, encode = \values -> Positional values, decode }
 
 -- | The same with a value for each named parameter.
-dynamic-named: forall access rows a. String -> Reader a -> Statement access rows (List (String, Value)) a
+dynamic-named: forall access rows a. String -> (forall (s: Region). Ref s Row -> [IO] Result Error a) -> Statement access rows (List (String, Value)) a
 dynamic-named sql decode = Statement { sql, columns = None, encode = \values -> Named values, decode }
 
 -- | SQL without rows that isn't checked at compile time.
