@@ -429,6 +429,10 @@ foreign export ccall "sqlite3_helpers_init" init: I64 -> I64 -> I64 -> [IO] I32
   stack in the program that loads the extension.
 - The library remains loaded until the program ends, even after its connections
   are closed.
+- On Linux, loading a second extension that's written in Cinch fails at the
+  moment, with `cannot allocate memory in static TLS block`. Start the program
+  with `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=4096` in its environment,
+  or put the functions in one extension.
 
 ## Number of rows
 

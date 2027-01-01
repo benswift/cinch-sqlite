@@ -3,9 +3,11 @@
 -- Only a machine word can be stored by C. So a value is put in a cell here, and the address of the
 -- cell is passed to C, which counts as a reference to the value until `let-go`. The cells are those
 -- of `TVar` in Cinch's library: a lock, the value, and a word that's 0 if the value is a number,
--- which has no reference count. They are still missing in the compiler that's written in Cinch, so
--- this module, and those that import it, can't be built with it.
--- workaround: no-cells-for-values
+-- which has no reference count.
+--
+-- This module, and those that import it, can't be built with the compiler that's written in Cinch,
+-- because references can't be counted there by calling the functions of the runtime.
+-- workaround: prim-that-calls-the-runtime
 
 import data/machine
 import foreign/managed (with-alive)

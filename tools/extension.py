@@ -27,6 +27,9 @@ from api import functions, header
 
 ROOT = Path(__file__).parent.parent
 SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
+# Without it, glibc only has room for one extension. It's read when a program starts.
+# workaround: second-library-in-a-process
+TUNABLES = {"GLIBC_TUNABLES": "glibc.rtld.optional_static_tls=4096"}
 failed = 0
 
 
@@ -362,6 +365,8 @@ def too_old(loaded: Path) -> None:
 
 
 def main() -> int:
+    if os.environ | TUNABLES != os.environ:
+        os.execve(sys.executable, [sys.executable, *sys.argv], os.environ | TUNABLES)
     faulthandler.enable()
     print(
         f"Python {sys.version.split()[0]} with SQLite {sqlite3.sqlite_version}",

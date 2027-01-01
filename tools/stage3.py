@@ -15,8 +15,7 @@ The modules of a program are found by one of Stage 3's commands, but not the rul
 `deriving`. For the other command, a single file is required. So the modules of a program are
 written to one file, with those of the library that are missing in `base.cpk`.
 
-A program with application-defined functions can't be built with it, for the reason in
-src/sqlite/keep.cinch. Such programs are left out.
+Some programs can't be built with it, and are left out. `reason` has the causes.
 """
 
 import json
@@ -36,6 +35,10 @@ LIBRARY = ROOT / ".work/cinch/packages/stdlib"
 STAGE3 = ROOT / ".work/cinch/build/bootstrap/stage3"
 SQLITE = ROOT / ".work/sqlite3.o"
 TOOL = ROOT / "checker/main.cinch"
+
+# An option that clang adds to its own. With ThinLTO, which is used by Stage 3, the functions that
+# are only called by SQLite are left out of a program. workaround: address-of-an-export
+WITHOUT_LTO = {"CCC_OVERRIDE_OPTIONS": "# +-fno-lto"}
 
 
 def packed(package: Path) -> set[str]:
@@ -71,8 +74,21 @@ def modules(program: Path, base: set[str]) -> dict[str, str]:
     return texts
 
 
+def reason(texts: dict[str, str]) -> str | None:
+    """Why a program can't be built with Stage 3, unless it can."""
+    if "sqlite/keep" in texts:
+        return "sqlite/keep is required"
+    # workaround: c-call-in-a-task
+    if "spawn s" in texts["main"]:
+        return "C is called in a task"
+    return None
+
+
 def joined(texts: dict[str, str]) -> str:
-    return "\n".join(f"-- source: {m}.cinch\n{text}" for m, text in texts.items())
+    text = "\n".join(f"-- source: {m}.cinch\n{text}" for m, text in texts.items())
+    # These marks in Cinch's library are only required by the other compiler.
+    # workaround: marker-for-one-compiler
+    return re.sub(r"#\[diverges\]\n(?=pow-(loop|square):)", "", text)
 
 
 def attempt(program: Path, base: set[str], objects: Path) -> str | None:
@@ -90,6 +106,7 @@ def attempt(program: Path, base: set[str], objects: Path) -> str | None:
         built = subprocess.run(
             [STAGE3 / "cinch", *options, *build],
             cwd=folder,
+            env=os.environ | WITHOUT_LTO,
             capture_output=True,
             text=True,
         )
@@ -142,9 +159,10 @@ def main() -> int:
         TOOL,
     ]
     base = packed(STAGE3 / "base.cpk")
-    for program in [p for p in programs if "sqlite/keep" in modules(p, base)]:
-        print(f"left out {program.relative_to(ROOT)}: sqlite/keep is required")
-        programs.remove(program)
+    for program in list(programs):
+        if cause := reason(modules(program, base)):
+            print(f"left out {program.relative_to(ROOT)}: {cause}")
+            programs.remove(program)
     with tempfile.TemporaryDirectory(prefix="cinch-sqlite.") as name:
         # Only one archive is linked with a program by Stage 3, so SQLite is added to a copy of it.
         settings = json.loads((STAGE3 / "base-objects.json").read_text())

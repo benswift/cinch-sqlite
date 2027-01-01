@@ -45,11 +45,11 @@ The numbers of the milestones are those of [the plan](docs/plan.md).
   generated yet in either compiler.
 - **The compiler that's written in Cinch, on CI.** The tests of the library, the
   checker and the examples also pass with this compiler, at the same revision,
-  with `mise run test:stage3`. Only the other compiler is used on CI, because
-  Cinch's compiled standard library is missing in upstream's nightly builds of
-  this one.
-- **Functions with that compiler.** References to Cinch values can't be stored
-  in C memory with it yet, so programs with application-defined functions, and
+  with `mise run test:stage3`, apart from those with functions or tasks. Only
+  the other compiler is used on CI, because Cinch's compiled standard library is
+  missing in upstream's nightly builds of this one.
+- **Functions with that compiler.** References from C to Cinch values can't be
+  counted with it yet, so programs with application-defined functions, and
   extensions, have to be built with the compiler that's written in Rust.
 - **M6, a typed query builder** for SQL that depends on the input.
 - **M7, effects and protocols.** An open question is whether the use of a

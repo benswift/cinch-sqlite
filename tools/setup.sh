@@ -39,6 +39,9 @@ if [ -e "$shared/build/ready" ]; then
     # If this is a folder, the link would be created inside of it.
     [ -L .work/cinch ] || rm -rf .work/cinch
     ln -sfn "$shared" .work/cinch
+    # Stage 3's links need lld, and this Clang uses it.
+    lld=${shared%/*}/llvm/lto/clang
+    [ ! -x "$lld" ] || ln -sfn "$lld" .work/bin/clang
     exit
 fi
 [ ! -L .work/cinch ] || rm .work/cinch

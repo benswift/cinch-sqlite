@@ -119,9 +119,10 @@ The rows themselves are in a cell, so the three functions in which they're used
 are in `extend`: for starting a call, for returning a value, and for releasing
 the rows at the end.
 
-There are no such cells yet in the compiler that's written in Cinch. So `extend`
-isn't exported from `src/sqlite.cinch`, and a program that imports it has to be
-built with the other compiler.
+The references to a cell are counted with functions of Cinch's runtime, which
+can't be called yet with the compiler that's written in Cinch. So `extend` isn't
+exported from `src/sqlite.cinch`, and a program that imports it has to be built
+with the other compiler.
 
 ### Extensions
 

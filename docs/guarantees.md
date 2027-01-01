@@ -19,7 +19,8 @@ that must fail to compile, for the reason in its second line.
 - Statements that write, scripts and transactions for writing can't be run on a
   read-only connection.
 - A connection can't be used by two tasks, whether it's moved or borrowed. A
-  cursor can't be moved to another task.
+  cursor can't be moved to another task. At the moment, a task that calls C is
+  rejected by the compiler, so a connection can't be used in a task at all.
 - The input and the output of a statement have the types that are declared in
   its type.
 - `exec` is only for statements without rows.
